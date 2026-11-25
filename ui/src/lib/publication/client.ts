@@ -6,6 +6,7 @@
 import { ApiFailure, apiFailure } from '../api';
 import { previewFromWire } from '../bindings/client';
 import type { CompatibilityReport } from '../bindings/model';
+import type { DashboardRotation } from '../library/client';
 import { CSRF_HEADER, loadCsrfToken } from '../session';
 import { parseTimestamp } from '../timestamp';
 import type {
@@ -73,7 +74,7 @@ export interface PortablePublicationClient {
   deploymentAccess(localId: string, deploymentId: string): Promise<AccessState>;
   planPortable(localId: string, input: { connection_id: string; revision: number; name: string; create_another: boolean; access?: AccessSelection }): Promise<{
     handle: string;
-    plan: { action: 'create_dashboard'; plan_id: string; target_name: string; page_count: number; widget_count: number; private: boolean; write_requests: number; access?: AccessState };
+    plan: { action: 'create_dashboard'; plan_id: string; target_name: string; page_count: number; widget_count: number; private: boolean; write_requests: number; access?: AccessState; rotation?: DashboardRotation };
   }>;
   planPortableUpdate(localId: string, input: { connection_id: string; revision: number; intent: PortableUpdateIntent }): Promise<{
     handle: string;

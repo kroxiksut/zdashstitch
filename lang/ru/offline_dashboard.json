@@ -2,6 +2,8 @@
   "offline_dashboard.title": { "message": "Создать локальную панель", "placeholders": {} },
   "offline_dashboard.help": { "message": "Добавьте сохранённые локальные страницы в панель. При сохранении страницы копируются; дальнейшие изменения исходной страницы не меняют эту панель.", "placeholders": {} },
   "offline_dashboard.name": { "message": "Название панели", "placeholders": {} },
+  "offline_dashboard.auto_start": { "message": "Запустить слайд-шоу", "placeholders": {} },
+  "offline_dashboard.display_period": { "message": "Интервал по умолчанию для слайд-шоу", "placeholders": {} },
   "offline_dashboard.pages": { "message": "Страницы панели", "placeholders": {} },
   "offline_dashboard.widget_count": { "message": "Виджетов: {count}", "placeholders": { "count": "number" } },
   "offline_dashboard.move_up": { "message": "Выше", "placeholders": {} },

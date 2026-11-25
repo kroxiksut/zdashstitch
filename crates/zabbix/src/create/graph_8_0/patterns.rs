@@ -20,6 +20,27 @@ pub(crate) struct PatternSpec {
 
 impl PatternSpec {
     pub(crate) fn from_fields(fields: &[Value], dataset_index: u32) -> Option<Self> {
+        Self::parse(fields, dataset_index, false)
+    }
+
+    pub(super) fn plain_two_hosts(fields: &[Value]) -> Option<Self> {
+        if fields.len() != 5 || uint(field_value(fields, "ds.0.dataset_type", 0)?)? != 1 {
+            return None;
+        }
+        let spec = Self::from_fields(fields, 0)?;
+        (spec.hosts.len() == 2
+            && spec.hosts.iter().all(|mask| !mask.contains('*'))
+            && spec.item.contains('*'))
+        .then_some(spec)
+    }
+
+    /// Blueprint append may use the separately lab-proven four-host shape.
+    /// Existing clone/create callers keep their previous three-host maximum.
+    pub(crate) fn from_blueprint_fields(fields: &[Value], dataset_index: u32) -> Option<Self> {
+        Self::parse(fields, dataset_index, true)
+    }
+
+    fn parse(fields: &[Value], dataset_index: u32, blueprint: bool) -> Option<Self> {
         let dataset = |name| format!("ds.{dataset_index}.{name}");
         let string = |name: &str| field_value(fields, name, 1)?.as_str();
         let mask = |name: &str| {
@@ -32,6 +53,12 @@ impl PatternSpec {
         if let Some(host) = mask(&dataset("hosts.2")) {
             hosts.push(host);
         }
+        if blueprint
+            && hosts.len() == 3
+            && let Some(host) = mask(&dataset("hosts.3"))
+        {
+            hosts.push(host);
+        }
         let item = mask(&dataset("items.0"))?;
         let color = string(&dataset("color"))?;
         if hosts.iter().copied().collect::<BTreeSet<_>>().len() != hosts.len()
@@ -41,6 +68,9 @@ impl PatternSpec {
             return None;
         }
         let option_fields = fields.len().checked_sub(3 + hosts.len())?;
+        if hosts.len() == 4 && option_fields != 0 {
+            return None;
+        }
         match option_fields {
             0 => {}
             4 if integer(&dataset("item_tags_evaltype")) == Some(0)
@@ -106,6 +136,29 @@ pub(crate) struct PatternInputs {
 }
 
 impl PatternInputs {
+    pub(crate) fn blueprint_projection(&self) -> Value {
+        let visible: Vec<_> = self
+            .visible_items
+            .iter()
+            .map(|item| {
+                json!({
+                    "hostid": item.hostid, "itemid": item.itemid, "name": item.name,
+                    "selected": self.host_mask_hits.iter().any(|host| host.hostid == item.hostid)
+                })
+            })
+            .collect();
+        json!({"role": self.roleid, "visible_hosts": self.visible_hosts, "hosts": self.hosts,
+            "host_mask_hits": self.host_mask_hits, "visible_items": visible,
+            "renderer_items": self.renderer_items})
+    }
+
+    pub(crate) fn blueprint_selected_hosts(&self) -> Vec<String> {
+        self.host_mask_hits
+            .iter()
+            .map(|host| host.hostid.clone())
+            .collect()
+    }
+
     /// Both reads must agree on the complete visible inventory. Only the
     /// first selected host and its one rendered item may change.
     pub(crate) fn replacement_outside_matches(
@@ -165,6 +218,19 @@ impl PatternInputs {
             })
     }
 
+    pub(super) fn accepts_direct_item(&self, explicit: &super::Inputs) -> bool {
+        let [item] = explicit.items.as_slice() else {
+            return false;
+        };
+        self.renderer_items.len() == 2
+            && explicit.hosts.len() == 1
+            && self.accepts_explicit(explicit)
+            && self
+                .visible_items
+                .iter()
+                .all(|matched| item["itemid"] != matched.itemid.as_str())
+    }
+
     pub(super) fn accepts_companion(&self, other: &Self) -> bool {
         self.roleid == other.roleid
             && self.visible_hosts == other.visible_hosts
@@ -214,7 +280,14 @@ pub(in crate::create) async fn read_inputs(
     reader: &ReadOnlyGateway,
     spec: &PatternSpec,
 ) -> crate::Result<Option<PatternInputs>> {
-    read_inputs_in_scope(reader, spec, false).await
+    // The portable transfer contract covers a plain, two-host data set in
+    // a complete, batched inventory. Keep the earlier scope for other forms.
+    let complete_inventory = spec.hosts.len() == 2
+        && spec.hosts.iter().all(|pattern| !pattern.contains('*'))
+        && spec.item.contains('*')
+        && !spec.overlays
+        && spec.tags == SvgGraphItemTagFilter::default();
+    read_inputs_in_scope(reader, spec, complete_inventory).await
 }
 
 pub(crate) async fn read_clone_inputs(
@@ -227,12 +300,12 @@ pub(crate) async fn read_clone_inputs(
 async fn read_inputs_in_scope(
     reader: &ReadOnlyGateway,
     spec: &PatternSpec,
-    clone: bool,
+    complete_inventory: bool,
 ) -> crate::Result<Option<PatternInputs>> {
     let Some(roleid) = reader.eight_zero_pattern_create_role().await? else {
         return Ok(None);
     };
-    let visible = if clone {
+    let visible = if complete_inventory {
         reader.clone_svggraph_host_matches("*").await?
     } else {
         reader.portable_svggraph_host_matches("*").await?
@@ -271,7 +344,7 @@ async fn read_inputs_in_scope(
     else {
         return Ok(None);
     };
-    let visible = if clone {
+    let visible = if complete_inventory {
         reader
             .clone_svggraph_item_matches(&all_ids, &spec.item, &spec.tags)
             .await?
@@ -420,6 +493,26 @@ mod tests {
         explicit.items[1]["itemid"] = json!("24");
         explicit.hosts[1]["hostid"] = json!("14");
         assert!(!plan.accepts_explicit(&explicit));
+    }
+
+    #[test]
+    fn four_host_blueprint_does_not_expand_clone_or_create_parsers() {
+        let field =
+            |name: &str, kind: &str, value: &str| json!({"name":name,"type":kind,"value":value});
+        let mut fields = vec![
+            field("ds.0.dataset_type", "0", "1"),
+            field("ds.0.hosts.0", "1", "Host A"),
+            field("ds.0.hosts.1", "1", "Host B"),
+            field("ds.0.hosts.2", "1", "Host C"),
+            field("ds.0.hosts.3", "1", "Host D"),
+            field("ds.0.items.0", "1", "Metric *"),
+            field("ds.0.color", "1", "A1B2C3"),
+        ];
+        assert!(PatternSpec::from_blueprint_fields(&fields, 0).is_some());
+        assert!(PatternSpec::from_fields(&fields, 0).is_none());
+        assert!(clone_specs(&fields).is_none());
+        fields.push(field("ds.0.hosts.4", "1", "Host E"));
+        assert!(PatternSpec::from_blueprint_fields(&fields, 0).is_none());
     }
 
     #[test]

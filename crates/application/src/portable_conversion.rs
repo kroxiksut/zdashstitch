@@ -8,9 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 use serde_json::Value;
 use zdashstitch_core::formats::{
-    Dashboard, DashboardKind, Layout, Page, ProjectKind, ProjectProvenance, ProjectRoot,
-    RegistryState, TypedPortableBundle, TypedProject, TypedProjectFormat, Widget,
-    ZabbixWidgetField, ZabbixWidgetFieldValue,
+    Cardinality, Dashboard, DashboardKind, DashboardRotation, Layout, Page, ProjectKind,
+    ProjectProvenance, ProjectRoot, RegistryState, Role, TypedPortableBundle, TypedProject,
+    TypedProjectFormat, Widget, ZabbixWidgetField, ZabbixWidgetFieldValue,
 };
 use zdashstitch_zabbix::{
     AdapterProfile, AdapterRegistry, DependencyKind, DependencyState, VersionedDashboardSnapshot,
@@ -267,6 +267,27 @@ pub(crate) fn append_converted_blueprints(
         let Operation::AddWidget(entry) = operation else {
             continue;
         };
+        if page_id.is_some_and(|id| id != entry.page_id) {
+            continue;
+        }
+        // Recreate a local role for the complete target set. The Workcopy's
+        // server IDs and confirmed inventory fingerprint never enter project/v2.
+        let pattern_role = if entry.has_pattern() {
+            let mut suffix = 0u32;
+            let name = loop {
+                let candidate = format!("blueprint_pattern_{}_{}", entry.seq, suffix);
+                if !bundle.project.roles.contains_key(&candidate) {
+                    break candidate;
+                }
+                suffix = suffix
+                    .checked_add(1)
+                    .ok_or_else(|| WorkcopyError::new("workcopy_corrupt"))?;
+            };
+            Some(name)
+        } else {
+            None
+        };
+        let widget = entry.portable_widget(pattern_role.as_deref())?;
         let destination = match &mut bundle.project.root {
             ProjectRoot::Page(page) if page_id == Some(entry.page_id.as_str()) => page,
             ProjectRoot::Page(_) => continue,
@@ -281,7 +302,17 @@ pub(crate) fn append_converted_blueprints(
                     .ok_or_else(|| WorkcopyError::new("workcopy_corrupt"))?
             }
         };
-        destination.widgets.push(entry.portable_widget()?);
+        destination.widgets.push(widget);
+        if let Some(role) = pattern_role {
+            bundle.project.roles.insert(
+                role,
+                Role {
+                    cardinality: Cardinality::Many,
+                    description: None,
+                    slots: None,
+                },
+            );
+        }
     }
     bundle
         .validate()
@@ -396,6 +427,15 @@ pub(crate) fn convert_dashboard_bound(
         .map(|evidence| evidence.get(snapshot))
         .transpose()?;
     let raw = snapshot.raw_api_document();
+    // Zabbix 8.0.0 returns an empty UUID for a global dashboard. A
+    // nonempty or differently typed value cannot be represented in the portable format.
+    if raw.get("uuid").is_some_and(|uuid| {
+        profile != AdapterProfile::V8_0
+            || snapshot.server_version().patch != 0
+            || uuid.as_str() != Some("")
+    }) {
+        return Err(WorkcopyError::new("portable_conversion_unsupported_data"));
+    }
     ensure_only_keys(
         raw,
         &[
@@ -408,27 +448,20 @@ pub(crate) fn convert_dashboard_bound(
             "auto_start",
             "users",
             "userGroups",
+            "uuid",
         ],
     )?;
     // O-031 permits omitting the validated target-specific access metadata
     // from the portable project. The local source snapshot still keeps it.
     let omit_access = snapshot.dashboard_access_state().is_some();
-    let server_defaults = [("display_period", "30"), ("auto_start", "1")];
-    for (key, expected) in server_defaults
-        .into_iter()
-        .chain((!omit_access).then_some(("private", "1")))
+    if !omit_access
+        && raw
+            .get("private")
+            .is_some_and(|value| value.as_str() != Some("1") && value.as_u64() != Some(1))
     {
-        if raw.get(key).is_some_and(|value| {
-            value
-                .as_str()
-                .map(str::to_owned)
-                .or_else(|| value.as_u64().map(|n| n.to_string()))
-                .as_deref()
-                != Some(expected)
-        }) {
-            return Err(WorkcopyError::new("portable_conversion_unsupported_data"));
-        }
+        return Err(WorkcopyError::new("portable_conversion_unsupported_data"));
     }
+    let rotation = dashboard_rotation(raw, profile)?;
     for key in ["users", "userGroups"].into_iter().filter(|_| !omit_access) {
         if raw
             .get(key)
@@ -458,7 +491,11 @@ pub(crate) fn convert_dashboard_bound(
     }
     let bundle = TypedPortableBundle {
         project: TypedProject {
-            format: TypedProjectFormat::V2,
+            format: if rotation.is_some() {
+                TypedProjectFormat::V3
+            } else {
+                TypedProjectFormat::V2
+            },
             project_id: project_id.clone(),
             kind: ProjectKind::Dashboard,
             declared_compatibility: profile.widget_version_range(),
@@ -472,6 +509,7 @@ pub(crate) fn convert_dashboard_bound(
                     .ok_or_else(|| WorkcopyError::new("snapshot_corrupt"))?
                     .to_owned(),
                 kind: DashboardKind::Global,
+                rotation,
                 pages,
             }),
         },
@@ -481,6 +519,44 @@ pub(crate) fn convert_dashboard_bound(
         .validate()
         .map_err(|_| WorkcopyError::new("portable_conversion_unsupported_data"))?;
     Ok(bundle)
+}
+
+fn dashboard_rotation(
+    raw: &Value,
+    profile: AdapterProfile,
+) -> Result<Option<DashboardRotation>, WorkcopyError> {
+    let defaults = DashboardRotation::LEGACY_DEFAULT;
+    let field = |key: &str, default: u32, code: &'static str| {
+        raw.get(key).map_or(Ok(default), |value| {
+            number_u16(value)
+                .map(u32::from)
+                .map_err(|_| WorkcopyError::new(code))
+        })
+    };
+    let auto_start_code = "portable_conversion_dashboard_rotation_unsupported";
+    let period_code = "portable_conversion_dashboard_period_unsupported";
+    let auto_start = field(
+        "auto_start",
+        u32::from(defaults.auto_start),
+        auto_start_code,
+    )?;
+    let display_period = field("display_period", defaults.display_period, period_code)?;
+    if auto_start > 1
+        || (profile == AdapterProfile::V7_4 && auto_start != u32::from(defaults.auto_start))
+    {
+        return Err(WorkcopyError::new(auto_start_code));
+    }
+    if !DashboardRotation::valid_period(display_period)
+        || (profile == AdapterProfile::V7_4 && display_period != defaults.display_period)
+    {
+        return Err(WorkcopyError::new(period_code));
+    }
+    Ok(
+        (profile == AdapterProfile::V8_0).then_some(DashboardRotation {
+            auto_start: auto_start == 1,
+            display_period,
+        }),
+    )
 }
 
 fn convert_page(
@@ -1241,12 +1317,33 @@ mod tests {
             .unwrap_or_else(|e| panic!("{e}"))
         };
         assert!(convert_dashboard(&snapshot(defaults.clone()), "portable".into()).is_ok());
-        for (key, value) in [
-            ("private", json!("0")),
-            ("display_period", json!("120")),
-            ("auto_start", json!("0")),
-            ("users", json!([{"userid":"3"}])),
-            ("userGroups", json!([{"usrgrpid":"3"}])),
+        for (key, value, code) in [
+            (
+                "private",
+                json!("0"),
+                "portable_conversion_unsupported_data",
+            ),
+            (
+                "display_period",
+                json!("120"),
+                "portable_conversion_dashboard_period_unsupported",
+            ),
+            (
+                "auto_start",
+                json!("0"),
+                "portable_conversion_dashboard_rotation_unsupported",
+            ),
+            ("uuid", json!(""), "portable_conversion_unsupported_data"),
+            (
+                "users",
+                json!([{"userid":"3"}]),
+                "portable_conversion_unsupported_data",
+            ),
+            (
+                "userGroups",
+                json!([{"usrgrpid":"3"}]),
+                "portable_conversion_unsupported_data",
+            ),
         ] {
             let mut raw = defaults.clone();
             raw[key] = value;
@@ -1254,7 +1351,7 @@ mod tests {
                 convert_dashboard(&snapshot(raw), "portable".into())
                     .err()
                     .map(|e| e.code()),
-                Some("portable_conversion_unsupported_data")
+                Some(code)
             );
         }
     }
@@ -1262,16 +1359,20 @@ mod tests {
     #[test]
     #[allow(clippy::expect_used)]
     fn eight_zero_portable_dashboard_excludes_server_access() {
-        let version = "8.0.0".parse().expect("8.0.0 version");
+        let version: ZabbixVersion = "8.0.0".parse().expect("8.0.0 version");
         let raw = json!({
             "dashboardid":"700","name":"D","userid":"4242","private":"0",
+            "uuid":"",
             "users":[{"userid":"5345","permission":"2"}],
             "userGroups":[{"usrgrpid":"6767","permission":"3"}],
             "pages":[{"dashboard_pageid":"701","name":"Page","widgets":[]}]
         });
-        let snapshot =
-            VersionedDashboardSnapshot::from_adapter_raw("conn-synthetic".into(), version, raw)
-                .expect("synthetic dashboard");
+        let snapshot = VersionedDashboardSnapshot::from_adapter_raw(
+            "conn-synthetic".into(),
+            version.clone(),
+            raw.clone(),
+        )
+        .expect("synthetic dashboard");
         let bundle = convert_dashboard(&snapshot, "portable".into()).expect("portable dashboard");
         let portable = serde_json::to_string(&bundle).expect("serialized bundle");
         let yaml = String::from_utf8(
@@ -1283,7 +1384,15 @@ mod tests {
         let reopened =
             zdashstitch_core::formats::read_typed_package_bytes(&zip).expect("read portable ZIP");
         assert_eq!(reopened, bundle);
-        for private_field in ["userid", "usrgrpid", "userGroups", "4242", "5345", "6767"] {
+        for private_field in [
+            "userid",
+            "usrgrpid",
+            "userGroups",
+            "uuid",
+            "4242",
+            "5345",
+            "6767",
+        ] {
             assert!(!portable.contains(private_field));
             assert!(!yaml.contains(private_field));
         }
@@ -1293,6 +1402,23 @@ mod tests {
                 && access.users.len() == 1
                 && access.groups.len() == 1
         }));
+        assert_eq!(snapshot.raw_api_document(), &raw);
+        for uuid in [json!("ed77679ee90641a887977a0266bc02bc"), Value::Null] {
+            let mut raw = raw.clone();
+            raw["uuid"] = uuid;
+            let snapshot = VersionedDashboardSnapshot::from_adapter_raw(
+                "conn-synthetic".into(),
+                version.clone(),
+                raw,
+            )
+            .expect("synthetic dashboard with unsupported UUID");
+            assert_eq!(
+                convert_dashboard(&snapshot, "portable".into())
+                    .err()
+                    .map(|error| error.code()),
+                Some("portable_conversion_unsupported_data")
+            );
+        }
     }
 
     #[test]

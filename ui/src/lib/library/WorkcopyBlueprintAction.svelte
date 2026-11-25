@@ -22,7 +22,10 @@
   let truncated = $state(false);
   let chosen = $state('');
   let roles = $state<CopyBlueprintRequest['roles']>({});
-  let choices = $state<Record<string, { catalog: string; metric: string }>>({});
+  let choices = $state<Record<string, { catalog: string; metric: string; itemid: string }>>({});
+  let lldCandidates = $state<Record<string, Array<{ itemid: string; name: string; key: string }>>>({});
+  let patterns = $state<Record<string, string>>({});
+  let acknowledgeOutside = $state(false);
   let x = $state<number | undefined>(0);
   let y = $state<number | undefined>(0);
   let revision = $state(0);
@@ -65,17 +68,58 @@
     roles = Object.fromEntries((blueprint?.parameters.roles ?? []).map((role) => [
       role.param, { host: null, slots: Object.fromEntries((role.slots ?? []).map((slot) => [slot, null])) }
     ]));
-    choices = Object.fromEntries((blueprint?.parameters.metrics ?? []).map((metric) => [metric.param, { catalog: '', metric: '' }]));
+    choices = Object.fromEntries((blueprint?.parameters.metrics ?? []).map((metric) => [metric.param, { catalog: '', metric: '', itemid: '' }]));
+    lldCandidates = {};
+    patterns = Object.fromEntries((blueprint?.fields ?? []).filter((field) => field.field_type === 1
+      && ['host', 'metric'].includes(field.value.kind)).map((field) => [field.name, '']));
+    acknowledgeOutside = false;
   }
 
   function selectCatalog(param: string): void {
     preview = null;
     choices[param].metric = '';
+    choices[param].itemid = '';
+    delete lldCandidates[param];
     if (!choices[param].catalog) return;
     const index = Number(choices[param].catalog);
     const catalog = catalogs[index];
     if (inventory[index] || !catalog) return;
     void run(async () => { inventory[index] = (await client.catalog(catalog.catalog_id, catalog.version)).metrics; });
+  }
+
+  function clearHostReview(): void {
+    preview = null;
+    lldCandidates = {};
+    for (const choice of Object.values(choices)) choice.itemid = '';
+  }
+
+  function selectedMetric(param: string): CatalogMetric | undefined {
+    const choice = choices[param];
+    if (!choice?.catalog) return undefined;
+    return inventory[Number(choice.catalog)]?.find((metric) => metric.id === choice.metric);
+  }
+
+  function lldHost(param: string): string | null {
+    const uses = blueprint?.fields.filter((field) => field.value.kind === 'metric' && field.value.metric === `$${param}`) ?? [];
+    const selected = uses.map((field) => {
+      const role = roles[field.value.role?.replace(/^\$/, '') ?? ''];
+      return field.value.selection === 'one' ? role?.host : role?.slots[field.value.slot_id ?? ''];
+    });
+    return selected.length > 0 && selected[0] && selected.every((host) => host === selected[0]) ? selected[0] : null;
+  }
+
+  function reviewLld(param: string): void {
+    const hostid = lldHost(param);
+    const choice = choices[param];
+    const catalog = catalogs[Number(choice?.catalog)];
+    if (!hostid || !choice?.metric || !catalog) return;
+    choice.itemid = '';
+    preview = null;
+    void run(async () => {
+      lldCandidates[param] = await client.copyBlueprintLld(id, {
+        revision, hostid, catalog_id: catalog.catalog_id, version: catalog.version, metric_id: choice.metric
+      });
+    });
   }
 
   function findHosts(): void {
@@ -93,11 +137,12 @@
     const metrics: Record<string, CopyBlueprintMetric | null> = {};
     for (const [param, choice] of Object.entries(choices)) {
       const catalog = catalogs[Number(choice.catalog)];
-      metrics[param] = choice.metric && catalog ? { catalog_id: catalog.catalog_id, version: catalog.version, metric_id: choice.metric } : null;
+      metrics[param] = choice.metric && catalog ? { catalog_id: catalog.catalog_id, version: catalog.version, metric_id: choice.metric,
+        ...(choice.itemid ? { itemid: choice.itemid } : {}) } : null;
     }
     const request = { expected_revision: revision, blueprint_id: blueprint.blueprint_id,
       blueprint_revision: entry.revision, page_id: pageId, rebind_widget: rebind?.id,
-      roles: $state.snapshot(roles), metrics, x, y };
+      roles: $state.snapshot(roles), metrics, patterns: $state.snapshot(patterns), x, y };
     void run(async () => { preview = { request, result: await client.copyBlueprint(id, request) }; });
   }
 
@@ -105,7 +150,7 @@
     const current = preview;
     if (!current || (current.result.unresolved.length > 0 && !allowUnbound)) return;
     void run(async () => {
-      await client.copyBlueprint(id, $state.snapshot(current.request), current.result.fingerprint, allowUnbound);
+      await client.copyBlueprint(id, { ...$state.snapshot(current.request), acknowledge_outside: acknowledgeOutside }, current.result.fingerprint, allowUnbound);
       onchanged();
       close();
     });
@@ -140,7 +185,7 @@
             <legend>{i18n.t('reusable.role', { param: role.param })}</legend>
             {#if role.cardinality === 'one'}
               <label>{i18n.t('reusable.blueprint_host')}
-                <select bind:value={roles[role.param].host} onchange={() => preview = null}>
+                <select bind:value={roles[role.param].host} onchange={clearHostReview}>
                   <option value={null}>{i18n.t('reusable.unbound')}</option>
                   {#each hosts as host (host.hostid)}<option value={host.hostid}>{host.name}</option>{/each}
                 </select>
@@ -148,7 +193,7 @@
             {:else}
               {#each role.slots ?? [] as slot (slot)}
                 <label>{i18n.t('reusable.slot', { slot })}
-                  <select bind:value={roles[role.param].slots[slot]} onchange={() => preview = null}>
+                  <select bind:value={roles[role.param].slots[slot]} onchange={clearHostReview}>
                     <option value={null}>{i18n.t('reusable.unbound')}</option>
                     {#each hosts as host (host.hostid)}<option value={host.hostid}>{host.name}</option>{/each}
                   </select>
@@ -172,21 +217,41 @@
             </label>
             {#if choices[metric.param].catalog}
               <label>{i18n.t('reusable.metric', { param: metric.param })}
-                <select bind:value={choices[metric.param].metric} onchange={() => preview = null}>
+                  <select bind:value={choices[metric.param].metric} onchange={() => { preview = null; choices[metric.param].itemid = ''; delete lldCandidates[metric.param]; }}>
                   <option value="">{i18n.t('reusable.unbound')}</option>
                   {#each (inventory[Number(choices[metric.param].catalog)] ?? [])
                     .filter((option) => ['numeric_float', 'numeric_unsigned'].includes(option.value_type)
-                      && ['template_item', 'host_item'].includes(option.origin)
+                      && ['template_item', 'host_item', 'lld_prototype'].includes(option.origin)
                       && (metric.value_type === undefined || metric.value_type === option.value_type)
                       && (metric.units === undefined || metric.units === option.units)) as option (option.id)}
                     <option value={option.id}>{option.name}</option>
                   {/each}
                 </select>
               </label>
+              {#if selectedMetric(metric.param)?.origin === 'lld_prototype'}
+                <button type="button" disabled={busy || !connected || !lldHost(metric.param)} onclick={() => reviewLld(metric.param)}>{i18n.t('bindings.mapping.choose_lld_instance')}</button>
+                {#if lldCandidates[metric.param]}
+                  <label>{i18n.t('portable_lld.candidate')}
+                    <select bind:value={choices[metric.param].itemid} onchange={() => preview = null}>
+                      <option value="">{i18n.t('portable_lld.choose')}</option>
+                      {#each lldCandidates[metric.param] as candidate (candidate.itemid)}<option value={candidate.itemid}>{candidate.name}: {candidate.key}</option>{/each}
+                    </select>
+                  </label>
+                  {#if lldCandidates[metric.param].length === 0}<p>{i18n.t('portable_lld.empty')}</p>{/if}
+                {/if}
+              {/if}
             {/if}
           </fieldset>
         {/if}
       {/each}
+      {#if Object.keys(patterns).length}
+        <p>{i18n.t('portable_review.help')}</p>
+        {#each Object.keys(patterns) as field (field)}
+          <label>{i18n.t('portable_review.pattern')} · {field}
+            <input bind:value={patterns[field]} maxlength="255" disabled={busy} oninput={() => { preview = null; acknowledgeOutside = false; }} />
+          </label>
+        {/each}
+      {/if}
       {#if !rebind}
         <label>{i18n.t('reusable.blueprint_x')} <input type="number" min="0" max="71" bind:value={x} disabled={busy} oninput={() => preview = null} /></label>
         <label>{i18n.t('reusable.blueprint_y')} <input type="number" min="0" max="63" bind:value={y} disabled={busy} oninput={() => preview = null} /></label>
@@ -194,6 +259,16 @@
     {/if}
     {#if preview}
       <p>{preview.result.widget.name}</p>
+      {#if preview.result.pattern_matches}
+        <p>{i18n.t('clone.pattern.visible_scope')}</p>
+        <p>{i18n.t('portable_review.matches', { count: preview.result.pattern_matches.length })}</p>
+        <ul>{#each preview.result.pattern_matches as match (match.itemid)}
+          <li>{match.host_name} — {match.item_name}{!match.selected ? ` · ${i18n.t('portable_review.outside')}` : ''}</li>
+        {/each}</ul>
+        {#if preview.result.pattern_matches.some((match) => !match.selected)}
+          <label><input type="checkbox" bind:checked={acknowledgeOutside} disabled={busy} /> {i18n.t('portable_review.acknowledge_outside')}</label>
+        {/if}
+      {/if}
       {#if preview.result.unresolved.length}
         <p>{i18n.t('reusable.unresolved', { count: preview.result.unresolved.length })}</p>
         <label><input type="checkbox" bind:checked={allowUnbound} disabled={busy} /> {i18n.t('reusable.blueprint_keep_unbound')}</label>
@@ -204,7 +279,7 @@
     {#if message}<p role="alert">{message}</p>{/if}
     {#snippet actions()}
       {#if preview}
-        <button type="button" disabled={busy || (preview.result.unresolved.length > 0 && !allowUnbound)} onclick={insert}>{i18n.t(rebind ? 'reusable.apply' : 'reusable.insert')}</button>
+        <button type="button" disabled={busy || (preview.result.unresolved.length > 0 && !allowUnbound) || (preview.result.pattern_matches?.some((match) => !match.selected) && !acknowledgeOutside)} onclick={insert}>{i18n.t(rebind ? 'reusable.apply' : 'reusable.insert')}</button>
       {:else}
         <button type="button" disabled={busy || !blueprint || x === undefined || y === undefined} onclick={review}>{i18n.t('reusable.review')}</button>
       {/if}

@@ -303,6 +303,15 @@ impl VerifiedDashboardCreate {
         self.access.as_ref().map(|verified| &verified.state)
     }
 
+    #[must_use]
+    pub fn portable_rotation(&self) -> Option<zdashstitch_core::formats::DashboardRotation> {
+        if self.portable {
+            graph_8_0::dashboard_rotation(&self.create_params)
+        } else {
+            None
+        }
+    }
+
     /// Scoped 8.0.0 create contracts are separate from the legacy copy path.
     pub fn scoped_contract(&self) -> Option<&'static str> {
         self.scoped_graph
@@ -1060,6 +1069,11 @@ fn validate_portable_create_document(
         &["name", "display_period", "auto_start", "pages"],
         "dashboard",
     )?;
+    if graph_8_0::dashboard_rotation(document)
+        != Some(zdashstitch_core::formats::DashboardRotation::LEGACY_DEFAULT)
+    {
+        return Err(shape("dashboard"));
+    }
     let registry = AdapterRegistry::widget_capabilities(version)
         .map_err(|_| CreateRejection::new(CreateRejectionCode::AdapterUnsupported))?;
     for page in document
@@ -1235,8 +1249,15 @@ pub fn dashboard_comparison_content(snapshot: &VersionedDashboardSnapshot) -> Op
 pub fn dashboard_content_fingerprint(snapshot: &VersionedDashboardSnapshot) -> Option<String> {
     let raw = snapshot.raw_api_document();
     if graph_8_0::exact_version(snapshot.server_version()) {
-        if !graph_8_0::graph_readback_supported(raw) && clone_8_0::supported_content(raw).is_none()
-        {
+        let supported = graph_8_0::graph_and_item_readback(raw)
+            .or_else(|| graph_8_0::pattern_graph_and_item_readback(raw))
+            .or_else(|| graph_8_0::independent_role_pairs_readback(raw))
+            .or_else(|| graph_8_0::graph_and_items_composition_readback(raw))
+            .unwrap_or_else(|| {
+                graph_8_0::graph_readback_supported(raw)
+                    || clone_8_0::supported_content(raw).is_some()
+            });
+        if !supported {
             return None;
         }
     } else {
@@ -1520,11 +1541,34 @@ impl ReadWriteGateway {
         create: VerifiedDashboardCreate,
         selection: &crate::DashboardAccessSelection,
     ) -> std::result::Result<VerifiedDashboardCreate, CreateRejection> {
-        if create.scoped_graph.is_none() {
-            return Err(
-                CreateRejection::new(CreateRejectionCode::ContractUnverified)
-                    .with("contract", crate::dashboard_access::CONTRACT),
-            );
+        let unverified = || {
+            CreateRejection::new(CreateRejectionCode::ContractUnverified)
+                .with("contract", crate::dashboard_access::CONTRACT)
+        };
+        let scoped = create.scoped_graph.as_ref().ok_or_else(unverified)?;
+        if scoped.is_update_only() {
+            return Err(unverified());
+        }
+        if scoped.is_graph_and_item()
+            || scoped.is_special_mixed_pair()
+            || scoped.is_independent_role_pairs()
+            || scoped.is_graph_and_items_composition()
+            || scoped.nondefault_rotation
+        {
+            if selection.private == Some(false)
+                || selection.owner.is_some()
+                || selection
+                    .users
+                    .as_ref()
+                    .is_some_and(|users| !users.is_empty())
+                || selection
+                    .groups
+                    .as_ref()
+                    .is_some_and(|groups| !groups.is_empty())
+            {
+                return Err(unverified());
+            }
+            return Ok(create);
         }
         self.bind_eight_zero_create_access(create, selection).await
     }
@@ -1625,7 +1669,12 @@ impl ReadWriteGateway {
         G: FnOnce() -> bool + Send,
         V: AsyncFnOnce() -> bool + Send,
     {
-        if !create.portable {
+        if !create.portable
+            || create
+                .scoped_graph
+                .as_ref()
+                .is_some_and(graph_8_0::ScopedGraphCreate::is_update_only)
+        {
             return DashboardCreateOutcome::FailedBeforeSend(CreateSendRefusal::BindingsChanged);
         }
         self.create_dashboard_with_source(create, None, verify_bindings, before_send)

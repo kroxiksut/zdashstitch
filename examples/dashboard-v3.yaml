@@ -1,0 +1,24 @@
+format: zdashstitch.project/v3
+project_id: rotation-demo
+kind: dashboard
+declared_compatibility:
+  minimum: 8.0.0
+  maximum_exclusive: 8.1.0
+provenance:
+  kind: local
+catalogs: []
+roles: {}
+root:
+  id: rotation-demo
+  name: Dashboard rotation
+  kind: global
+  rotation:
+    auto_start: false
+    display_period: 120
+  pages:
+    - id: first-page
+      name: First page
+      widgets: []
+    - id: second-page
+      name: Second page
+      widgets: []

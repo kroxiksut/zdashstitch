@@ -778,6 +778,8 @@ export const catalogs = {
     "drafts.portable.bindings.stale": "The copy changed. Load the metric mappings again.",
     "drafts.portable.bindings.unavailable": "Unavailable",
     "drafts.portable.blocker.binding_required": "Server-bound fields need a portable mapping before this copy can be converted.",
+    "drafts.portable.blocker.dashboard_period_unsupported": "The portable format cannot keep this dashboard’s custom page display period. You can take an individual page instead.",
+    "drafts.portable.blocker.dashboard_rotation_unsupported": "The portable format cannot keep this dashboard’s automatic slideshow setting. You can take an individual page instead.",
     "drafts.portable.blocker.field_unsupported": "A widget field is not supported for portable conversion.",
     "drafts.portable.blocker.graph_binding_required": "Graph fields need a portable mapping before this copy can be converted.",
     "drafts.portable.blocker.host_binding_required": "Host fields need to be assigned to portable roles before this copy can be converted.",
@@ -992,6 +994,7 @@ export const catalogs = {
     "object.page.widget_count": "{count, plural, one {# widget} other {# widgets}}",
     "offline_builder.add_graph": "Add graph with selected numeric metrics",
     "offline_builder.add_item": "Add item value for selected metric",
+    "offline_builder.add_metric_slot": "Add graph row for another slot",
     "offline_builder.add_repeat": "Add item value for each host",
     "offline_builder.add_role": "Add role",
     "offline_builder.apply_graph": "Apply graph changes",
@@ -1035,6 +1038,7 @@ export const catalogs = {
     "offline_builder.profile_unavailable": "No local widget registry is available for the version declared in this draft.",
     "offline_builder.reload": "Reload saved version",
     "offline_builder.remove": "Remove",
+    "offline_builder.remove_metric_row": "Remove this metric row",
     "offline_builder.remove_role": "Remove role {role}",
     "offline_builder.repeated": "Repeated for each host",
     "offline_builder.role_id": "Role ID",
@@ -1065,8 +1069,10 @@ export const catalogs = {
     "offline_builder.widgets": "Widgets to save",
     "offline_dashboard.add": "Add page",
     "offline_dashboard.add_page": "Saved local page",
+    "offline_dashboard.auto_start": "Start slideshow",
     "offline_dashboard.back": "Back to dashboard",
     "offline_dashboard.conflict": "This dashboard changed in another tab. Reopen it before saving.",
+    "offline_dashboard.display_period": "Default slideshow interval",
     "offline_dashboard.export": "Export dashboard package",
     "offline_dashboard.export_caution": "The package may contain internal information. Check your organization's rules before sharing it externally.",
     "offline_dashboard.export_failed": "The dashboard package could not be prepared. The saved dashboard was not changed.",
@@ -1560,6 +1566,7 @@ export const catalogs = {
     "publication.portable.check_link": "Check on the server",
     "publication.portable.choose_target": "Choose a private dashboard",
     "publication.portable.create_another": "Create another dashboard from this draft",
+    "publication.portable.create_item_unverified": "This Item value configuration cannot be used to create a dashboard on Zabbix 8.0.0.",
     "publication.portable.created": "Created from this draft",
     "publication.portable.current": "The dashboard matches the saved version.",
     "publication.portable.diff_add_field": "In “{widget}” on “{page}”, add {name} with value “{after}”",
@@ -1578,6 +1585,7 @@ export const catalogs = {
     "publication.portable.link_pending": "The write was verified. Reconcile the result to finish saving the link.",
     "publication.portable.location_x": "Column X",
     "publication.portable.location_y": "Row Y",
+    "publication.portable.materialization_unsupported": "Publication of the selected widget configuration is unavailable.",
     "publication.portable.missing": "The dashboard is missing or inaccessible.",
     "publication.portable.other_server": "The link belongs to another server or connection identity.",
     "publication.portable.page_position": "Position of the added page",
@@ -1586,6 +1594,8 @@ export const catalogs = {
     "publication.portable.preview_source": "Draft “{name}”",
     "publication.portable.question_update": "Apply the planned change to “{name}”?",
     "publication.portable.require_connection": "To publish, connect to Zabbix 8.0.0 and enable write mode.",
+    "publication.portable.rotation_create_unverified": "Creating a dashboard with these slideshow settings is unverified for this version or dashboard contents.",
+    "publication.portable.rotation_update_unverified": "The draft’s slideshow settings differ from the server dashboard. Updating these settings through this tool is unavailable.",
     "publication.portable.select": "Select",
     "publication.portable.source_page": "Source page",
     "publication.portable.source_widgets": "Graph widgets to add",
@@ -2921,6 +2931,8 @@ export const catalogs = {
     "drafts.portable.bindings.stale": "Копия изменилась. Загрузите сопоставления метрик заново.",
     "drafts.portable.bindings.unavailable": "Недоступно",
     "drafts.portable.blocker.binding_required": "Сначала задайте переносимое сопоставление для полей, связанных с сервером.",
+    "drafts.portable.blocker.dashboard_period_unsupported": "Переносимый формат не сохраняет заданный для этой панели период отображения страниц. Можно взять отдельную страницу.",
+    "drafts.portable.blocker.dashboard_rotation_unsupported": "Переносимый формат не сохраняет настройку автозапуска слайд-шоу этой панели. Можно взять отдельную страницу.",
     "drafts.portable.blocker.field_unsupported": "Это поле виджета не поддерживается при переносимом преобразовании.",
     "drafts.portable.blocker.graph_binding_required": "Сначала задайте переносимое сопоставление для полей графиков.",
     "drafts.portable.blocker.host_binding_required": "Сначала назначьте полям узлов сети переносимые роли.",
@@ -3135,6 +3147,7 @@ export const catalogs = {
     "object.page.widget_count": "{count, plural, one {# виджет} few {# виджета} many {# виджетов} other {# виджета}}",
     "offline_builder.add_graph": "Добавить график с выбранными числовыми метриками",
     "offline_builder.add_item": "Добавить значение выбранного элемента данных",
+    "offline_builder.add_metric_slot": "Добавить ряд графика для другого слота",
     "offline_builder.add_repeat": "Добавить значение элемента данных для каждого узла сети",
     "offline_builder.add_role": "Добавить роль",
     "offline_builder.apply_graph": "Применить изменения графика",
@@ -3178,6 +3191,7 @@ export const catalogs = {
     "offline_builder.profile_unavailable": "Для версии из этого черновика нет локального реестра виджетов.",
     "offline_builder.reload": "Загрузить сохранённую версию",
     "offline_builder.remove": "Удалить",
+    "offline_builder.remove_metric_row": "Убрать этот ряд метрики",
     "offline_builder.remove_role": "Удалить роль {role}",
     "offline_builder.repeated": "Повтор для каждого узла сети",
     "offline_builder.role_id": "ID роли",
@@ -3208,8 +3222,10 @@ export const catalogs = {
     "offline_builder.widgets": "Виджеты для сохранения",
     "offline_dashboard.add": "Добавить страницу",
     "offline_dashboard.add_page": "Сохранённая локальная страница",
+    "offline_dashboard.auto_start": "Запустить слайд-шоу",
     "offline_dashboard.back": "К панели",
     "offline_dashboard.conflict": "Панель изменилась в другой вкладке. Откройте её заново перед сохранением.",
+    "offline_dashboard.display_period": "Интервал по умолчанию для слайд-шоу",
     "offline_dashboard.export": "Экспортировать пакет панели",
     "offline_dashboard.export_caution": "Пакет может содержать внутренние сведения. Перед внешней передачей проверьте правила вашей организации.",
     "offline_dashboard.export_failed": "Не удалось подготовить пакет панели. Сохранённая панель не изменилась.",
@@ -3703,6 +3719,7 @@ export const catalogs = {
     "publication.portable.check_link": "Проверить на сервере",
     "publication.portable.choose_target": "Выбрать личную панель",
     "publication.portable.create_another": "Создать ещё одну панель из этого черновика",
+    "publication.portable.create_item_unverified": "С такой настройкой виджета «Значение элемента данных» создать панель в Zabbix 8.0.0 нельзя.",
     "publication.portable.created": "Создано из этого черновика",
     "publication.portable.current": "Панель совпадает с сохранённой версией.",
     "publication.portable.diff_add_field": "В виджете «{widget}» на странице «{page}» добавить поле {name} со значением «{after}»",
@@ -3721,6 +3738,7 @@ export const catalogs = {
     "publication.portable.link_pending": "Запись проверена. Сверьте результат, чтобы сохранить связь с черновиком.",
     "publication.portable.location_x": "Столбец X",
     "publication.portable.location_y": "Строка Y",
+    "publication.portable.materialization_unsupported": "Публикация выбранной конфигурации виджетов недоступна.",
     "publication.portable.missing": "Панель отсутствует или недоступна.",
     "publication.portable.other_server": "Связь относится к другому серверу или учётной записи подключения.",
     "publication.portable.page_position": "Позиция добавляемой страницы",
@@ -3729,6 +3747,8 @@ export const catalogs = {
     "publication.portable.preview_source": "Черновик «{name}»",
     "publication.portable.question_update": "Применить запланированное изменение к панели «{name}»?",
     "publication.portable.require_connection": "Чтобы опубликовать панель, подключитесь к Zabbix 8.0.0 и разрешите запись.",
+    "publication.portable.rotation_create_unverified": "Создание панели с такими настройками слайд-шоу не проверено для этой версии или этого содержимого панели.",
+    "publication.portable.rotation_update_unverified": "Настройки слайд-шоу в черновике отличаются от настроек панели на сервере. Изменение этих настроек через приложение недоступно.",
     "publication.portable.select": "Выбрать",
     "publication.portable.source_page": "Исходная страница",
     "publication.portable.source_widgets": "Графики для добавления",
@@ -5420,6 +5440,8 @@ export const placeholderTypes = {
   "drafts.portable.bindings.stale": {},
   "drafts.portable.bindings.unavailable": {},
   "drafts.portable.blocker.binding_required": {},
+  "drafts.portable.blocker.dashboard_period_unsupported": {},
+  "drafts.portable.blocker.dashboard_rotation_unsupported": {},
   "drafts.portable.blocker.field_unsupported": {},
   "drafts.portable.blocker.graph_binding_required": {},
   "drafts.portable.blocker.host_binding_required": {},
@@ -5689,6 +5711,7 @@ export const placeholderTypes = {
   },
   "offline_builder.add_graph": {},
   "offline_builder.add_item": {},
+  "offline_builder.add_metric_slot": {},
   "offline_builder.add_repeat": {},
   "offline_builder.add_role": {},
   "offline_builder.apply_graph": {},
@@ -5750,6 +5773,7 @@ export const placeholderTypes = {
   "offline_builder.profile_unavailable": {},
   "offline_builder.reload": {},
   "offline_builder.remove": {},
+  "offline_builder.remove_metric_row": {},
   "offline_builder.remove_role": {
     "role": "text"
   },
@@ -5784,8 +5808,10 @@ export const placeholderTypes = {
   "offline_builder.widgets": {},
   "offline_dashboard.add": {},
   "offline_dashboard.add_page": {},
+  "offline_dashboard.auto_start": {},
   "offline_dashboard.back": {},
   "offline_dashboard.conflict": {},
+  "offline_dashboard.display_period": {},
   "offline_dashboard.export": {},
   "offline_dashboard.export_caution": {},
   "offline_dashboard.export_failed": {},
@@ -6485,6 +6511,7 @@ export const placeholderTypes = {
   "publication.portable.check_link": {},
   "publication.portable.choose_target": {},
   "publication.portable.create_another": {},
+  "publication.portable.create_item_unverified": {},
   "publication.portable.created": {},
   "publication.portable.current": {},
   "publication.portable.diff_add_field": {
@@ -6554,6 +6581,7 @@ export const placeholderTypes = {
   "publication.portable.link_pending": {},
   "publication.portable.location_x": {},
   "publication.portable.location_y": {},
+  "publication.portable.materialization_unsupported": {},
   "publication.portable.missing": {},
   "publication.portable.other_server": {},
   "publication.portable.page_position": {},
@@ -6568,6 +6596,8 @@ export const placeholderTypes = {
     "name": "text"
   },
   "publication.portable.require_connection": {},
+  "publication.portable.rotation_create_unverified": {},
+  "publication.portable.rotation_update_unverified": {},
   "publication.portable.select": {},
   "publication.portable.source_page": {},
   "publication.portable.source_widgets": {},
@@ -9739,6 +9769,12 @@ export interface MessageParamsById {
   "drafts.portable.blocker.binding_required": {
 
   };
+  "drafts.portable.blocker.dashboard_period_unsupported": {
+
+  };
+  "drafts.portable.blocker.dashboard_rotation_unsupported": {
+
+  };
   "drafts.portable.blocker.field_unsupported": {
 
   };
@@ -10384,6 +10420,9 @@ export interface MessageParamsById {
   "offline_builder.add_item": {
 
   };
+  "offline_builder.add_metric_slot": {
+
+  };
   "offline_builder.add_repeat": {
 
   };
@@ -10515,6 +10554,9 @@ export interface MessageParamsById {
   "offline_builder.remove": {
 
   };
+  "offline_builder.remove_metric_row": {
+
+  };
   "offline_builder.remove_role": {
     "role": string;
   };
@@ -10605,10 +10647,16 @@ export interface MessageParamsById {
   "offline_dashboard.add_page": {
 
   };
+  "offline_dashboard.auto_start": {
+
+  };
   "offline_dashboard.back": {
 
   };
   "offline_dashboard.conflict": {
+
+  };
+  "offline_dashboard.display_period": {
 
   };
   "offline_dashboard.export": {
@@ -12118,6 +12166,9 @@ export interface MessageParamsById {
   "publication.portable.create_another": {
 
   };
+  "publication.portable.create_item_unverified": {
+
+  };
   "publication.portable.created": {
 
   };
@@ -12201,6 +12252,9 @@ export interface MessageParamsById {
   "publication.portable.location_y": {
 
   };
+  "publication.portable.materialization_unsupported": {
+
+  };
   "publication.portable.missing": {
 
   };
@@ -12223,6 +12277,12 @@ export interface MessageParamsById {
     "name": string;
   };
   "publication.portable.require_connection": {
+
+  };
+  "publication.portable.rotation_create_unverified": {
+
+  };
+  "publication.portable.rotation_update_unverified": {
 
   };
   "publication.portable.select": {

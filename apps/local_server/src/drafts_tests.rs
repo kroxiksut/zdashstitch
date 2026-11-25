@@ -79,6 +79,7 @@ async fn rpc(
         .and_then(|value| value.to_str().ok())
         == Some(format!("Bearer {TOKEN}").as_str());
     let result = match method.as_str() {
+        "apiinfo.version" if script.list["exact_8_0"] == true => json!("8.0.0"),
         "apiinfo.version" if script.list["clone_8_0"] == true => json!("8.0.2"),
         "apiinfo.version" => json!("7.4.16"),
         "user.checkAuthentication" if body["params"]["token"] == TOKEN => {
@@ -3133,6 +3134,7 @@ async fn portable_dynamic_masks_persist_and_revalidate_confirmation() {
             id: bundle.project.project_id.clone(),
             name: "Synthetic".into(),
             kind: zdashstitch_core::formats::DashboardKind::Global,
+            rotation: None,
             pages: vec![page],
         });
     let dashboard = zdashstitch_application::offline_dashboards::OfflineDashboardStore::new(
@@ -3952,7 +3954,11 @@ async fn reusable_style_requires_session_confirmation_and_retains_local_sources(
     use zdashstitch_core::formats::{StyleProfile, from_yaml_str, load_typed_project_file};
 
     let app = App::start(Script::default()).await;
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .unwrap_or_else(|| panic!("workspace"))
+        .join("examples");
     let bundle = load_typed_project_file(&root.join("page-v2.yaml"))
         .unwrap_or_else(|error| panic!("fixture: {error}"));
     let store = OfflinePageStore::new(app.storage.path().to_path_buf());

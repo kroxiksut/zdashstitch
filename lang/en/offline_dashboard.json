@@ -2,6 +2,8 @@
   "offline_dashboard.title": { "message": "Create a local dashboard", "placeholders": {} },
   "offline_dashboard.help": { "message": "Add saved local pages to a dashboard. Each page is copied when you save; later changes to the source page do not change this dashboard.", "placeholders": {} },
   "offline_dashboard.name": { "message": "Dashboard name", "placeholders": {} },
+  "offline_dashboard.auto_start": { "message": "Start slideshow", "placeholders": {} },
+  "offline_dashboard.display_period": { "message": "Default slideshow interval", "placeholders": {} },
   "offline_dashboard.pages": { "message": "Dashboard pages", "placeholders": {} },
   "offline_dashboard.widget_count": { "message": "Widgets: {count}", "placeholders": { "count": "number" } },
   "offline_dashboard.move_up": { "message": "Move up", "placeholders": {} },

@@ -13,7 +13,8 @@ use zdashstitch_core::formats::{
     ZabbixWidgetField, ZabbixWidgetFieldValue,
 };
 use zdashstitch_zabbix::{
-    BlueprintItemBinding, ItemFlags, ReadOnlyGateway, ZabbixVersion, is_zabbix_id,
+    BlueprintDiscoveryBinding, BlueprintItemBinding, BlueprintPatternBinding,
+    BlueprintPatternMatch, ItemFlags, ReadOnlyGateway, ZabbixVersion, is_zabbix_id,
 };
 
 use crate::catalog_library::CatalogLibrary;
@@ -46,6 +47,8 @@ pub(crate) struct AddWidgetEntry {
     pub height: u32,
     pub view_mode: u8,
     pub fields: Vec<ResolvedBlueprintField>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pattern: Option<BlueprintPatternBinding>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -82,6 +85,10 @@ pub struct CopyBlueprintRequest {
     rebind_widget: Option<String>,
     roles: BTreeMap<String, RoleChoice>,
     metrics: BTreeMap<String, Option<MetricChoice>>,
+    #[serde(default)]
+    patterns: BTreeMap<String, String>,
+    #[serde(default)]
+    acknowledge_outside: bool,
     x: u32,
     y: u32,
 }
@@ -99,6 +106,27 @@ struct MetricChoice {
     catalog_id: String,
     version: u32,
     metric_id: String,
+    #[serde(default)]
+    itemid: Option<String>,
+}
+
+/// Read-only request for target instances of an LLD prototype.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlueprintLldRequest {
+    revision: u64,
+    hostid: String,
+    catalog_id: String,
+    version: u32,
+    metric_id: String,
+}
+
+/// A visible, independently checked discovery instance; it grants no write authority.
+#[derive(Serialize)]
+pub struct BlueprintLldCandidate {
+    itemid: String,
+    name: String,
+    key: String,
 }
 
 #[derive(Serialize)]
@@ -107,6 +135,8 @@ pub struct CopyBlueprintPreview {
     pub widget: DraftWidgetPreview,
     pub unresolved: Vec<String>,
     pub fingerprint: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pattern_matches: Option<Vec<BlueprintPatternMatch>>,
 }
 
 #[derive(Serialize)]
@@ -159,6 +189,13 @@ impl AddWidgetEntry {
             && self.height > 0
             && self.x.saturating_add(self.width) <= 72
             && self.y.saturating_add(self.height) <= 64
+            && self.pattern.as_ref().is_none_or(|pattern| {
+                (2..=4).contains(&pattern.selected_hosts.len())
+                    && pattern.selected_hosts.iter().all(|id| is_zabbix_id(id))
+                    && pattern.selected_hosts.iter().collect::<BTreeSet<_>>().len()
+                        == pattern.selected_hosts.len()
+                    && is_fingerprint(&pattern.fingerprint)
+            })
             && (1..=128).contains(&self.fields.len())
             && self.fields.iter().all(|field| {
                 (1..=128).contains(&field.name.len())
@@ -170,6 +207,17 @@ impl AddWidgetEntry {
                         && binding.key.len() <= 8192
                         && binding.units.len() <= 8192
                         && matches!(binding.value_type, 0 | 3)
+                        && binding.discovery.as_ref().is_none_or(|discovery| {
+                            is_zabbix_id(&discovery.prototype_id)
+                                && !discovery.prototype_key.is_empty()
+                                && discovery.prototype_key.len() <= 8192
+                                && [&discovery.template_uuid, &discovery.prototype_uuid]
+                                    .iter()
+                                    .all(|uuid| {
+                                        uuid.len() == 32
+                                            && uuid.bytes().all(|byte| byte.is_ascii_hexdigit())
+                                    })
+                        })
                 })
                 && match (&field.value, field.field_type) {
                     (Some(ResolvedValue::Integer(_)), 0) => true,
@@ -190,7 +238,13 @@ impl AddWidgetEntry {
         ))
     }
 
-    pub(crate) fn publication_input(&self) -> Option<(Value, Vec<BlueprintItemBinding>)> {
+    pub(crate) fn publication_input(
+        &self,
+    ) -> Option<(
+        Value,
+        Vec<BlueprintItemBinding>,
+        Option<BlueprintPatternBinding>,
+    )> {
         let mut bindings = BTreeMap::new();
         let fields = self
             .fields
@@ -219,6 +273,7 @@ impl AddWidgetEntry {
                 "width": self.width.to_string(), "height": self.height.to_string(), "fields": fields
             }),
             bindings.into_values().collect(),
+            self.pattern.clone(),
         ))
     }
 
@@ -241,26 +296,51 @@ impl AddWidgetEntry {
         }
     }
 
-    pub(crate) fn portable_widget(&self) -> Result<Widget, WorkcopyError> {
-        if self.view_mode != 0 {
+    pub(crate) fn portable_widget(
+        &self,
+        pattern_role: Option<&str>,
+    ) -> Result<Widget, WorkcopyError> {
+        if self.view_mode != 0 || self.pattern.is_some() != pattern_role.is_some() {
+            return Err(WorkcopyError::new("portable_conversion_unsupported_data"));
+        }
+        if self.pattern.is_some()
+            && (self.widget_type != "svggraph"
+                || !self
+                    .fields
+                    .iter()
+                    .any(|field| crate::compatibility::is_svggraph_pattern_field(&field.name)))
+        {
             return Err(WorkcopyError::new("portable_conversion_unsupported_data"));
         }
         let fields = self
             .fields
             .iter()
             .map(|field| {
-                let value = match (&field.value, field.field_type) {
-                    (Some(ResolvedValue::Integer(value)), 0) => ZabbixWidgetFieldValue::Integer {
-                        value: i64::from(*value),
-                    },
-                    (Some(ResolvedValue::Text(value)), 1) => ZabbixWidgetFieldValue::String {
+                let pattern_field = self.widget_type == "svggraph"
+                    && crate::compatibility::is_svggraph_pattern_field(&field.name);
+                let value = match (&field.value, field.field_type, pattern_field, pattern_role) {
+                    (Some(ResolvedValue::Text(value)), 1, true, Some(role)) => {
+                        ZabbixWidgetFieldValue::DynamicPattern {
+                            value: value.clone(),
+                            role: role.to_owned(),
+                        }
+                    }
+                    (_, _, true, _) => {
+                        return Err(WorkcopyError::new("portable_conversion_unsupported_data"));
+                    }
+                    (Some(ResolvedValue::Integer(value)), 0, _, _) => {
+                        ZabbixWidgetFieldValue::Integer {
+                            value: i64::from(*value),
+                        }
+                    }
+                    (Some(ResolvedValue::Text(value)), 1, _, _) => ZabbixWidgetFieldValue::String {
                         value: value.clone(),
                     },
-                    (_, 3) => ZabbixWidgetFieldValue::Unresolved {
+                    (_, 3, _, _) => ZabbixWidgetFieldValue::Unresolved {
                         object_kind: ZabbixObjectKind::Host,
                         display_name: String::new(),
                     },
-                    (_, 4) => ZabbixWidgetFieldValue::Unresolved {
+                    (_, 4, _, _) => ZabbixWidgetFieldValue::Unresolved {
                         object_kind: ZabbixObjectKind::Item,
                         display_name: String::new(),
                     },
@@ -287,6 +367,10 @@ impl AddWidgetEntry {
                 h: u16::try_from(self.height).map_err(|_| corrupt())?,
             },
         })
+    }
+
+    pub(crate) fn has_pattern(&self) -> bool {
+        self.pattern.is_some()
     }
 }
 
@@ -327,6 +411,56 @@ fn check_location(page: &DraftPage, widget: &DraftWidget) -> Result<(), Workcopy
 }
 
 impl WorkcopyService {
+    /// List fully verified instances on a selected target without granting write authority.
+    pub async fn review_blueprint_lld(
+        &self,
+        local_id: &str,
+        reader: &ReadOnlyGateway,
+        request: &BlueprintLldRequest,
+    ) -> Result<Vec<BlueprintLldCandidate>, WorkcopyError> {
+        let (file, base, _) = self.load_log(local_id)?;
+        if file.revision != request.revision
+            || base.server_version() != &reader.capabilities().version
+            || file.source.server_identity_fingerprint.as_deref()
+                != Some(reader.identity().fingerprint())
+            || reader.capabilities().version.to_string() != "8.0.0"
+            || !is_zabbix_id(&request.hostid)
+        {
+            return Err(binding_required());
+        }
+        let catalog = CatalogLibrary::new(self.store.root_path());
+        let choice = MetricChoice {
+            catalog_id: request.catalog_id.clone(),
+            version: request.version,
+            metric_id: request.metric_id.clone(),
+            itemid: None,
+        };
+        let found = reader
+            .portable_host_items(&request.hostid)
+            .await
+            .map_err(connect_error)?;
+        if found.truncated {
+            return Err(WorkcopyError::new(
+                "reusable_blueprint_inventory_incomplete",
+            ));
+        }
+        let candidates =
+            lld_candidates(reader, &catalog, &choice, &request.hostid, &found.objects).await?;
+        if self.load_log(local_id)?.0.revision != request.revision
+            || !reader.matches_live_version().await.map_err(connect_error)?
+        {
+            return Err(WorkcopyError::new("workcopy_revision_conflict"));
+        }
+        Ok(candidates
+            .into_iter()
+            .map(|(item, _)| BlueprintLldCandidate {
+                itemid: item.itemid,
+                name: item.name,
+                key: item.key,
+            })
+            .collect())
+    }
+
     pub fn workcopy_blueprint_state(
         &self,
         local_id: &str,
@@ -334,14 +468,17 @@ impl WorkcopyService {
         let (file, base, log) = self.load_log(local_id)?;
         let publication = only_blueprint(&log)
             .filter(|entry| {
-                entry.publication_input().is_some_and(|(widget, bindings)| {
-                    zdashstitch_zabbix::can_preview_blueprint_append(
-                        &base,
-                        &entry.page_id,
-                        &widget,
-                        &bindings,
-                    )
-                })
+                entry
+                    .publication_input()
+                    .is_some_and(|(widget, bindings, pattern)| {
+                        zdashstitch_zabbix::can_preview_blueprint_append(
+                            &base,
+                            &entry.page_id,
+                            &widget,
+                            &bindings,
+                            pattern.as_ref(),
+                        )
+                    })
             })
             .map(|entry| -> Result<_, WorkcopyError> {
                 let widget = entry.widget();
@@ -457,6 +594,7 @@ impl WorkcopyService {
                 .and_then(|attrs| attrs.view_mode)
                 .unwrap_or(0),
             fields: Vec::new(),
+            pattern: None,
         };
         let widget = entry.widget();
         let mut view = super::view::materialize(&file, base.raw_api_document(), &registry)?;
@@ -472,6 +610,8 @@ impl WorkcopyService {
         let catalog = CatalogLibrary::new(root);
         let hosts = verified_hosts(request, reader).await?;
         let mut inventory = BTreeMap::new();
+        let mut pattern_hosts = BTreeMap::new();
+        let mut used_patterns = BTreeSet::new();
         for field in &blueprint.fields {
             let kind = zdashstitch_zabbix::WidgetFieldType::try_from(u16::from(field.field_type))
                 .map_err(|_| shape())?;
@@ -490,6 +630,36 @@ impl WorkcopyService {
                 } if field.field_type == 3 => {
                     selected_host(request, role, *selection, slot_id.as_deref())?
                         .map(ResolvedValue::Host)
+                }
+                BlueprintFieldValue::Host {
+                    role,
+                    selection,
+                    slot_id,
+                } if field.field_type == 1 => {
+                    let host = selected_host(request, role, *selection, slot_id.as_deref())?
+                        .ok_or_else(binding_required)?;
+                    if !hosts.contains(&host) || !field.name.starts_with("ds.0.hosts.") {
+                        return Err(shape());
+                    }
+                    let value = request.patterns.get(&field.name).ok_or_else(assignments)?;
+                    used_patterns.insert(field.name.clone());
+                    pattern_hosts.insert(field.name.clone(), host);
+                    Some(ResolvedValue::Text(value.clone()))
+                }
+                BlueprintFieldValue::Metric {
+                    role,
+                    selection,
+                    slot_id,
+                    ..
+                } if field.field_type == 1 => {
+                    if !field.name.starts_with("ds.0.items.")
+                        || selected_host(request, role, *selection, slot_id.as_deref())?.is_none()
+                    {
+                        return Err(shape());
+                    }
+                    let value = request.patterns.get(&field.name).ok_or_else(assignments)?;
+                    used_patterns.insert(field.name.clone());
+                    Some(ResolvedValue::Text(value.clone()))
                 }
                 BlueprintFieldValue::Metric {
                     metric,
@@ -524,7 +694,9 @@ impl WorkcopyService {
                                 entry.insert(result.objects)
                             }
                         };
-                        let selected = resolve_metric(&catalog, choice, requirement, host, items)?;
+                        let selected =
+                            resolve_metric(reader, &catalog, choice, requirement, host, items)
+                                .await?;
                         let id = selected.itemid.clone();
                         binding = Some(selected);
                         Some(ResolvedValue::Item(id))
@@ -540,6 +712,38 @@ impl WorkcopyService {
                 value,
                 binding,
             });
+        }
+        if used_patterns.len() != request.patterns.len() {
+            return Err(assignments());
+        }
+        let mut pattern_matches = None;
+        if !used_patterns.is_empty() {
+            let reader = reader.ok_or_else(not_connected)?;
+            let fields = entry.fields.iter().map(|field| {
+                let value = match (&field.value, field.field_type) {
+                    (Some(ResolvedValue::Integer(value)), 0) => value.to_string(),
+                    (Some(ResolvedValue::Text(value)), 1) => value.clone(),
+                    _ => return None,
+                };
+                Some(json!({"name":field.name,"type":field.field_type.to_string(),"value":value}))
+            }).collect::<Option<Vec<_>>>().ok_or_else(shape)?;
+            let selected_hosts: Vec<_> = pattern_hosts.into_values().collect();
+            let review = reader
+                .review_blueprint_pattern(&fields, &selected_hosts)
+                .await
+                .map_err(connect_error)?
+                .ok_or_else(binding_required)?;
+            if approved_fingerprint.is_some()
+                && review.matches.iter().any(|entry| !entry.selected)
+                && !request.acknowledge_outside
+            {
+                return Err(binding_required());
+            }
+            entry.pattern = Some(BlueprintPatternBinding {
+                selected_hosts,
+                fingerprint: review.fingerprint,
+            });
+            pattern_matches = Some(review.matches);
         }
         if !entry.well_formed(&file.base.fingerprint) {
             return Err(shape());
@@ -586,7 +790,8 @@ impl WorkcopyService {
                     entry.width,
                     entry.height,
                     entry.view_mode,
-                    &entry.fields
+                    &entry.fields,
+                    &entry.pattern
                 ))
                 .map_err(|_| corrupt())?
             )
@@ -619,6 +824,7 @@ impl WorkcopyService {
             },
             unresolved,
             fingerprint,
+            pattern_matches,
         })
     }
 
@@ -746,7 +952,8 @@ fn parameter(reference: &str) -> Result<&str, WorkcopyError> {
     reference.strip_prefix('$').ok_or_else(assignments)
 }
 
-fn resolve_metric(
+async fn resolve_metric(
+    reader: &ReadOnlyGateway,
     catalog: &CatalogLibrary,
     choice: &MetricChoice,
     requirement: &BlueprintMetric,
@@ -770,16 +977,41 @@ fn resolve_metric(
         ValueType::NumericUnsigned => 3,
         _ => return Err(assignments()),
     };
-    if !matches!(
-        metric.origin,
-        MetricOrigin::TemplateItem | MetricOrigin::HostItem
-    ) || requirement
+    if requirement
         .value_type
         .is_some_and(|required| required != metric.value_type)
         || requirement
             .units
             .as_ref()
             .is_some_and(|required| required != &metric.units)
+    {
+        return Err(assignments());
+    }
+    if metric.origin == MetricOrigin::LldPrototype {
+        let selected = choice
+            .itemid
+            .as_deref()
+            .filter(|id| is_zabbix_id(id))
+            .ok_or_else(binding_required)?;
+        let mut candidates = lld_candidates(reader, catalog, choice, host, items)
+            .await?
+            .into_iter();
+        let (item, discovery) = candidates
+            .find(|(item, _)| item.itemid == selected)
+            .ok_or_else(binding_required)?;
+        return Ok(BlueprintItemBinding {
+            itemid: item.itemid,
+            hostid: host.to_owned(),
+            key: item.key,
+            value_type,
+            units: metric.units.clone(),
+            discovery: Some(discovery),
+        });
+    }
+    if !matches!(
+        metric.origin,
+        MetricOrigin::TemplateItem | MetricOrigin::HostItem
+    ) || choice.itemid.is_some()
     {
         return Err(assignments());
     }
@@ -801,7 +1033,106 @@ fn resolve_metric(
         key: key.clone(),
         value_type,
         units: metric.units.clone(),
+        discovery: None,
     })
+}
+
+async fn lld_candidates(
+    reader: &ReadOnlyGateway,
+    catalog: &CatalogLibrary,
+    choice: &MetricChoice,
+    host: &str,
+    items: &[zdashstitch_zabbix::ItemDetails],
+) -> Result<Vec<(zdashstitch_zabbix::ItemDetails, BlueprintDiscoveryBinding)>, WorkcopyError> {
+    if reader.capabilities().version.to_string() != "8.0.0" {
+        return Err(binding_required());
+    }
+    let template = catalog
+        .get(&choice.catalog_id, choice.version)?
+        .ok_or_else(|| WorkcopyError::new("catalog_missing"))?;
+    let metric = template
+        .catalog
+        .metrics
+        .iter()
+        .find(|metric| metric.id == choice.metric_id)
+        .filter(|metric| metric.origin == MetricOrigin::LldPrototype)
+        .ok_or_else(assignments)?;
+    let MetricSelector::Key(prototype_key) = &metric.selector else {
+        return Err(assignments());
+    };
+    let template_uuid = template
+        .catalog
+        .source
+        .template_uuid
+        .as_deref()
+        .ok_or_else(binding_required)?;
+    let prototype_uuid = metric.uuid.as_deref().ok_or_else(binding_required)?;
+    let value_type = match metric.value_type {
+        ValueType::NumericFloat => 0,
+        ValueType::NumericUnsigned => 3,
+        _ => return Err(assignments()),
+    };
+    let mut seen = BTreeSet::new();
+    let mut result = Vec::new();
+    for item in items {
+        if !seen.insert(&item.itemid) || item.hostid != host {
+            return Err(binding_required());
+        }
+        if item.flags != ItemFlags::Discovered
+            || item.value_type != value_type
+            || item.units != metric.units
+            || item.enabled != Some(true)
+        {
+            continue;
+        }
+        let Some(link) = &item.discovery else {
+            return Err(binding_required());
+        };
+        if link.prototype_key != *prototype_key {
+            continue;
+        }
+        match link.currently_discovered {
+            Some(true) => {}
+            Some(false) => continue,
+            None => return Err(binding_required()),
+        }
+        if result.len() >= 128 {
+            return Err(WorkcopyError::new(
+                "reusable_blueprint_inventory_incomplete",
+            ));
+        }
+        let prototypes = reader
+            .item_prototypes_by_ids(std::slice::from_ref(&link.parent_itemid))
+            .await
+            .map_err(connect_error)?;
+        if !matches!(prototypes.as_slice(), [prototype] if prototype.itemid == link.parent_itemid
+            && prototype.hostid == host && prototype.key == *prototype_key
+            && prototype.value_type == value_type && prototype.units == metric.units)
+        {
+            return Err(binding_required());
+        }
+        let identity = reader
+            .portable_prototype_identity(&link.parent_itemid)
+            .await
+            .map_err(connect_error)?;
+        if !identity.is_some_and(|(template, prototype)| {
+            template.eq_ignore_ascii_case(template_uuid)
+                && prototype.eq_ignore_ascii_case(prototype_uuid)
+        }) {
+            continue;
+        }
+        result.push((
+            item.clone(),
+            BlueprintDiscoveryBinding {
+                prototype_id: link.parent_itemid.clone(),
+                prototype_key: prototype_key.clone(),
+                template_uuid: template_uuid.to_owned(),
+                prototype_uuid: prototype_uuid.to_owned(),
+            },
+        ));
+    }
+    result.sort_by(|(a, _), (b, _)| (&a.name, &a.itemid).cmp(&(&b.name, &b.itemid)));
+    Ok(result)
 }
 
 fn corrupt() -> WorkcopyError {
@@ -844,7 +1175,7 @@ mod tests {
         let legacy = decode(record.clone());
         assert!(legacy.well_formed(&base));
         assert!(legacy.publication_input().is_none());
-        assert!(legacy.portable_widget().is_ok());
+        assert!(legacy.portable_widget(None).is_ok());
         record["fields"][0]["binding"] = json!({
             "itemid":"987654321","hostid":"123456789","key":"synthetic.protected.selector",
             "value_type":3,"units":"B"
@@ -853,11 +1184,33 @@ mod tests {
         assert!(bound.well_formed(&base));
         assert!(bound.publication_input().is_some());
         assert_ne!(legacy.fingerprint().ok(), bound.fingerprint().ok());
-        let portable = serde_json::to_string(&bound.portable_widget().ok())
+        let portable = serde_json::to_string(&bound.portable_widget(None).ok())
             .unwrap_or_else(|_| panic!("serialize portable widget"));
         for private in ["987654321", "123456789", "synthetic.protected.selector"] {
             assert!(!portable.contains(private));
         }
+        record["fields"][0]["binding"]["discovery"] = json!({
+            "prototype_id":"444444444","prototype_key":"synthetic.prototype[{#NAME}]",
+            "template_uuid":"11111111111111111111111111111111",
+            "prototype_uuid":"22222222222222222222222222222222"
+        });
+        let discovered = decode(record.clone());
+        assert!(discovered.well_formed(&base));
+        let reopened =
+            decode(serde_json::to_value(&discovered).unwrap_or_else(|_| panic!("record")));
+        assert_eq!(discovered, reopened);
+        let portable = serde_json::to_string(&reopened.portable_widget(None).ok())
+            .unwrap_or_else(|_| panic!("serialize portable widget"));
+        for private in [
+            "444444444",
+            "synthetic.prototype",
+            "11111111111111111111111111111111",
+        ] {
+            assert!(!portable.contains(private));
+        }
+        let mut invalid = record.clone();
+        invalid["fields"][0]["binding"]["discovery"]["prototype_uuid"] = json!("invalid");
+        assert!(!decode(invalid).well_formed(&base));
         record["fields"][0]["binding"]["itemid"] = json!("8");
         let mismatched = decode(record);
         assert!(!mismatched.well_formed(&base));

@@ -26,6 +26,8 @@ const SIMPLE = {
   workcopy_corrupt: 'errors.workcopy.corrupt',
   workcopy_revision_conflict: 'drafts.portable.bindings.stale',
   portable_conversion_binding_required: 'drafts.portable.blocker.binding_required',
+  portable_conversion_dashboard_rotation_unsupported: 'drafts.portable.blocker.dashboard_rotation_unsupported',
+  portable_conversion_dashboard_period_unsupported: 'drafts.portable.blocker.dashboard_period_unsupported',
   workcopy_too_large: 'errors.workcopy.too_large',
   workcopy_unsupported_operation: 'errors.workcopy.unsupported_operation',
   snapshot_missing: 'errors.snapshot.missing',

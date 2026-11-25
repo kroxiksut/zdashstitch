@@ -2,6 +2,13 @@ import type { PageHostSelection, PageRole } from './client';
 
 const slug = /^[a-z][a-z0-9_-]{1,63}$/;
 
+export function appendsThirdSlot(previous: PageRole | undefined, changed: PageRole): boolean {
+  const slots = previous?.slots;
+  return previous?.cardinality === 'many' && changed.cardinality === 'many'
+    && slots?.length === 2 && changed.slots?.length === 3
+    && slots.every((slot, index) => changed.slots?.[index] === slot);
+}
+
 export function validNewRole(id: string, role: PageRole, roles: Record<string, PageRole>): boolean {
   const slots = role.slots ?? [];
   const usedSlots = new Set(Object.values(roles).flatMap((item) => item.slots ?? []));

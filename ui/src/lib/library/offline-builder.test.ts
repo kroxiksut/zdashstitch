@@ -3,12 +3,12 @@ import { describe, expect, it } from 'vitest';
 import { createI18n } from '../i18n';
 import { CSRF_HEADER } from '../session';
 import OfflinePageBuilder from './OfflinePageBuilder.svelte';
-import { createCatalogClient, type NewOfflinePage, type OfflinePage, type PageRole } from './client';
+import { createCatalogClient, type NewOfflinePage, type OfflinePage, type PageRole, type PageSeriesChoice } from './client';
 import { pageRequestFromSaved, savedCatalogChoices, saveKnownPage } from './offline-edit';
 import { createHttpWorkcopyClients } from '../workcopy/client';
 import DraftsScreen from '../shell/DraftsScreen.svelte';
-import { singleSource, validNewRole, validSource } from './offline-roles';
-import { compositionFindings, graphRowCount } from './editor-composition';
+import { appendsThirdSlot, singleSource, validNewRole, validSource } from './offline-roles';
+import { compositionFindings, graphRowCount, graphRowForFreeSlot } from './editor-composition';
 
 const roles: Record<string, PageRole> = {
   primary: { cardinality: 'one', slots: ['primary-01'] },
@@ -99,6 +99,26 @@ describe('offline page source choices', () => {
       expect(body).toContain(i18n.t('offline_builder.roles'));
       expect(body).not.toContain('offline_builder.');
     }
+  });
+
+  it('only appends a third named slot without changing the previous order', () => {
+    const saved = roles.workers;
+    expect(appendsThirdSlot(saved, { cardinality: 'many', slots: ['worker-b', 'worker-a', 'worker-c'] })).toBe(true);
+    expect(appendsThirdSlot(saved, { cardinality: 'many', slots: ['worker-a', 'worker-b', 'worker-c'] })).toBe(false);
+    expect(appendsThirdSlot(saved, { cardinality: 'many', slots: ['worker-b', 'worker-a'] })).toBe(false);
+    expect(appendsThirdSlot(saved, { cardinality: 'many', slots: ['worker-b', 'worker-a', 'worker-c', 'worker-d'] })).toBe(false);
+    expect(appendsThirdSlot(roles.primary, { cardinality: 'many', slots: ['primary-01', 'worker-a', 'worker-b'] })).toBe(false);
+  });
+
+  it('uses the same catalog and metric for explicit rows on separate hosts', () => {
+    const initial: PageSeriesChoice = { catalog_id: 'postgresql', metric_id: 'connections',
+      hosts: { role: 'workers', selection: 'slot', slot_id: 'worker-b' } };
+    const second = graphRowForFreeSlot([initial], 0, roles);
+    expect(second).toEqual({ ...initial, hosts: { role: 'workers', selection: 'slot', slot_id: 'worker-a' } });
+    if (!second) throw new Error('expected a free named slot');
+    expect(graphRowForFreeSlot([initial, second], 0, roles)).toBeUndefined();
+    expect(graphRowForFreeSlot([{ ...initial, hosts: { role: 'workers', selection: 'all' } }], 0, roles)).toBeUndefined();
+    expect(graphRowCount([initial, second], roles)).toBe(2);
   });
 
   it('sends explicit role order and per-series sources through the protected local API', async () => {

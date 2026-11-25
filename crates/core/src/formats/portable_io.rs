@@ -156,7 +156,9 @@ impl ProjectDocument for TypedProject {
     }
 
     fn prevalidate(value: &Value) -> super::Result<()> {
-        validate_project_format(value, Self::FORMAT)?;
+        if mapping_string(value, "format") != Some("zdashstitch.project/v3") {
+            validate_project_format(value, Self::FORMAT)?;
+        }
         prevalidate_typed_project(value)
     }
 }

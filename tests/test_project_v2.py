@@ -30,6 +30,35 @@ def test_typed_project_round_trip_through_data_only_zip(tmp_path, filename, kind
     assert reopened['root'] == project['root']
 
 
+@pytest.mark.parametrize('auto_start', [True, False])
+def test_v3_dashboard_rotation_round_trips_and_v2_rejects_it(tmp_path, auto_start):
+    import yaml
+    project = validate_project(ROOT / 'examples/dashboard-v3.yaml')
+    project['root']['rotation']['auto_start'] = auto_start
+    source = tmp_path / 'rotation.yaml'
+    source.write_text(yaml.safe_dump(project), encoding='utf8')
+    assert validate_package(build_package(source, tmp_path / 'rotation.zip')) == project
+    with pytest.raises(ValueError, match='Schema'):
+        assert_valid(project, schema('project-v2.schema.json'))
+    project['format'] = 'zdashstitch.project/v2'
+    with pytest.raises(ValueError, match='Schema'):
+        assert_valid(project, schema('project-v2.schema.json'))
+
+
+@pytest.mark.parametrize('rotation', [None, {'auto_start': 'false', 'display_period': 120},
+    {'auto_start': False, 'display_period': 121}, {'auto_start': False, 'display_period': 120.0},
+    {'auto_start': False, 'display_period': 120, 'additional': 1}])
+def test_v3_rejects_malformed_rotation(tmp_path, rotation):
+    import yaml
+    project = load(ROOT / 'examples/dashboard-v3.yaml')
+    project['root']['rotation'] = rotation
+    source = tmp_path / 'rotation.yaml'
+    source.write_text(yaml.safe_dump(project), encoding='utf8')
+    with pytest.raises(ProjectValidationError) as failure:
+        validate_project(source)
+    assert failure.value.code == 'dashboard_rotation'
+
+
 @pytest.mark.parametrize('filename', ['clock-page-v2.yaml', 'global-view-v2.yaml'])
 def test_generic_zabbix_widgets_and_empty_bindings_round_trip(tmp_path, filename):
     source = ROOT / 'examples' / filename

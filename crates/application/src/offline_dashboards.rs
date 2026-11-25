@@ -13,10 +13,10 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use zdashstitch_core::formats::{
-    CatalogReference, Dashboard, DashboardKind, MetricCatalog, Page, ProjectKind,
-    ProjectProvenance, ProjectRoot, RegistryState, Role, TypedPortableBundle, TypedProject,
-    TypedProjectFormat, Widget, ZabbixWidgetFieldValue, build_typed_package_bytes,
-    validate_typed_project,
+    Cardinality, CatalogReference, Dashboard, DashboardKind, DashboardRotation, HostSelection,
+    MetricCatalog, Page, ProjectKind, ProjectProvenance, ProjectRoot, RegistryState, Role,
+    Selection, TypedPortableBundle, TypedProject, TypedProjectFormat, Widget,
+    ZabbixWidgetFieldValue, build_typed_package_bytes, validate_typed_project,
 };
 use zdashstitch_zabbix::{WidgetCapabilityRegistry, WidgetFieldType};
 
@@ -49,6 +49,7 @@ static WRITE_LOCK: Mutex<()> = Mutex::new(());
 pub struct CreateDashboard {
     pub name: String,
     pub page_ids: Vec<String>,
+    pub rotation: Option<DashboardRotation>,
 }
 
 impl CreateDashboard {
@@ -65,6 +66,7 @@ pub struct UpdateDashboard {
     pub name: String,
     pub page_order: Vec<String>,
     pub append_page_ids: Vec<String>,
+    pub rotation: Option<DashboardRotation>,
 }
 
 impl UpdateDashboard {
@@ -369,10 +371,15 @@ impl OfflineDashboardStore {
             .find(|page| page.id == page_id)
             .ok_or_else(|| WorkcopyError::new("offline_page_not_found"))?;
         let old = self.page_snapshot(dashboard, old_page.clone())?;
-        // Sources belong to the dashboard. Editing one page cannot redefine a
-        // role or catalog used by its siblings; explicit resolution is P4-09.
+        // Sources belong to the dashboard. An append preserves existing
+        // bindings only when every use of the role selects a named slot.
         if request.page.catalogs != dashboard.catalog_versions
-            || request.page.roles != dashboard.bundle.project.roles
+            || (request.page.roles != dashboard.bundle.project.roles
+                && !allows_third_role_slot(
+                    root,
+                    &dashboard.bundle.project.roles,
+                    &request.page.roles,
+                ))
         {
             return Err(sources_conflict());
         }
@@ -406,6 +413,7 @@ impl OfflineDashboardStore {
             .find(|page| page.id == page_id)
             .ok_or_else(corrupt)?;
         *target = new_page.clone();
+        dashboard.bundle.project.roles = edited.project.roles;
         validate_typed_project(&dashboard.bundle.project, &dashboard.bundle.catalogs)
             .map_err(|_| invalid())?;
         dashboard.revision = dashboard.revision.checked_add(1).ok_or_else(corrupt)?;
@@ -566,7 +574,17 @@ impl OfflineDashboardStore {
             return Err(WorkcopyError::new("storage_limit_reached"));
         }
         let id = random_id()?;
-        let bundle = self.compose(&id, &request.name, &[], &request.page_ids, None)?;
+        let rotation = request
+            .rotation
+            .unwrap_or(DashboardRotation::LEGACY_DEFAULT);
+        let bundle = self.compose(
+            &id,
+            &request.name,
+            &[],
+            &request.page_ids,
+            None,
+            Some(rotation),
+        )?;
         let now = now_ms();
         let embedded_catalogs = bundle
             .0
@@ -613,6 +631,7 @@ impl OfflineDashboardStore {
             &request.page_order,
             &request.append_page_ids,
             Some(existing),
+            request.rotation,
         )?;
         let dashboard = file
             .dashboards
@@ -671,6 +690,7 @@ impl OfflineDashboardStore {
         page_order: &[String],
         append: &[String],
         existing: Option<&OfflineDashboard>,
+        mut rotation: Option<DashboardRotation>,
     ) -> Result<(TypedPortableBundle, Vec<CatalogChoice>), WorkcopyError> {
         if name.trim().is_empty() {
             return Err(invalid());
@@ -687,6 +707,7 @@ impl OfflineDashboardStore {
             let ProjectRoot::Dashboard(root) = &existing.bundle.project.root else {
                 return Err(corrupt());
             };
+            rotation = rotation.or(root.rotation);
             let mut seen = BTreeSet::new();
             for page_id in page_order {
                 if !seen.insert(page_id) {
@@ -830,8 +851,17 @@ impl OfflineDashboardStore {
                 file: format!("metrics/{key}.yaml"),
             })
             .collect();
+        if rotation
+            .is_some_and(|settings| !DashboardRotation::valid_period(settings.display_period))
+        {
+            return Err(invalid());
+        }
         let project = TypedProject {
-            format: TypedProjectFormat::V2,
+            format: if rotation.is_some() {
+                TypedProjectFormat::V3
+            } else {
+                TypedProjectFormat::V2
+            },
             project_id: id.to_owned(),
             kind: ProjectKind::Dashboard,
             declared_compatibility: compatibility.ok_or_else(invalid)?,
@@ -844,6 +874,7 @@ impl OfflineDashboardStore {
                 id: id.to_owned(),
                 name: name.to_owned(),
                 kind: DashboardKind::Global,
+                rotation,
                 pages,
             }),
         };
@@ -940,6 +971,96 @@ fn corrupt() -> WorkcopyError {
 }
 fn sources_conflict() -> WorkcopyError {
     WorkcopyError::new("offline_dashboard_sources_conflict")
+}
+
+fn allows_third_role_slot(
+    dashboard: &Dashboard,
+    previous: &BTreeMap<String, Role>,
+    requested: &BTreeMap<String, Role>,
+) -> bool {
+    if requested.len() != previous.len() {
+        return false;
+    }
+    let mut changed = previous
+        .iter()
+        .filter(|(id, role)| requested.get(*id) != Some(*role));
+    let Some(((id, old), new)) = changed
+        .next()
+        .and_then(|entry @ (id, _)| requested.get(id).map(|new| (entry, new)))
+    else {
+        return false;
+    };
+    if changed.next().is_some()
+        || old.cardinality != Cardinality::Many
+        || new.cardinality != old.cardinality
+        || new.description != old.description
+        || !matches!((old.slots.as_deref(), new.slots.as_deref()),
+            (Some([a, b]), Some([first, second, _])) if a == first && b == second)
+    {
+        return false;
+    }
+    let preserves_source = |source: &HostSelection| {
+        source.role.as_str() != id.as_str() || source.selection == Selection::Slot
+    };
+    dashboard
+        .pages
+        .iter()
+        .flat_map(|page| &page.widgets)
+        .all(|widget| match widget {
+            Widget::Graph { series, .. } => {
+                series.iter().all(|series| preserves_source(&series.hosts))
+            }
+            Widget::ItemValue { hosts, .. } => preserves_source(hosts),
+            Widget::Zabbix { .. } => false,
+        })
+}
+
+#[cfg(test)]
+#[test]
+fn third_role_slot_preserves_named_sibling_bindings() {
+    let mut dashboard: Dashboard = serde_json::from_value(serde_json::json!({
+        "id":"draft","name":"Draft","kind":"global","pages":[
+            {"id":"first","name":"First","widgets":[]},
+            {"id":"second","name":"Second","widgets":[
+                {"type":"graph","id":"graph","title":"Rate","expansion":"series_per_host",
+                 "layout":{"mode":"fixed","x":0,"y":0,"w":18,"h":4},"series":[
+                    {"metric":{"catalog":"monitoring","metric":"rate"},
+                     "hosts":{"role":"nodes","selection":"slot","slot_id":"node-a"}}
+                 ]}
+            ]}
+        ]
+    }))
+    .unwrap_or_else(|error| panic!("dashboard fixture: {error}"));
+    let mut previous = BTreeMap::from([(
+        "nodes".to_owned(),
+        Role {
+            cardinality: Cardinality::Many,
+            description: None,
+            slots: Some(vec!["node-a".to_owned(), "node-b".to_owned()]),
+        },
+    )]);
+    let mut requested = previous.clone();
+    requested
+        .get_mut("nodes")
+        .and_then(|role| role.slots.as_mut())
+        .unwrap_or_else(|| panic!("named slots"))
+        .push("node-c".to_owned());
+    assert!(allows_third_role_slot(&dashboard, &previous, &requested));
+    previous
+        .get_mut("nodes")
+        .unwrap_or_else(|| panic!("role"))
+        .description = Some("Changed".into());
+    assert!(!allows_third_role_slot(&dashboard, &previous, &requested));
+    previous
+        .get_mut("nodes")
+        .unwrap_or_else(|| panic!("role"))
+        .description = None;
+    let Widget::Graph { series, .. } = &mut dashboard.pages[1].widgets[0] else {
+        panic!("fixture Graph");
+    };
+    series[0].hosts.selection = Selection::All;
+    series[0].hosts.slot_id = None;
+    assert!(!allows_third_role_slot(&dashboard, &previous, &requested));
 }
 
 fn reference_conflict() -> WorkcopyError {

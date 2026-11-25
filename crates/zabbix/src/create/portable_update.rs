@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! Closed 8.0.0 update codec for independently verified Graph shapes.
+//! Closed 8.0.0 update codec for independently verified portable shapes.
 
 use std::collections::BTreeSet;
 
@@ -23,6 +23,23 @@ use std::sync::atomic::{AtomicBool, Ordering};
 mod composition;
 
 pub const MAX_PORTABLE_APPEND_WIDGETS: usize = 256;
+const APPEND_GRAPH_AND_ITEM_CONTRACT: &str = "append_portable_graph_and_item_8_0_0";
+const APPEND_GRAPH_AND_ITEM_PAGE_CONTRACT: &str = "append_portable_graph_and_item_page_8_0_0";
+const APPEND_LINKED_MIXED_PAGE_CONTRACT: &str = "append_linked_portable_graph_and_item_page_8_0_0";
+const UPDATE_GRAPH_AND_ITEM_LABELS_CONTRACT: &str = "update_portable_graph_and_item_labels_8_0_0";
+const UPDATE_GRAPH_AND_ITEMS_COMPOSITION_LABELS_CONTRACT: &str =
+    "update_portable_graph_and_items_composition_labels_8_0_0";
+const UPDATE_GRAPH_AND_ITEMS_COMPOSITION_REFERENCES_CONTRACT: &str =
+    "update_portable_graph_and_items_composition_references_8_0_0";
+const UPDATE_GRAPH_AND_ITEMS_DETAIL_LABELS_CONTRACT: &str =
+    "update_portable_graph_and_items_detail_labels_8_0_0";
+const UPDATE_GRAPH_AND_ITEMS_DETAIL_REFERENCES_CONTRACT: &str =
+    "update_portable_graph_and_items_detail_references_8_0_0";
+const UPDATE_GRAPH_AND_ITEM_REFERENCES_CONTRACT: &str =
+    "update_portable_graph_and_item_references_8_0_0";
+const UPDATE_INDEPENDENT_ROLE_PAIR_CONTRACT: &str = "update_portable_independent_role_pair_8_0_0";
+const UPDATE_DIRECT_LLD_ITEM_CONTRACT: &str = "update_portable_direct_lld_item_8_0_0";
+const RENAME_PATTERN_COMPANION_CONTRACT: &str = "rename_item_on_portable_pattern_panel_8_0_0";
 
 pub enum PortableGraphChange {
     AppendPage {
@@ -47,6 +64,15 @@ pub enum PortableGraphChange {
     UpdateGraphComposition {
         pages: Vec<LinkedGraphCompositionPage>,
     },
+    ExpandMixedHosts {
+        pages: Vec<LinkedGraphCompositionPage>,
+    },
+    AppendLinkedMixedPage {
+        pages: Vec<LinkedGraphCompositionPage>,
+    },
+    AppendLinkedMixedItem {
+        page: LinkedGraphCompositionPage,
+    },
     ChangeAccess(DashboardAccessSelection),
 }
 
@@ -58,6 +84,14 @@ pub struct LinkedGraphPage {
 pub struct LinkedGraphCompositionPage {
     pub pageid: Option<String>,
     pub widgetids: Vec<Option<String>>,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum LinkedWidgetChange {
+    Labels,
+    PairReferences,
+    CompositionReferences,
+    LldItemReference,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -79,6 +113,13 @@ pub enum PortableUpdateReadback {
         widget: usize,
     },
     UpdatedGraph,
+    UpdatedGraphAndItemReferences,
+    UpdatedLldItem,
+    UpdatedPatternItemName,
+    UpdatedGraphAndItemsCompositionReferences,
+    UpdatedIndependentRolePairs {
+        page: usize,
+    },
     AddedPage {
         page: usize,
     },
@@ -100,8 +141,23 @@ pub enum PortableUpdateReadback {
         first_widget: usize,
         widgets: usize,
     },
+    AddedGraphAndItem {
+        page: usize,
+        first_widget: usize,
+    },
+    AddedGraphAndItemPage {
+        page: usize,
+        page_count: usize,
+    },
     LinkedComposition {
         pages: Vec<NewGraphIds>,
+    },
+    ExpandedMixedHosts,
+    AppendedLinkedMixedPage {
+        page_count: usize,
+    },
+    AppendedLinkedMixedItem {
+        widget_count: usize,
     },
 }
 
@@ -121,6 +177,74 @@ impl PortableUpdateReadback {
             return Some(snapshot.fingerprint().to_owned());
         }
         let raw = snapshot.raw_api_document();
+        if *self == Self::UpdatedLldItem {
+            return (graph_8_0::graph_and_item_readback(raw) == Some(true))
+                .then(|| snapshot.fingerprint().to_owned());
+        }
+        if *self == Self::UpdatedPatternItemName {
+            return (graph_8_0::pattern_graph_and_item_readback(raw) == Some(true))
+                .then(|| snapshot.fingerprint().to_owned());
+        }
+        if let Self::UpdatedIndependentRolePairs { page } = *self {
+            graph_8_0::independent_role_pairs_readback(raw).filter(|valid| *valid)?;
+            let mut projection = raw.clone();
+            projection["pages"].as_array_mut()?.get_mut(page)?["widgets"][0]["fields"]
+                .as_array_mut()?
+                .sort_by_cached_key(Value::to_string);
+            return snapshot_fingerprint(snapshot, projection);
+        }
+        if let Self::AppendedLinkedMixedItem { widget_count } = *self {
+            graph_8_0::linked_item_page_readback(raw)?;
+            let mut projection = raw.clone();
+            let widgets = projection["pages"][0]["widgets"].as_array_mut()?;
+            if !(3..=4).contains(&widget_count) || widgets.len() != widget_count {
+                return None;
+            }
+            let added = widgets.last_mut()?;
+            if added["type"] != "item" {
+                return None;
+            }
+            added.as_object_mut()?.remove("widgetid")?;
+            return snapshot_fingerprint(snapshot, projection);
+        }
+        if *self == Self::ExpandedMixedHosts {
+            graph_8_0::expanded_mixed_readback(raw).filter(|valid| *valid)?;
+            let mut projection = raw.clone();
+            projection["pages"][0]["widgets"][3]
+                .as_object_mut()?
+                .remove("widgetid")?;
+            for page in projection["pages"].as_array_mut()? {
+                for widget in page["widgets"].as_array_mut()? {
+                    widget["fields"]
+                        .as_array_mut()?
+                        .sort_by_cached_key(Value::to_string);
+                }
+            }
+            return snapshot_fingerprint(snapshot, projection);
+        }
+        let reference_shape = match self {
+            Self::UpdatedGraphAndItemReferences => {
+                Some(graph_8_0::graph_and_item_readback(raw) == Some(true))
+            }
+            Self::UpdatedGraphAndItemsCompositionReferences => {
+                Some(graph_8_0::graph_and_items_composition_readback(raw) == Some(true))
+            }
+            _ => None,
+        };
+        if let Some(supported) = reference_shape {
+            if !supported {
+                return None;
+            }
+            let mut projection = raw.clone();
+            for page in projection["pages"].as_array_mut()? {
+                for widget in page["widgets"].as_array_mut()? {
+                    widget["fields"]
+                        .as_array_mut()?
+                        .sort_by_cached_key(Value::to_string);
+                }
+            }
+            return snapshot_fingerprint(snapshot, projection);
+        }
         if self.is_blueprint() {
             let mut projection = raw.clone();
             let pages = projection["pages"].as_array_mut()?;
@@ -150,7 +274,25 @@ impl PortableUpdateReadback {
                 .sort_by_cached_key(Value::to_string);
             return snapshot_fingerprint(snapshot, projection);
         }
-        supported_target(raw, raw["userid"].as_str()?)?;
+        match *self {
+            Self::AddedGraphAndItem { page, first_widget } => {
+                mixed_append_readback(raw, page, first_widget)?;
+            }
+            Self::AddedGraphAndItemPage { page, page_count } => {
+                let pages = raw["pages"].as_array()?;
+                if pages.len() != page_count || page == 0 {
+                    return None;
+                }
+                mixed_append_page_target(raw, raw["userid"].as_str()?, pages.get(page)?)?;
+            }
+            Self::AppendedLinkedMixedPage { page_count } => {
+                if !(2..=3).contains(&page_count) || raw["pages"].as_array()?.len() != page_count {
+                    return None;
+                }
+                graph_8_0::linked_mixed_pages_readback(raw)?;
+            }
+            _ => supported_target(raw, raw["userid"].as_str()?)?,
+        }
         let mut raw = raw.clone();
         let pages = raw["pages"].as_array_mut()?;
         if let Self::LinkedComposition { pages: links } = self {
@@ -159,7 +301,16 @@ impl PortableUpdateReadback {
         }
         let added = *self != Self::UpdatedGraph;
         let (page, first_widget, count) = match *self {
-            Self::Exact | Self::AppendedBlueprint | Self::AppendedBlueprintAt { .. } => {
+            Self::Exact
+            | Self::UpdatedGraphAndItemReferences
+            | Self::UpdatedLldItem
+            | Self::UpdatedPatternItemName
+            | Self::UpdatedGraphAndItemsCompositionReferences
+            | Self::UpdatedIndependentRolePairs { .. }
+            | Self::ExpandedMixedHosts
+            | Self::AppendedLinkedMixedItem { .. }
+            | Self::AppendedBlueprint
+            | Self::AppendedBlueprintAt { .. } => {
                 return None;
             }
             Self::UpdatedGraph => {
@@ -170,13 +321,15 @@ impl PortableUpdateReadback {
             }
             Self::AddedPage { page }
             | Self::InsertedPage { page, .. }
-            | Self::AddedPageWidgets { page, .. } => {
+            | Self::AddedPageWidgets { page, .. }
+            | Self::AddedGraphAndItemPage { page, .. } => {
                 let (page_count, widgets) = match *self {
                     Self::AddedPageWidgets {
                         page_count,
                         widgets,
                         ..
                     } => (page_count, widgets),
+                    Self::AddedGraphAndItemPage { page_count, .. } => (page_count, 2),
                     Self::InsertedPage { page_count, .. } => (page_count, 1),
                     _ => (page.checked_add(1)?, 1),
                 };
@@ -195,6 +348,14 @@ impl PortableUpdateReadback {
                 first_widget,
                 widgets,
             } => (pages.get_mut(page)?, first_widget, widgets),
+            Self::AddedGraphAndItem { page, first_widget } => {
+                (pages.get_mut(page)?, first_widget, 2)
+            }
+            Self::AppendedLinkedMixedPage { .. } => {
+                let page = pages.last_mut()?;
+                page.as_object_mut()?.remove("dashboard_pageid")?;
+                (page, 0, 2)
+            }
             Self::LinkedComposition { .. } => return None,
         };
         let widgets = page["widgets"].as_array_mut()?;
@@ -237,6 +398,7 @@ pub struct VerifiedPortableUpdate {
     differences: Vec<PortableUpdateDifference>,
     repeats_append: bool,
     access: Option<ScopedAccessUpdate>,
+    previous_mixed_sources: Option<graph_8_0::GraphEvidence>,
 }
 
 struct ScopedAccessUpdate {
@@ -328,7 +490,20 @@ fn repeats_append(
     let page = match *readback {
         PortableUpdateReadback::AddedPage { page }
         | PortableUpdateReadback::InsertedPage { page, .. }
-        | PortableUpdateReadback::AddedPageWidgets { page, .. } => page,
+        | PortableUpdateReadback::AddedPageWidgets { page, .. }
+        | PortableUpdateReadback::AddedGraphAndItemPage { page, .. } => page,
+        PortableUpdateReadback::AppendedLinkedMixedPage { page_count } => {
+            page_count.checked_sub(1)?
+        }
+        PortableUpdateReadback::AppendedLinkedMixedItem { .. } => {
+            let retained = before["pages"][0]["widgets"].as_array()?;
+            let added = after["pages"][0]["widgets"].as_array()?.last()?;
+            return Some(retained.iter().any(|widget| {
+                ["type", "name", "width", "height", "view_mode", "fields"]
+                    .iter()
+                    .all(|key| widget[*key] == added[*key])
+            }));
+        }
         _ => return Some(false),
     };
     let candidate = super::canonical_page(after["pages"].as_array()?.get(page)?)?;
@@ -396,6 +571,108 @@ fn supported_target(raw: &Value, account: &str) -> Option<()> {
     Some(())
 }
 
+fn is_private_owner(raw: &Value, account: &str) -> bool {
+    DashboardAccessState::read(raw).is_some_and(|access| {
+        access.owner == account
+            && access.private
+            && access.users.is_empty()
+            && access.groups.is_empty()
+    })
+}
+
+fn mixed_append_target(raw: &Value, account: &str) -> Option<()> {
+    supported_target(raw, account)?;
+    if !is_private_owner(raw, account)
+        || graph_8_0::dashboard_rotation(raw)
+            != Some(zdashstitch_core::formats::DashboardRotation::LEGACY_DEFAULT)
+        || raw["pages"].as_array()?.iter().any(|page| {
+            page["display_period"] != "0"
+                || page["widgets"]
+                    .as_array()
+                    .is_none_or(|widgets| widgets.iter().any(|widget| widget["type"] != "clock"))
+        })
+    {
+        return None;
+    }
+    Some(())
+}
+
+fn mixed_append_page_target(raw: &Value, account: &str, source_page: &Value) -> Option<()> {
+    let pages = raw["pages"].as_array()?;
+    if !(1..=50).contains(&pages.len())
+        || source_page["widgets"].as_array()?.len() != 2
+        || !is_private_owner(raw, account)
+        || graph_8_0::dashboard_rotation(raw)
+            != Some(zdashstitch_core::formats::DashboardRotation::LEGACY_DEFAULT)
+    {
+        return None;
+    }
+    let candidate = super::canonical_page(source_page)?;
+    let mut page_ids = BTreeSet::new();
+    let mut widget_ids = BTreeSet::new();
+    let mut isolated = raw.clone();
+    let positive_id = |id: &str| is_zabbix_id(id) && !id.starts_with('0');
+    for page in pages {
+        let page_id = page["dashboard_pageid"]
+            .as_str()
+            .filter(|id| positive_id(id))?;
+        if !page_ids.insert(page_id) || page["display_period"] != "0" {
+            return None;
+        }
+        let widgets = page["widgets"].as_array()?;
+        for widget in widgets {
+            let id = widget["widgetid"].as_str().filter(|id| positive_id(id))?;
+            if !widget_ids.insert(id) {
+                return None;
+            }
+        }
+        if widgets.len() <= 1
+            && widgets.iter().all(|widget| {
+                widget["type"] == "clock" && widget["fields"].as_array().is_some_and(Vec::is_empty)
+            })
+        {
+            continue;
+        }
+        // The only additional existing page shape is a prior copy of this page.
+        isolated["pages"] = json!([page]);
+        if graph_8_0::graph_and_item_readback(&isolated) != Some(true)
+            || super::canonical_page(page)? != candidate
+        {
+            return None;
+        }
+    }
+    Some(())
+}
+
+fn mixed_append_readback(raw: &Value, page: usize, first_widget: usize) -> Option<()> {
+    let mut before = raw.clone();
+    let page = before["pages"].as_array_mut()?.get_mut(page)?;
+    let widgets = page["widgets"].as_array_mut()?;
+    if widgets.len() != first_widget.checked_add(2)? {
+        return None;
+    }
+    let added = widgets.split_off(first_widget);
+    let mut mixed = raw.clone();
+    mixed["pages"] = json!([page.clone()]);
+    mixed["pages"][0]["widgets"] = json!(added);
+    if graph_8_0::graph_and_item_readback(&mixed) != Some(true) {
+        return None;
+    }
+    mixed_append_target(&before, raw["userid"].as_str()?)?;
+    let mut seen = BTreeSet::new();
+    for widget in raw["pages"]
+        .as_array()?
+        .iter()
+        .flat_map(|p| p["widgets"].as_array().into_iter().flatten())
+    {
+        let id = widget["widgetid"].as_str()?;
+        if id.starts_with('0') || !seen.insert(id) {
+            return None;
+        }
+    }
+    Some(())
+}
+
 #[cfg(test)]
 #[test]
 fn append_targets_require_recognized_fields_without_widget_links() {
@@ -412,6 +689,436 @@ fn append_targets_require_recognized_fields_without_widget_links() {
     for name in ["reference", "time_period._reference", "vendor.unknown"] {
         target["pages"][0]["widgets"][1]["fields"][0]["name"] = json!(name);
         assert_eq!(supported_target(&target, "1"), None);
+    }
+}
+
+#[cfg(test)]
+fn mixed_test_document() -> Value {
+    json!({
+        "dashboardid":"1","name":"Mixed","userid":"2","private":"1","users":[],"userGroups":[],
+        "display_period":"30","auto_start":"1",
+        "pages":[{"dashboard_pageid":"3","name":"Sources","display_period":"0","widgets":[
+            {"widgetid":"4","type":"svggraph","name":"Graph","x":"0","y":"0","width":"18","height":"4",
+             "view_mode":"0","fields":[
+                {"type":"0","name":"ds.0.dataset_type","value":"0"},
+                {"type":"4","name":"ds.0.itemids.0","value":"100"},
+                {"type":"1","name":"ds.0.color.0","value":"FF0000"},
+                {"type":"4","name":"ds.0.itemids.1","value":"101"},
+                {"type":"1","name":"ds.0.color.1","value":"0040FF"}
+             ]},
+            {"widgetid":"5","type":"item","name":"Item","x":"18","y":"0","width":"12","height":"4",
+             "view_mode":"0","fields":[{"type":"4","name":"itemid.0","value":"102"}]}
+        ]}]
+    })
+}
+
+#[cfg(test)]
+fn mixed_test_snapshot(raw: Value) -> VersionedDashboardSnapshot {
+    VersionedDashboardSnapshot::from_adapter_raw(
+        "fixture".into(),
+        "8.0.0"
+            .parse()
+            .unwrap_or_else(|_| panic!("fixture version")),
+        raw,
+    )
+    .unwrap_or_else(|_| panic!("fixture snapshot"))
+}
+
+#[cfg(test)]
+#[test]
+fn mixed_reference_readback_normalizes_fields_and_compares_the_rest_of_the_snapshot() {
+    let document = mixed_test_document();
+    let snapshot = mixed_test_snapshot;
+    let readback = PortableUpdateReadback::UpdatedGraphAndItemReferences;
+    let expected = readback.fingerprint(&snapshot(document.clone()));
+    assert!(expected.is_some());
+    let mut observed = document;
+    observed["pages"][0]["widgets"][0]["fields"]
+        .as_array_mut()
+        .unwrap_or_else(|| panic!("Graph fields"))
+        .swap(3, 4);
+    assert_eq!(readback.fingerprint(&snapshot(observed.clone())), expected);
+    for (pointer, replacement) in [
+        ("/pages/0/widgets/0/widgetid", json!("7")),
+        ("/pages/0/widgets/0/fields/4/value", json!("110")),
+        ("/pages/0/widgets/1/fields/0/value", json!("111")),
+        ("/pages/0/widgets/1/y", json!("4")),
+        ("/pages/0/name", json!("Changed page")),
+        ("/users", json!([{"userid":"8","permission":"2"}])),
+    ] {
+        let mut changed = observed.clone();
+        *changed
+            .pointer_mut(pointer)
+            .unwrap_or_else(|| panic!("fixture pointer")) = replacement;
+        assert_ne!(readback.fingerprint(&snapshot(changed)), expected);
+    }
+    observed["pages"][0]["widgets"]
+        .as_array_mut()
+        .unwrap_or_else(|| panic!("widgets"))
+        .swap(0, 1);
+    assert_ne!(readback.fingerprint(&snapshot(observed)), expected);
+}
+
+#[cfg(test)]
+#[test]
+fn mixed_page_readback_requires_unique_ids_and_preserves_existing_content() {
+    let mut document = mixed_test_document();
+    let added = document["pages"][0].clone();
+    let mut previous = added.clone();
+    previous["dashboard_pageid"] = json!("8");
+    previous["widgets"][0]["widgetid"] = json!("40");
+    previous["widgets"][1]["widgetid"] = json!("50");
+    let existing = json!({"dashboard_pageid":"6","name":"Existing","display_period":"0","widgets":[
+        {"widgetid":"7","type":"clock","name":"Clock","x":"0","y":"0","width":"12","height":"4",
+         "view_mode":"0","fields":[]}
+    ]});
+    document["pages"] = json!([existing, added, previous]);
+    let readback = PortableUpdateReadback::AddedGraphAndItemPage {
+        page: 1,
+        page_count: 3,
+    };
+    let fingerprint = |raw| readback.fingerprint(&mixed_test_snapshot(raw));
+    let expected = fingerprint(document.clone());
+    assert!(expected.is_some());
+    let mut before = document.clone();
+    before["pages"] = json!([existing, previous]);
+    assert_eq!(repeats_append(&before, &document, &readback), Some(true));
+    assert_eq!(fingerprint(before.clone()), None);
+    before["pages"] = json!([existing]);
+    assert_eq!(repeats_append(&before, &document, &readback), Some(false));
+
+    let mut observed = document;
+    observed["pages"][1]["dashboard_pageid"] = json!("30");
+    observed["pages"][1]["widgets"][0]["widgetid"] = json!("41");
+    observed["pages"][1]["widgets"][1]["widgetid"] = json!("51");
+    observed["pages"][1]["widgets"][0]["fields"]
+        .as_array_mut()
+        .unwrap_or_else(|| panic!("Graph fields"))
+        .reverse();
+    assert_eq!(fingerprint(observed.clone()), expected);
+    for (pointer, replacement) in [
+        ("/pages/1/dashboard_pageid", json!("6")),
+        ("/pages/1/dashboard_pageid", json!("0")),
+        ("/pages/1/widgets/0/widgetid", json!("7")),
+        ("/pages/1/widgets/1/widgetid", json!("41")),
+        ("/pages/1/widgets/1/widgetid", Value::Null),
+        ("/pages/1/widgets/1/x", json!("0")),
+        ("/pages/2/widgets/1/fields/0/value", json!("110")),
+        ("/userGroups", json!([{"usrgrpid":"9","permission":"2"}])),
+    ] {
+        let mut changed = observed.clone();
+        *changed
+            .pointer_mut(pointer)
+            .unwrap_or_else(|| panic!("fixture pointer")) = replacement;
+        assert_eq!(fingerprint(changed), None);
+    }
+    for (pointer, replacement) in [
+        ("/userid", json!("9")),
+        ("/pages/0/widgets/0/name", json!("Other Clock")),
+        ("/pages/0/widgets/0/widgetid", json!("70")),
+        ("/pages/2/dashboard_pageid", json!("80")),
+    ] {
+        let mut changed = observed.clone();
+        *changed
+            .pointer_mut(pointer)
+            .unwrap_or_else(|| panic!("fixture pointer")) = replacement;
+        assert_ne!(fingerprint(changed), expected);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn pattern_companion_name_readback_keeps_the_graph_mask_and_access_exact() {
+    let mut original = mixed_test_document();
+    original["pages"][0]["widgets"][0]["fields"] = json!([
+        {"type":"0","name":"ds.0.dataset_type","value":"1"},
+        {"type":"1","name":"ds.0.hosts.0","value":"Host A"},
+        {"type":"1","name":"ds.0.hosts.1","value":"Host B"},
+        {"type":"1","name":"ds.0.items.0","value":"Metric *"},
+        {"type":"1","name":"ds.0.color","value":"3366AA"},
+    ]);
+    let fingerprint =
+        |raw| PortableUpdateReadback::UpdatedPatternItemName.fingerprint(&mixed_test_snapshot(raw));
+    let expected = fingerprint(original.clone());
+    assert!(expected.is_some());
+    for (path, value) in [
+        ("/pages/0/widgets/0/fields/3/value", json!("Other *")),
+        ("/pages/0/widgets/0/fields/1/value", json!("Host C")),
+        ("/pages/0/widgets/1/fields/0/value", json!("110")),
+        ("/pages/0/widgets/1/widgetid", json!("12")),
+        ("/users", json!([{"userid":"8","permission":"2"}])),
+    ] {
+        let mut changed = original.clone();
+        *changed
+            .pointer_mut(path)
+            .unwrap_or_else(|| panic!("fixture path")) = value;
+        assert_ne!(fingerprint(changed), expected);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn direct_lld_item_readback_keeps_the_complete_graph_and_access() {
+    let original = mixed_test_document();
+    let fingerprint =
+        |raw| PortableUpdateReadback::UpdatedLldItem.fingerprint(&mixed_test_snapshot(raw));
+    let expected = fingerprint(original.clone());
+    assert!(expected.is_some());
+    for (path, value) in [
+        ("/pages/0/widgets/1/fields/0/value", json!("110")),
+        ("/pages/0/widgets/1/widgetid", json!("12")),
+        ("/pages/0/widgets/0/fields/1/value", json!("111")),
+        ("/pages/0/dashboard_pageid", json!("14")),
+        ("/userGroups", json!([{"usrgrpid":"9","permission":"2"}])),
+    ] {
+        let mut changed = original.clone();
+        *changed
+            .pointer_mut(path)
+            .unwrap_or_else(|| panic!("fixture path")) = value;
+        assert_ne!(fingerprint(changed), expected);
+    }
+    let mut reordered = original;
+    reordered["pages"][0]["widgets"][0]["fields"]
+        .as_array_mut()
+        .unwrap_or_else(|| panic!("Graph fields"))
+        .reverse();
+    assert_ne!(fingerprint(reordered), expected);
+}
+
+#[cfg(test)]
+#[test]
+fn independent_role_readback_normalizes_only_the_changed_graph_fields() {
+    let mut previous = mixed_test_document();
+    previous["pages"][0]["widgets"][1]["fields"][0]["value"] = json!("100");
+    let mut second = previous["pages"][0].clone();
+    second["dashboard_pageid"] = json!("6");
+    second["name"] = json!("Other role");
+    second["widgets"][0]["widgetid"] = json!("7");
+    second["widgets"][0]["fields"][1]["value"] = json!("110");
+    second["widgets"][0]["fields"][3]["value"] = json!("111");
+    second["widgets"][1]["widgetid"] = json!("8");
+    second["widgets"][1]["fields"][0]["value"] = json!("110");
+    previous["pages"]
+        .as_array_mut()
+        .unwrap_or_else(|| panic!("pages"))
+        .push(second);
+    let readback = PortableUpdateReadback::UpdatedIndependentRolePairs { page: 0 };
+    let fingerprint = |raw| readback.fingerprint(&mixed_test_snapshot(raw));
+    let expected = fingerprint(previous.clone());
+    assert!(expected.is_some());
+    let change_field_order = |page: &mut Value| {
+        page["widgets"][0]["fields"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("fields"))
+            .reverse();
+    };
+    change_field_order(&mut previous["pages"][0]);
+    assert_eq!(fingerprint(previous.clone()), expected);
+    for (path, value) in [
+        ("/pages/1/name", json!("Changed neighbor")),
+        ("/pages/1/dashboard_pageid", json!("16")),
+        ("/pages/1/widgets/0/widgetid", json!("17")),
+        ("/pages/0/widgets/1/fields/0/value", json!("110")),
+        ("/users", json!([{"userid":"8","permission":"2"}])),
+        ("/userGroups", json!([{"usrgrpid":"9","permission":"3"}])),
+        ("/private", json!("0")),
+    ] {
+        let mut changed = previous.clone();
+        *changed
+            .pointer_mut(path)
+            .unwrap_or_else(|| panic!("fixture path")) = value;
+        assert_ne!(fingerprint(changed), expected);
+    }
+    let mut changed = previous.clone();
+    changed["pages"][0]["widgets"]
+        .as_array_mut()
+        .unwrap_or_else(|| panic!("widgets"))
+        .reverse();
+    assert_eq!(fingerprint(changed), None);
+    let mut changed = previous.clone();
+    changed["pages"]
+        .as_array_mut()
+        .unwrap_or_else(|| panic!("pages"))
+        .reverse();
+    assert_ne!(fingerprint(changed), expected);
+    change_field_order(&mut previous["pages"][1]);
+    assert_ne!(fingerprint(previous), expected);
+}
+
+#[cfg(test)]
+#[test]
+fn linked_mixed_item_append_compares_old_ids_and_detects_repeated_cards() {
+    let before = mixed_test_document();
+    let mut card = before["pages"][0]["widgets"][1].clone();
+    card["widgetid"] = json!("6");
+    card["name"] = json!("Other Item");
+    card["x"] = json!("30");
+    card["fields"][0]["value"] = json!("103");
+    let mut first = before.clone();
+    first["pages"][0]["widgets"] = json!([
+        before["pages"][0]["widgets"][0],
+        before["pages"][0]["widgets"][1],
+        card
+    ]);
+    assert_eq!(
+        repeats_append(
+            &before,
+            &first,
+            &PortableUpdateReadback::AppendedLinkedMixedItem { widget_count: 3 }
+        ),
+        Some(false)
+    );
+    card["widgetid"] = json!("7");
+    card["x"] = json!("42");
+    let mut repeated = first.clone();
+    repeated["pages"][0]["widgets"]
+        .as_array_mut()
+        .unwrap_or_else(|| panic!("fixture widgets"))
+        .push(card);
+    let readback = PortableUpdateReadback::AppendedLinkedMixedItem { widget_count: 4 };
+    let fingerprint = |raw| readback.fingerprint(&mixed_test_snapshot(raw));
+    assert_eq!(repeats_append(&first, &repeated, &readback), Some(true));
+    let canonical = fingerprint(repeated.clone());
+    assert!(canonical.is_some());
+    repeated["pages"][0]["widgets"][3]["widgetid"] = json!("700");
+    assert_eq!(fingerprint(repeated.clone()), canonical);
+    for (path, value) in [
+        ("/pages/0/widgets/3/widgetid", json!("6")),
+        ("/pages/0/widgets/3/widgetid", json!("0")),
+        ("/pages/0/widgets/3/x", json!("41")),
+    ] {
+        let mut invalid = repeated.clone();
+        *invalid
+            .pointer_mut(path)
+            .unwrap_or_else(|| panic!("fixture path")) = value;
+        assert_eq!(fingerprint(invalid), None);
+    }
+    for (path, value) in [
+        ("/pages/0/widgets/1/widgetid", json!("80")),
+        ("/pages/0/widgets/2/name", json!("Changed")),
+        ("/pages/0/dashboard_pageid", json!("20")),
+        ("/users", json!([{"userid":"8","permission":"2"}])),
+    ] {
+        let mut changed = repeated.clone();
+        *changed
+            .pointer_mut(path)
+            .unwrap_or_else(|| panic!("fixture path")) = value;
+        assert_ne!(fingerprint(changed), canonical);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn linked_mixed_append_normalizes_only_the_new_page_and_widget_ids() {
+    let before = mixed_test_document();
+    let mut appended = before["pages"][0].clone();
+    appended["dashboard_pageid"] = json!("6");
+    appended["widgets"][0]["widgetid"] = json!("7");
+    appended["widgets"][1]["widgetid"] = json!("8");
+    let mut expected = before.clone();
+    expected["pages"] = json!([before["pages"][0], appended]);
+    let readback = PortableUpdateReadback::AppendedLinkedMixedPage { page_count: 2 };
+    let fingerprint = |raw| readback.fingerprint(&mixed_test_snapshot(raw));
+    assert_eq!(repeats_append(&before, &expected, &readback), Some(true));
+    expected["pages"][1]["name"] = json!("Companion");
+    assert_eq!(repeats_append(&before, &expected, &readback), Some(false));
+    let canonical = fingerprint(expected.clone());
+    assert!(canonical.is_some());
+
+    expected["pages"][1]["dashboard_pageid"] = json!("60");
+    expected["pages"][1]["widgets"][0]["widgetid"] = json!("70");
+    expected["pages"][1]["widgets"][1]["widgetid"] = json!("80");
+    let reverse_fields = |page: &mut Value| {
+        page["widgets"][0]["fields"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("Graph fields"))
+            .reverse();
+    };
+    reverse_fields(&mut expected["pages"][1]);
+    assert_eq!(fingerprint(expected.clone()), canonical);
+    for (path, replacement) in [
+        ("/pages/1/dashboard_pageid", json!("3")),
+        ("/pages/1/widgets/1/widgetid", json!("4")),
+        ("/pages/1/widgets/0/widgetid", json!("0")),
+    ] {
+        let mut invalid = expected.clone();
+        *invalid
+            .pointer_mut(path)
+            .unwrap_or_else(|| panic!("fixture path")) = replacement;
+        assert_eq!(fingerprint(invalid), None);
+    }
+    for (path, replacement) in [
+        ("/pages/0/dashboard_pageid", json!("30")),
+        ("/pages/0/widgets/1/widgetid", json!("50")),
+        ("/pages/0/widgets/1/fields/0/value", json!("103")),
+        ("/users", json!([{"userid":"8","permission":"2"}])),
+    ] {
+        let mut changed = expected.clone();
+        *changed
+            .pointer_mut(path)
+            .unwrap_or_else(|| panic!("fixture path")) = replacement;
+        assert_ne!(fingerprint(changed), canonical);
+    }
+    reverse_fields(&mut expected["pages"][0]);
+    assert_ne!(fingerprint(expected), canonical);
+}
+
+#[cfg(test)]
+#[test]
+fn expanded_mixed_hosts_normalizes_only_the_new_widget_id_and_field_order() {
+    let mut expected = mixed_test_document();
+    let overview = &mut expected["pages"][0]["widgets"];
+    overview[0]["fields"]
+        .as_array_mut()
+        .unwrap_or_else(|| panic!("fields"))
+        .extend([
+            json!({"type":"4","name":"ds.0.itemids.2","value":"106"}),
+            json!({"type":"1","name":"ds.0.color.2","value":"00B85C"}),
+        ]);
+    let mut second = overview[1].clone();
+    second["widgetid"] = json!("6");
+    second["x"] = json!("30");
+    second["fields"][0]["value"] = json!("103");
+    let mut third = second.clone();
+    third["widgetid"] = json!("7");
+    third["x"] = json!("42");
+    third["fields"][0]["value"] = json!("104");
+    let mut details = overview[0].clone();
+    details["widgetid"] = json!("8");
+    details["fields"][1]["value"] = json!("107");
+    details["fields"][3]["value"] = json!("108");
+    details["fields"][5]["value"] = json!("109");
+    overview
+        .as_array_mut()
+        .unwrap_or_else(|| panic!("overview"))
+        .extend([second, third]);
+    expected["pages"].as_array_mut().unwrap_or_else(|| panic!("pages")).push(
+        json!({"dashboard_pageid":"9","name":"Details","display_period":"0","widgets":[details]}),
+    );
+    let projection =
+        |raw| PortableUpdateReadback::ExpandedMixedHosts.fingerprint(&mixed_test_snapshot(raw));
+    let fingerprint = projection(expected.clone());
+    assert!(fingerprint.is_some());
+    expected["pages"][0]["widgets"][3]["widgetid"] = json!("71");
+    expected["pages"][1]["widgets"][0]["fields"]
+        .as_array_mut()
+        .unwrap_or_else(|| panic!("fields"))
+        .reverse();
+    assert_eq!(projection(expected.clone()), fingerprint);
+    for (path, value) in [
+        ("/pages/0/widgets/3/widgetid", json!("4")),
+        ("/pages/0/widgets/3/widgetid", json!("0")),
+        ("/pages/0/widgets/0/widgetid", json!("41")),
+        ("/pages/0/widgets/1/fields/0/value", json!("105")),
+        ("/pages/0/widgets/3/x", json!("41")),
+        ("/pages/1/dashboard_pageid", json!("10")),
+        ("/private", json!("0")),
+    ] {
+        let mut changed = expected.clone();
+        *changed
+            .pointer_mut(path)
+            .unwrap_or_else(|| panic!("test path")) = value;
+        assert_ne!(projection(changed), fingerprint);
     }
 }
 
@@ -518,12 +1225,34 @@ fn make_change(
     graphs: &[VerifiedDashboardCreate],
     change: PortableGraphChange,
     sources: Option<PortableUpdateSources>,
+    linked_change: LinkedWidgetChange,
 ) -> Option<(Value, Value, PortableUpdateReadback)> {
     if let PortableGraphChange::UpdateGraphComposition { pages } = change {
         let [graph] = graphs else {
             return None;
         };
         return composition::make_change(target, graph, pages);
+    }
+    if let PortableGraphChange::ExpandMixedHosts { pages } = change {
+        let [graph] = graphs else {
+            return None;
+        };
+        return composition::expand_mixed_hosts(target, graph, pages);
+    }
+    if let PortableGraphChange::AppendLinkedMixedPage { pages } = change {
+        return composition::append_linked_mixed_page(target, graphs, pages);
+    }
+    if let PortableGraphChange::AppendLinkedMixedItem { page } = change {
+        let [graph] = graphs else {
+            return None;
+        };
+        return composition::append_linked_mixed_item(target, graph, page);
+    }
+    if let PortableGraphChange::UpdateGraphLabels { pages } = change {
+        let [graph] = graphs else {
+            return None;
+        };
+        return make_linked_widget_change(target, graph, pages, linked_change);
     }
     let mut expected = target.raw_api_document().clone();
     let pages = expected["pages"].as_array_mut()?;
@@ -590,7 +1319,16 @@ fn make_change(
                 widget["widgetid"] = json!(id);
             }
             pages.insert(index, new_page);
-            if count > 1 {
+            if graph
+                .scoped_graph
+                .as_ref()
+                .is_some_and(graph_8_0::ScopedGraphCreate::is_graph_and_item)
+            {
+                PortableUpdateReadback::AddedGraphAndItemPage {
+                    page: index,
+                    page_count: pages.len(),
+                }
+            } else if count > 1 {
                 PortableUpdateReadback::AddedPageWidgets {
                     page: index,
                     page_count: pages.len(),
@@ -633,7 +1371,16 @@ fn make_change(
                 widgets.push(addition);
             }
             payload_pages[index]["widgets"] = json!(wire);
-            if count == 1 {
+            if graph
+                .scoped_graph
+                .as_ref()
+                .is_some_and(graph_8_0::ScopedGraphCreate::is_graph_and_item)
+            {
+                PortableUpdateReadback::AddedGraphAndItem {
+                    page: index,
+                    first_widget: widget,
+                }
+            } else if count == 1 {
                 PortableUpdateReadback::AddedWidget {
                     page: index,
                     widget,
@@ -701,76 +1448,152 @@ fn make_change(
             expected["name"] = json!(graph.name);
             PortableUpdateReadback::UpdatedGraph
         }
-        PortableGraphChange::UpdateGraphLabels { pages: links } => {
-            if graphs.len() != 1 || links.len() != pages.len() {
-                return None;
-            }
-            let intended = graph.create_params["pages"].as_array()?;
-            if intended.len() != pages.len() {
-                return None;
-            }
-            for (index, ((page, intent), link)) in
-                pages.iter_mut().zip(intended).zip(links).enumerate()
-            {
-                if page["dashboard_pageid"] != link.pageid
-                    || page["display_period"] != intent["display_period"]
-                {
-                    return None;
-                }
-                let widgets = page["widgets"].as_array_mut()?;
-                let desired = intent["widgets"].as_array()?;
-                if widgets.len() != desired.len() || desired.len() != link.widgetids.len() {
-                    return None;
-                }
-                let mut wire = Vec::with_capacity(widgets.len());
-                for widget in widgets {
-                    let id = widget["widgetid"].as_str()?.to_owned();
-                    let position = link.widgetids.iter().position(|expected| *expected == id)?;
-                    let desired = desired.get(position)?;
-                    let mut old = widget.clone();
-                    old.as_object_mut()?.remove("widgetid")?;
-                    old["name"] = desired["name"].clone();
-                    let mut intended_widget = desired.clone();
-                    old["fields"]
-                        .as_array_mut()?
-                        .sort_by_cached_key(Value::to_string);
-                    intended_widget["fields"]
-                        .as_array_mut()?
-                        .sort_by_cached_key(Value::to_string);
-                    if old != intended_widget {
-                        return None;
-                    }
-                    let mut patch = json!({"widgetid":id});
-                    if widget["name"] != desired["name"] {
-                        widget["name"] = desired["name"].clone();
-                        patch["name"] = widget["name"].clone();
-                    }
-                    wire.push(patch);
-                }
-                if page["name"] != intent["name"] {
-                    page["name"] = intent["name"].clone();
-                    payload_pages[index]["name"] = page["name"].clone();
-                }
-                payload_pages[index]["widgets"] = json!(wire);
-            }
-            expected["name"] = json!(graph.name);
-            PortableUpdateReadback::Exact
-        }
         PortableGraphChange::AppendPage { .. }
         | PortableGraphChange::AppendWidget { .. }
         | PortableGraphChange::UpdateGraphComposition { .. }
+        | PortableGraphChange::ExpandMixedHosts { .. }
+        | PortableGraphChange::AppendLinkedMixedItem { .. }
+        | PortableGraphChange::AppendLinkedMixedPage { .. }
+        | PortableGraphChange::UpdateGraphLabels { .. }
         | PortableGraphChange::ChangeAccess(_) => {
             return None;
         }
     };
     let mut payload = json!({"dashboardid":target.dashboard_id(), "pages":payload_pages});
-    if matches!(
-        readback,
-        PortableUpdateReadback::Exact | PortableUpdateReadback::UpdatedGraph
-    ) {
+    if readback == PortableUpdateReadback::UpdatedGraph {
         payload["name"] = expected["name"].clone();
     }
     Some((payload, expected, readback))
+}
+
+fn make_linked_widget_change(
+    target: &VersionedDashboardSnapshot,
+    graph: &VerifiedDashboardCreate,
+    links: Vec<LinkedGraphPage>,
+    change: LinkedWidgetChange,
+) -> Option<(Value, Value, PortableUpdateReadback)> {
+    let replace_references = change != LinkedWidgetChange::Labels;
+    let mut expected = target.raw_api_document().clone();
+    let pages = expected["pages"].as_array_mut()?;
+    let intended = graph.create_params["pages"].as_array()?;
+    if links.len() != pages.len()
+        || intended.len() != pages.len()
+        || (replace_references && target.raw_api_document()["name"] != graph.name)
+    {
+        return None;
+    }
+    let mut payload_pages = Vec::with_capacity(pages.len());
+    for ((page, intent), link) in pages.iter_mut().zip(intended).zip(links) {
+        if page["dashboard_pageid"] != link.pageid
+            || page["display_period"] != intent["display_period"]
+            || (replace_references && page["name"] != intent["name"])
+        {
+            return None;
+        }
+        let widgets = page["widgets"].as_array_mut()?;
+        let desired = intent["widgets"].as_array()?;
+        if widgets.len() != desired.len() || desired.len() != link.widgetids.len() {
+            return None;
+        }
+        let mut wire = Vec::with_capacity(widgets.len());
+        for widget in widgets {
+            let id = widget["widgetid"].as_str()?.to_owned();
+            let position = link.widgetids.iter().position(|expected| *expected == id)?;
+            wire.push(patch_linked_widget(
+                widget,
+                desired.get(position)?,
+                &id,
+                change,
+            )?);
+        }
+        let mut payload_page = json!({"dashboard_pageid":link.pageid, "widgets":wire});
+        if page["name"] != intent["name"] {
+            page["name"] = intent["name"].clone();
+            payload_page["name"] = page["name"].clone();
+        }
+        payload_pages.push(payload_page);
+    }
+    expected["name"] = json!(graph.name);
+    let mut payload = json!({"dashboardid":target.dashboard_id(), "pages":payload_pages});
+    let readback = match change {
+        LinkedWidgetChange::PairReferences => PortableUpdateReadback::UpdatedGraphAndItemReferences,
+        LinkedWidgetChange::CompositionReferences => {
+            PortableUpdateReadback::UpdatedGraphAndItemsCompositionReferences
+        }
+        LinkedWidgetChange::LldItemReference => PortableUpdateReadback::UpdatedLldItem,
+        LinkedWidgetChange::Labels => {
+            payload["name"] = expected["name"].clone();
+            PortableUpdateReadback::Exact
+        }
+    };
+    Some((payload, expected, readback))
+}
+
+fn patch_linked_widget(
+    widget: &mut Value,
+    desired: &Value,
+    id: &str,
+    change: LinkedWidgetChange,
+) -> Option<Value> {
+    let mut old = widget.clone();
+    old.as_object_mut()?.remove("widgetid")?;
+    let mut intended = desired.clone();
+    let mut patch = json!({"widgetid":id});
+    if change != LinkedWidgetChange::Labels {
+        let kind = old["type"].as_str()?;
+        let reference = graph_8_0::linked_reference_field(kind)?;
+        let references = match (change, kind) {
+            (LinkedWidgetChange::CompositionReferences, _) => {
+                graph_8_0::composition_reference_fields(kind)?
+            }
+            (LinkedWidgetChange::LldItemReference, "svggraph") => &[],
+            _ => std::slice::from_ref(&reference),
+        };
+        let desired_fields = desired["fields"].as_array()?;
+        let old_fields = old["fields"].as_array_mut()?;
+        let mut changed = false;
+        for &reference in references {
+            let desired_field = desired_fields
+                .iter()
+                .find(|field| field["name"] == reference)?;
+            let field = old_fields
+                .iter_mut()
+                .find(|field| field["name"] == reference)?;
+            if field["type"] != desired_field["type"] {
+                return None;
+            }
+            if field["value"] != desired_field["value"] {
+                field["value"] = desired_field["value"].clone();
+                changed = true;
+            }
+        }
+        if !changed && change == LinkedWidgetChange::PairReferences {
+            return None;
+        }
+        if changed {
+            patch["fields"] = desired["fields"].clone();
+        }
+    } else {
+        old["name"] = desired["name"].clone();
+        if widget["name"] != desired["name"] {
+            patch["name"] = desired["name"].clone();
+        }
+    }
+    old["fields"]
+        .as_array_mut()?
+        .sort_by_cached_key(Value::to_string);
+    intended["fields"]
+        .as_array_mut()?
+        .sort_by_cached_key(Value::to_string);
+    if old != intended {
+        return None;
+    }
+    if let Some(fields) = patch.get("fields") {
+        widget["fields"] = fields.clone();
+    } else if change == LinkedWidgetChange::Labels {
+        widget["name"] = desired["name"].clone();
+    }
+    Some(patch)
 }
 
 fn allowed_graph_fields(
@@ -830,13 +1653,22 @@ fn differences(
     match *readback {
         PortableUpdateReadback::AppendedBlueprint
         | PortableUpdateReadback::AppendedBlueprintAt { .. } => None,
-        PortableUpdateReadback::LinkedComposition { .. } => composition::differences(before, after),
+        PortableUpdateReadback::LinkedComposition { .. }
+        | PortableUpdateReadback::ExpandedMixedHosts
+        | PortableUpdateReadback::UpdatedIndependentRolePairs { .. }
+        | PortableUpdateReadback::UpdatedLldItem
+        | PortableUpdateReadback::UpdatedPatternItemName
+        | PortableUpdateReadback::AppendedLinkedMixedItem { .. }
+        | PortableUpdateReadback::AppendedLinkedMixedPage { .. } => {
+            composition::differences(before, after)
+        }
         PortableUpdateReadback::AddedPage { page }
         | PortableUpdateReadback::InsertedPage { page, .. } => Some(vec![AddPage {
             name: after["pages"][page]["name"].as_str()?.to_owned(),
             number: page + 1,
         }]),
-        PortableUpdateReadback::AddedPageWidgets { page, .. } => {
+        PortableUpdateReadback::AddedPageWidgets { page, .. }
+        | PortableUpdateReadback::AddedGraphAndItemPage { page, .. } => {
             let page_value = &after["pages"][page];
             let name = page_value["name"].as_str()?.to_owned();
             let mut changes = vec![AddPage {
@@ -860,6 +1692,10 @@ fn differences(
             Some(changes)
         }
         PortableUpdateReadback::AddedWidget { page, widget }
+        | PortableUpdateReadback::AddedGraphAndItem {
+            page,
+            first_widget: widget,
+        }
         | PortableUpdateReadback::AddedWidgets {
             page,
             first_widget: widget,
@@ -946,6 +1782,24 @@ fn differences(
             )?;
             Some(rows)
         }
+        PortableUpdateReadback::UpdatedGraphAndItemReferences
+        | PortableUpdateReadback::UpdatedGraphAndItemsCompositionReferences => {
+            let mut rows = Vec::new();
+            for (old_page, new_page) in before["pages"]
+                .as_array()?
+                .iter()
+                .zip(after["pages"].as_array()?)
+            {
+                for (old, new) in old_page["widgets"]
+                    .as_array()?
+                    .iter()
+                    .zip(new_page["widgets"].as_array()?)
+                {
+                    field_differences(&mut rows, old, new, new_page["name"].as_str()?)?;
+                }
+            }
+            Some(rows)
+        }
     }
 }
 
@@ -962,6 +1816,13 @@ impl ReadWriteGateway {
         let reader = self.reader();
         let context = self.publication_context();
         if !crate::dashboard_access::exact_version(target.server_version())
+            || graph_8_0::graph_and_item_readback(target.raw_api_document()) == Some(true)
+            || graph_8_0::pattern_graph_and_item_readback(target.raw_api_document()).is_some()
+            || graph_8_0::independent_role_pairs_readback(target.raw_api_document()).is_some()
+            || graph_8_0::graph_and_items_composition_readback(target.raw_api_document()).is_some()
+            || graph_8_0::expanded_mixed_readback(target.raw_api_document()).is_some()
+            || graph_8_0::linked_mixed_pages_readback(target.raw_api_document()).is_some()
+            || graph_8_0::linked_item_page_readback(target.raw_api_document()).is_some()
             || !context.is_live_authenticated()
             || !self
                 .portable_target_is_editable(target.dashboard_id())
@@ -999,6 +1860,7 @@ impl ReadWriteGateway {
                 authority: context.binding_fingerprint().to_owned(),
                 attempted: AtomicBool::new(false),
             }),
+            previous_mixed_sources: None,
         })
     }
 
@@ -1021,9 +1883,82 @@ impl ReadWriteGateway {
         target: VersionedDashboardSnapshot,
         change: PortableGraphChange,
     ) -> std::result::Result<VerifiedPortableUpdate, CreateRejection> {
+        let mixed_proof = graphs.iter().find_map(|graph| {
+            graph.scoped_graph.as_ref().filter(|proof| {
+                proof.is_graph_and_item()
+                    || proof.is_graph_and_lld_item()
+                    || proof.is_pattern_graph_and_item()
+                    || proof.is_graph_and_items_composition()
+                    || proof.is_independent_role_pairs()
+                    || proof.is_update_only()
+            })
+        });
+        let mixed = mixed_proof.is_some();
+        let mixed_contract = mixed_proof.and_then(|proof| {
+            if proof.is_host_expansion() {
+                return matches!(&change, PortableGraphChange::ExpandMixedHosts { .. })
+                    .then_some(graph_8_0::HOST_EXPANSION_CONTRACT);
+            }
+            if proof.is_linked_item_append() {
+                return matches!(&change, PortableGraphChange::AppendLinkedMixedItem { .. })
+                    .then_some(graph_8_0::LINKED_ITEM_APPEND_CONTRACT);
+            }
+            if proof.is_independent_role_pairs() {
+                return matches!(&change, PortableGraphChange::UpdateGraphLabels { pages }
+                    if matches!(pages.as_slice(), [first, second]
+                        if first.widgetids.len() == 2 && second.widgetids.len() == 2))
+                    .then_some(UPDATE_INDEPENDENT_ROLE_PAIR_CONTRACT);
+            }
+            if proof.is_graph_and_lld_item() {
+                return matches!(&change, PortableGraphChange::UpdateGraphLabels { pages }
+                    if matches!(pages.as_slice(), [page] if page.widgetids.len() == 2))
+                    .then_some(UPDATE_DIRECT_LLD_ITEM_CONTRACT);
+            }
+            if proof.is_pattern_graph_and_item() {
+                return matches!(&change, PortableGraphChange::UpdateGraphLabels { pages }
+                    if matches!(pages.as_slice(), [page] if page.widgetids.len() == 2))
+                    .then_some(RENAME_PATTERN_COMPANION_CONTRACT);
+            }
+            if let Some(has_details_item) = proof.composition_has_details_item() {
+                return matches!(&change, PortableGraphChange::UpdateGraphLabels { pages }
+                    if matches!(pages.as_slice(), [overview, details]
+                        if overview.widgetids.len() == 3
+                            && details.widgetids.len() == 1 + usize::from(has_details_item)))
+                    .then(|| match (
+                        has_details_item,
+                        proof.same_mixed_composition_sources(target.raw_api_document()),
+                    ) {
+                        (false, true) => UPDATE_GRAPH_AND_ITEMS_COMPOSITION_LABELS_CONTRACT,
+                        (false, false) => UPDATE_GRAPH_AND_ITEMS_COMPOSITION_REFERENCES_CONTRACT,
+                        (true, true) => UPDATE_GRAPH_AND_ITEMS_DETAIL_LABELS_CONTRACT,
+                        (true, false) => UPDATE_GRAPH_AND_ITEMS_DETAIL_REFERENCES_CONTRACT,
+                    });
+            }
+            match &change {
+                PortableGraphChange::AppendPage { .. } => Some(APPEND_GRAPH_AND_ITEM_PAGE_CONTRACT),
+                PortableGraphChange::AppendLinkedMixedPage { .. } if (2..=3).contains(&graphs.len()) => {
+                    Some(APPEND_LINKED_MIXED_PAGE_CONTRACT)
+                }
+                PortableGraphChange::AppendWidgets { placements, .. } if placements.len() == 2 => {
+                    Some(APPEND_GRAPH_AND_ITEM_CONTRACT)
+                }
+                PortableGraphChange::UpdateGraphLabels { pages }
+                    if matches!(pages.as_slice(), [page] if page.widgetids.len() == 2) =>
+                {
+                    Some(if proof.same_mixed_sources(target.raw_api_document()) {
+                        UPDATE_GRAPH_AND_ITEM_LABELS_CONTRACT
+                    } else {
+                        UPDATE_GRAPH_AND_ITEM_REFERENCES_CONTRACT
+                    })
+                }
+                _ => None,
+            }
+        });
         let unverified = || {
-            CreateRejection::new(CreateRejectionCode::ContractUnverified)
-                .with("contract", "update_portable_graph_8_0_0")
+            CreateRejection::new(CreateRejectionCode::ContractUnverified).with(
+                "contract",
+                mixed_contract.unwrap_or("update_portable_graph_8_0_0"),
+            )
         };
         if let PortableGraphChange::ChangeAccess(selection) = change {
             if !graphs.is_empty() {
@@ -1042,10 +1977,21 @@ impl ReadWriteGateway {
             return Err(unverified());
         }
         let context = self.publication_context();
+        let graph_count = if mixed_contract == Some(APPEND_LINKED_MIXED_PAGE_CONTRACT) {
+            (2..=3).contains(&graphs.len())
+        } else {
+            graphs.len() == 1
+        };
+        if mixed && (mixed_contract.is_none() || !graph_count || !context.is_live_authenticated()) {
+            return Err(unverified());
+        }
         let multi_widget = matches!(
             &change,
             PortableGraphChange::UpdateGraphLabels { .. }
                 | PortableGraphChange::UpdateGraphComposition { .. }
+                | PortableGraphChange::ExpandMixedHosts { .. }
+                | PortableGraphChange::AppendLinkedMixedPage { .. }
+                | PortableGraphChange::AppendLinkedMixedItem { .. }
         );
         let linked_update =
             multi_widget || matches!(&change, PortableGraphChange::UpdateCreated { .. });
@@ -1069,7 +2015,11 @@ impl ReadWriteGateway {
                 .ok_or_else(unverified)?
                 .len();
             let proof = graph.scoped_graph.as_ref().ok_or_else(unverified)?;
-            if !multi_widget
+            if proof.nondefault_rotation {
+                return Err(unverified());
+            }
+            if !mixed
+                && !multi_widget
                 && matches!(&change, PortableGraphChange::AppendPage { .. })
                 && let Some(widgets) = graph.create_params["pages"][0]["widgets"]
                     .as_array()
@@ -1084,7 +2034,7 @@ impl ReadWriteGateway {
                 {
                     return Err(unverified());
                 }
-            } else if !multi_widget {
+            } else if !mixed && !multi_widget {
                 scope = Some(
                     proof
                         .portable_update_sources(field_count)
@@ -1098,13 +2048,118 @@ impl ReadWriteGateway {
                 return Err(unverified());
             }
         }
-        supported_target(
-            target.raw_api_document(),
-            self.reader().identity().account_userid(),
-        )
-        .ok_or_else(unverified)?;
-        let (params, raw, readback) =
-            make_change(&target, &graphs, change, scope).ok_or_else(|| shape("target"))?;
+        let raw = target.raw_api_document();
+        let account = self.reader().identity().account_userid();
+        match mixed_contract {
+            Some(APPEND_LINKED_MIXED_PAGE_CONTRACT)
+                if is_private_owner(raw, account)
+                    && graph_8_0::linked_mixed_pages_readback(raw).is_some() => {}
+            Some(graph_8_0::LINKED_ITEM_APPEND_CONTRACT)
+                if is_private_owner(raw, account)
+                    && graph_8_0::linked_item_page_readback(raw).is_some() => {}
+            Some(UPDATE_INDEPENDENT_ROLE_PAIR_CONTRACT)
+                if is_private_owner(raw, account)
+                    && graph_8_0::independent_role_pairs_readback(raw) == Some(true) => {}
+            Some(RENAME_PATTERN_COMPANION_CONTRACT)
+                if is_private_owner(raw, account)
+                    && graph_8_0::pattern_graph_and_item_readback(raw) == Some(true) => {}
+            Some(graph_8_0::HOST_EXPANSION_CONTRACT)
+                if is_private_owner(raw, account)
+                    && graph_8_0::graph_and_items_composition_readback(raw) == Some(true) => {}
+            Some(APPEND_GRAPH_AND_ITEM_PAGE_CONTRACT) => {
+                mixed_append_page_target(raw, account, &graphs[0].create_params["pages"][0])
+                    .ok_or_else(unverified)?
+            }
+            Some(APPEND_GRAPH_AND_ITEM_CONTRACT) => {
+                mixed_append_target(raw, account).ok_or_else(unverified)?
+            }
+            Some(
+                UPDATE_GRAPH_AND_ITEM_LABELS_CONTRACT
+                | UPDATE_GRAPH_AND_ITEM_REFERENCES_CONTRACT
+                | UPDATE_DIRECT_LLD_ITEM_CONTRACT,
+            ) if is_private_owner(raw, account)
+                && graph_8_0::graph_and_item_readback(raw) == Some(true) => {}
+            Some(
+                UPDATE_GRAPH_AND_ITEMS_COMPOSITION_LABELS_CONTRACT
+                | UPDATE_GRAPH_AND_ITEMS_COMPOSITION_REFERENCES_CONTRACT
+                | UPDATE_GRAPH_AND_ITEMS_DETAIL_LABELS_CONTRACT
+                | UPDATE_GRAPH_AND_ITEMS_DETAIL_REFERENCES_CONTRACT,
+            ) if is_private_owner(raw, account)
+                && graph_8_0::graph_and_items_composition_readback(raw) == Some(true) => {}
+            Some(_) => return Err(unverified()),
+            None => supported_target(raw, account).ok_or_else(unverified)?,
+        }
+        let linked_change = match mixed_contract {
+            Some(UPDATE_GRAPH_AND_ITEM_REFERENCES_CONTRACT) => LinkedWidgetChange::PairReferences,
+            Some(UPDATE_DIRECT_LLD_ITEM_CONTRACT) => LinkedWidgetChange::LldItemReference,
+            Some(
+                UPDATE_GRAPH_AND_ITEMS_COMPOSITION_REFERENCES_CONTRACT
+                | UPDATE_GRAPH_AND_ITEMS_DETAIL_REFERENCES_CONTRACT,
+            ) => LinkedWidgetChange::CompositionReferences,
+            _ => LinkedWidgetChange::Labels,
+        };
+        let mutation = match mixed_contract {
+            Some(UPDATE_INDEPENDENT_ROLE_PAIR_CONTRACT | RENAME_PATTERN_COMPANION_CONTRACT) => {
+                let (PortableGraphChange::UpdateGraphLabels { pages }, [graph]) =
+                    (change, graphs.as_slice())
+                else {
+                    return Err(unverified());
+                };
+                if mixed_contract == Some(RENAME_PATTERN_COMPANION_CONTRACT) {
+                    composition::rename_pattern_companion(&target, graph, pages)
+                } else {
+                    composition::replace_independent_role_host(&target, graph, pages)
+                }
+            }
+            _ => make_change(&target, &graphs, change, scope, linked_change),
+        };
+        let (params, raw, readback) = mutation.ok_or_else(|| shape("target"))?;
+        let previous_mixed_sources = match linked_change {
+            LinkedWidgetChange::LldItemReference => Some(
+                mixed_proof
+                    .ok_or_else(unverified)?
+                    .verify_lld_item_replacement(self, target.raw_api_document())
+                    .await
+                    .ok_or_else(unverified)?,
+            ),
+            LinkedWidgetChange::PairReferences => Some(
+                mixed_proof
+                    .ok_or_else(unverified)?
+                    .verify_mixed_replacement(self, target.raw_api_document())
+                    .await
+                    .ok_or_else(unverified)?,
+            ),
+            LinkedWidgetChange::CompositionReferences => Some(
+                mixed_proof
+                    .ok_or_else(unverified)?
+                    .verify_mixed_composition_replacement(self, target.raw_api_document(), &raw)
+                    .await
+                    .ok_or_else(unverified)?,
+            ),
+            LinkedWidgetChange::Labels
+                if mixed_contract == Some(graph_8_0::HOST_EXPANSION_CONTRACT) =>
+            {
+                Some(
+                    mixed_proof
+                        .ok_or_else(unverified)?
+                        .verify_expansion_base(self, target.raw_api_document())
+                        .await
+                        .ok_or_else(unverified)?,
+                )
+            }
+            LinkedWidgetChange::Labels
+                if mixed_contract == Some(UPDATE_INDEPENDENT_ROLE_PAIR_CONTRACT) =>
+            {
+                Some(
+                    mixed_proof
+                        .ok_or_else(unverified)?
+                        .verify_independent_role_replacement(self, target.raw_api_document())
+                        .await
+                        .ok_or_else(unverified)?,
+                )
+            }
+            LinkedWidgetChange::Labels => None,
+        };
         let differences = differences(target.raw_api_document(), &raw, &readback)
             .ok_or_else(|| shape("target"))?;
         let repeats_append = repeats_append(target.raw_api_document(), &raw, &readback)
@@ -1130,6 +2185,7 @@ impl ReadWriteGateway {
             differences,
             repeats_append,
             access: None,
+            previous_mixed_sources,
         })
     }
 
@@ -1163,6 +2219,11 @@ impl ReadWriteGateway {
             {
                 return FailedBeforeSend;
             }
+        }
+        if let Some(previous) = &update.previous_mixed_sources
+            && !previous.recheck(self).await
+        {
+            return FailedBeforeSend;
         }
         let read = async || {
             self.reader()

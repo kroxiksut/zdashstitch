@@ -283,6 +283,8 @@ def project_schema_name(project):
         return 'project-v1.schema.json'
     if fmt == 'zdashstitch.project/v2':
         return 'project-v2.schema.json'
+    if fmt == 'zdashstitch.project/v3':
+        return 'project-v3.schema.json'
     raise ProjectValidationError('project_format', f'unsupported project format: {fmt!r}')
 
 
@@ -390,7 +392,7 @@ def validate_project_shape(project, expected_format=None):
     if expected_format is not None and fmt != expected_format:
         raise ProjectValidationError('project_format', f'expected {expected_format}, got {fmt!r}')
     project_schema_name(project)
-    if fmt != 'zdashstitch.project/v2':
+    if fmt == 'zdashstitch.project/v1':
         return project
     kind = project.get('kind')
     if kind not in {'dashboard', 'page'}:
@@ -410,6 +412,16 @@ def validate_project_shape(project, expected_format=None):
             root_kind = 'page'
     if root_kind != kind:
         raise ProjectValidationError('project_kind_root', 'project kind does not match root object')
+    if kind == 'dashboard':
+        if ('rotation' in root) != (fmt == 'zdashstitch.project/v3'):
+            raise ProjectValidationError('dashboard_rotation', 'rotation is required in project/v3 and forbidden in project/v2')
+        if 'rotation' in root:
+            rotation = root['rotation']
+            if (not isinstance(rotation, dict) or set(rotation) != {'auto_start', 'display_period'}
+                    or type(rotation['auto_start']) is not bool
+                    or type(rotation['display_period']) is not int
+                    or rotation['display_period'] not in {10, 30, 60, 120, 600, 1800, 3600}):
+                raise ProjectValidationError('dashboard_rotation', 'invalid dashboard rotation settings')
     if provenance_kind == 'migrated_v1':
         has_page = 'source_page_id' in provenance
         if kind == 'dashboard' and has_page:

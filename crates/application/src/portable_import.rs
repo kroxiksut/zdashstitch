@@ -578,6 +578,7 @@ mod tests {
             .create(CreateDashboard {
                 name: "Assembled".into(),
                 page_ids: vec![copy.local_id],
+                rotation: None,
             })
             .expect("assemble");
         assert_eq!(dashboard.bundle.catalogs, saved.bundle.catalogs);

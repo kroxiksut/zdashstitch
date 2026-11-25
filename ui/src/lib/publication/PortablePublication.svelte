@@ -3,6 +3,7 @@
   import type { ActiveConnection, ConnectionProfile } from '../connections/client';
   import type { I18n } from '../i18n';
   import type { OfflineDashboard, OfflinePage, PortablePageWidget } from '../library/client';
+  import { dashboardPropertiesText } from '../shell/format';
   import { createHttpWorkcopyClients, type ImportPreview, type ServerDashboardRow } from '../workcopy/client';
   import { createHttpPublicationClient, publicationFailure, type AccessChoices, type AccessSelection, type AccessState, type PortablePublicationClient, type PortableUpdateIntent } from './client';
   import DashboardAccessEditor from './DashboardAccessEditor.svelte';
@@ -60,10 +61,18 @@
   const project = $derived(draft.bundle.project);
   const sourcePages = $derived(project.kind === 'page' ? [project.root] : project.root.pages);
   const sourcePage = $derived(sourcePages.find((page) => page.id === sourcePageId) ?? (sourcePages.length === 1 ? sourcePages[0] : undefined));
-  const graphWidgets = $derived(sourcePage?.widgets.filter((widget) =>
+  const graphWidget = (widget: PortablePageWidget) =>
     widget.type === 'graph' || (widget.type === 'zabbix' && widget.widget_type === 'svggraph' && widget.registry_state === 'known')
+  const itemWidget = (widget: PortablePageWidget) => widget.layout.mode === 'fixed' &&
+    (widget.type === 'item_value' ? widget.expansion === 'single' :
+      widget.type === 'zabbix' && widget.widget_type === 'item' && widget.registry_state === 'known' && widget.fields.length === 1);
+  const appendWidgets = $derived(sourcePage?.widgets.filter((widget, _, widgets) =>
+    graphWidget(widget) || (itemWidget(widget) && widgets.some((other) => graphWidget(other) && other.layout.mode === 'fixed'))
   ) ?? []);
-  const selected = $derived(graphWidgets.filter((widget) => placements[widget.id] !== undefined));
+  const selected = $derived(appendWidgets.filter((widget) => placements[widget.id] !== undefined));
+  const validWidgetSelection = $derived(selected.some(itemWidget)
+    ? selected.length === 2 && selected.some((widget) => graphWidget(widget) && widget.layout.mode === 'fixed')
+    : selected.length > 0);
   const targetPage = $derived(destination?.pages.find((page) => page.dashboard_pageid === pageid));
 
   $effect(() => {
@@ -200,7 +209,7 @@
   }
 
   function prepareSelected() {
-    if (!sourcePage) return;
+    if (!sourcePage || !validWidgetSelection) return;
     const widgets = [];
     for (const widget of selected) {
       const { x, y } = placements[widget.id];
@@ -431,7 +440,7 @@
         {#if targetPage && sourcePage}
           <fieldset>
             <legend>{i18n.t('publication.portable.source_widgets')}</legend>
-            {#each graphWidgets as widget (widget.id)}
+            {#each appendWidgets as widget (widget.id)}
               <label><input type="checkbox" checked={placements[widget.id] !== undefined}
                 disabled={busy || (selected.length >= maxPageWidgets && !placements[widget.id])}
                 onchange={(event) => chooseWidget(widget,event.currentTarget.checked)} />
@@ -460,7 +469,7 @@
               {/if}
             {/each}
           </div>
-          <Button {i18n} label={{id:'publication.portable.append_selected'}} disabled={busy || selected.length === 0 ||
+          <Button {i18n} label={{id:'publication.portable.append_selected'}} disabled={busy || !validWidgetSelection ||
             selected.some((widget) => !Number.isInteger(placements[widget.id].x) || !Number.isInteger(placements[widget.id].y))}
             onclick={prepareSelected} />
         {/if}
@@ -480,6 +489,7 @@
     onclose={discard}>
     {#if plan.plan.action === 'create_dashboard'}
       <p>{i18n.t('publication.portable.summary', { profile: profile?.name ?? '', pages: plan.plan.page_count, widgets: plan.plan.widget_count })}</p>
+      {#if plan.plan.rotation}<p>{dashboardPropertiesText(i18n, plan.plan.rotation)}</p>{/if}
       {#if plan.plan.access}
         <DashboardAccessSummary {i18n} access={plan.plan.access} choices={accessChoices} label={i18n.t('publication.access.title')} />
       {:else}

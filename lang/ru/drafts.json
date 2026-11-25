@@ -363,6 +363,14 @@
     "message": "Некоторые данные копии нельзя представить в переносимом черновике.",
     "placeholders": {}
   },
+  "drafts.portable.blocker.dashboard_rotation_unsupported": {
+    "message": "Переносимый формат не сохраняет настройку автозапуска слайд-шоу этой панели. Можно взять отдельную страницу.",
+    "placeholders": {}
+  },
+  "drafts.portable.blocker.dashboard_period_unsupported": {
+    "message": "Переносимый формат не сохраняет заданный для этой панели период отображения страниц. Можно взять отдельную страницу.",
+    "placeholders": {}
+  },
   "drafts.portable.blocker.binding_required": {
     "message": "Сначала задайте переносимое сопоставление для полей, связанных с сервером.",
     "placeholders": {}

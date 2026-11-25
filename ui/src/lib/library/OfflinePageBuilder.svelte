@@ -3,7 +3,7 @@
   import { ApiFailure } from '../api';
   import type { I18n, MessageId } from '../i18n';
   import { createCatalogClient, portableWidgetTitle, type CatalogMetric, type CatalogSummary, type NewOfflinePage, type OfflinePage, type PageMetricChoice, type PageSeriesChoice, type PageRole, type PageHostSelection, type WidgetEvaluationProfile } from './client';
-  import { validNewRole, validSource, singleSource } from './offline-roles';
+  import { appendsThirdSlot, validNewRole, validSource, singleSource } from './offline-roles';
   import { canonicalEditorState, pageRequestFromSaved, savedCatalogChoices, saveKnownPage } from './offline-edit';
   import { draftPath, dashboardPagePath, internalLinkPath, parseRoute } from '../shell/router';
   import { EditorHistory } from './editor-history';
@@ -24,7 +24,7 @@
   import { PageClipboard, type ClipboardCode, type ClipboardContent, type ClipboardContext, type ClipboardIssue } from './editor-clipboard';
   import { emptyResolution, initialResolution, inspectResolvedPaste, applyResolvedPaste } from './editor-paste-resolution';
   import PasteResolutionForm from './PasteResolutionForm.svelte';
-  import { acceptsMetricType, compositionFindings, graphRowCount } from './editor-composition';
+  import { acceptsMetricType, compositionFindings, graphRowCount, graphRowForFreeSlot, sameMetric } from './editor-composition';
   import { Dialog, resolveText, type LocalizedText } from '../components';
   import type { LayoutChange } from './editor-geometry';
 
@@ -386,15 +386,17 @@
     if (!role) return;
     selected = checked
       ? [...selected, { ...choice, hosts: { role, selection: roles[role].cardinality === 'one' ? 'one' : 'all' } }]
-      : selected.filter((item) => item.catalog_id !== choice.catalog_id || item.metric_id !== choice.metric_id);
+      : selected.filter((item) => !sameMetric(item, choice));
   }
 
   function addRole(): void {
     const id = roleId.trim();
     const others = Object.fromEntries(Object.entries(roles).filter(([key]) => key !== editingRole));
-    roleError = !validNewRole(id, newRole, others);
+    roleError = !validNewRole(id, newRole, others)
+      || (dashboardId !== undefined && (id !== editingRole || !appendsThirdSlot(roles[id], newRole)));
     if (roleError) return;
-    const next = { ...roles, [id]: { ...newRole, ...(roles[id]?.description ? { description: roles[id].description } : {}) } };
+    const description = roles[id]?.description;
+    const next = { ...roles, [id]: { ...newRole, ...(description === undefined ? {} : { description }) } };
     roleInUse = widgets.some((widget) => widget.kind === 'graph'
       ? widget.metrics.some((metric) => !validSource(metric.hosts, next))
       : widget.kind === 'item_value' ? (widget.expansion === 'single' ? !singleSource(widget.hosts, next) : !validSource(widget.hosts, next)) : false);
@@ -409,6 +411,14 @@
   function editRole(id: string): void {
     editingRole = id; roleId = id; cardinality = roles[id].cardinality; slotLines = (roles[id].slots ?? []).join('\n');
     void tick().then(() => document.getElementById('offline-role-slots')?.focus());
+  }
+
+  function canEditDashboardRole(id: string, role: PageRole): boolean {
+    const usesNamedSlot = (hosts: PageHostSelection) => hosts.role !== id || hosts.selection === 'slot';
+    return role.cardinality === 'many' && role.slots?.length === 2
+      && widgets.every((widget) => widget.kind === 'graph'
+        ? widget.metrics.every((metric) => usesNamedSlot(metric.hosts))
+        : widget.kind === 'item_value' && usesNamedSlot(widget.hosts));
   }
 
   function removeRole(id: string): void {
@@ -430,6 +440,13 @@
 
   function setSelection(index: number, selection: PageHostSelection['selection']): void {
     setSource(index, { role: selected[index].hosts.role, selection, ...(selection === 'slot' ? { slot_id: '' } : {}) });
+  }
+
+  function addGraphSlotRow(index: number): void {
+    const row = graphRowForFreeSlot(selected, index, roles);
+    if (!row) return;
+    selected = [...selected.slice(0, index + 1), row, ...selected.slice(index + 1)];
+    void tick().then(() => document.getElementById(`offline-source-slot-${index + 1}`)?.focus());
   }
 
   function addGraph(): void {
@@ -655,7 +672,7 @@
   {/if}
   {#if opened || widgets.length > 0}<EditorCanvas {i18n} {widgets} {defaultZoom} {showGrid} titles={widgets.map(titleOf)} {findings} selectedIds={selectedWidgetIds} onselection={(ids) => selectedWidgetIds = ids} ongroupmove={groupGeometry} ongroupremove={removeSelection} disabled={busy || conflict || !canEdit} onchange={geometry} onremove={removeWidget} onduplicate={duplicateWidget} />{/if}
   <fieldset class="editor-fields" disabled={!canEdit}>
-  <fieldset disabled={busy || dashboardId !== undefined}>
+  <fieldset disabled={busy}>
     <legend>{i18n.t('offline_builder.roles')}</legend>
     <p class="muted">{i18n.t('offline_builder.roles_help')}</p>
     {#if roleError}<p role="alert">{i18n.t('offline_builder.role_invalid')}</p>{/if}
@@ -663,13 +680,18 @@
     <ul>{#each Object.entries(roles) as [id, role] (id)}<li>
       <bdi>{id}</bdi> · {i18n.t(role.cardinality === 'one' ? 'offline_builder.role_one' : 'offline_builder.role_many')}
       <ol>{#each role.slots ?? [] as slot (slot)}<li><bdi>{slot}</bdi></li>{/each}</ol>
-      <button type="button" onclick={() => editRole(id)}>{i18n.t('offline_builder.edit_role', { role: id })}</button>
-      <button type="button" onclick={() => removeRole(id)}>{i18n.t('offline_builder.remove_role', { role: id })}</button>
+      {#if dashboardId === undefined || canEditDashboardRole(id, role)}
+        <button type="button" onclick={() => editRole(id)}>{i18n.t('offline_builder.edit_role', { role: id })}</button>
+      {/if}
+      {#if dashboardId === undefined}
+        <button type="button" onclick={() => removeRole(id)}>{i18n.t('offline_builder.remove_role', { role: id })}</button>
+      {/if}
     </li>{/each}</ul>
+    {#if dashboardId === undefined || editingRole !== null}
     <label for="offline-role-id">{i18n.t('offline_builder.role_id')}</label>
     <input id="offline-role-id" maxlength="64" disabled={editingRole !== null} bind:value={roleId} />
     <label for="offline-role-cardinality">{i18n.t('offline_builder.cardinality')}</label>
-    <select id="offline-role-cardinality" bind:value={cardinality}>
+    <select id="offline-role-cardinality" disabled={dashboardId !== undefined} bind:value={cardinality}>
       <option value="one">{i18n.t('offline_builder.role_one')}</option>
       <option value="many">{i18n.t('offline_builder.role_many')}</option>
     </select>
@@ -677,6 +699,7 @@
     <textarea id="offline-role-slots" rows="3" maxlength="16640" bind:value={slotLines}></textarea>
     <button type="button" onclick={addRole}>{i18n.t(editingRole ? 'offline_builder.apply_role' : 'offline_builder.add_role')}</button>
     {#if roleId || slotLines}<button type="button" onclick={() => { editingRole = null; roleId = ''; slotLines = ''; roleError = false; roleInUse = false; }}>{i18n.t('common.action.cancel')}</button>{/if}
+    {/if}
   </fieldset>
   <fieldset>
     <legend>{i18n.t('offline_builder.choose_catalogs')}</legend>
@@ -702,6 +725,7 @@
       {/each}
     </fieldset>
     {#each selected as metric, index (`${index}/${metric.catalog_id}/${metric.metric_id}`)}
+      {@const valueType = metricFor(metric)?.value_type}
       <fieldset disabled={busy}>
         <legend>{i18n.t('offline_builder.metric_source', { metric: metricFor(metric)?.name ?? metric.metric_id })}</legend>
         <label for={`offline-source-role-${index}`}>{i18n.t('offline_builder.source_role')}</label>
@@ -718,8 +742,17 @@
           <label for={`offline-source-slot-${index}`}>{i18n.t('offline_builder.slot')}</label>
           <select id={`offline-source-slot-${index}`} value={metric.hosts.slot_id ?? ''} onchange={(event) => setSource(index, { ...metric.hosts, slot_id: event.currentTarget.value })}>
             <option value="">{i18n.t('offline_builder.choose_slot')}</option>
-            {#each roles[metric.hosts.role]?.slots ?? [] as slot}<option value={slot}>{slot}</option>{/each}
+            {#each roles[metric.hosts.role]?.slots ?? [] as slot}
+              <option value={slot} disabled={metric.hosts.slot_id !== slot && selected.some((other, at) =>
+                at !== index && sameMetric(metric, other) && metric.hosts.role === other.hosts.role && other.hosts.slot_id === slot)}>{slot}</option>
+            {/each}
           </select>
+        {/if}
+        {#if valueType && acceptsMetricType('graph', valueType) && graphRowForFreeSlot(selected, index, roles)}
+          <button type="button" onclick={() => addGraphSlotRow(index)}>{i18n.t('offline_builder.add_metric_slot')}</button>
+        {/if}
+        {#if selected.some((other, at) => at !== index && sameMetric(metric, other))}
+          <button type="button" onclick={() => selected = selected.filter((_, at) => at !== index)}>{i18n.t('offline_builder.remove_metric_row')}</button>
         {/if}
       </fieldset>
     {/each}

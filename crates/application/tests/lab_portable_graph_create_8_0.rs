@@ -18,7 +18,7 @@ use reqwest::{Client, Url, redirect::Policy};
 use secrecy::SecretString;
 use serde_json::{Value, json};
 use zdashstitch_application::{
-    JournalState, LocalSession, PortableCreateRequest, PublishJournal,
+    CreatePlanError, JournalState, LocalSession, PortableCreateRequest, PublishJournal,
     clone_mapping::{TargetSlot, TargetSlotId},
     offline_dashboards::{OfflineDashboard, OfflineDashboardStore},
     plan_portable_dashboard_with_gateway,
@@ -33,6 +33,11 @@ use zdashstitch_zabbix::{
     read_only_allowlist,
 };
 
+#[path = "support/mixed_graph_item_create.rs"]
+mod mixed_graph_item_create;
+#[path = "support/portable_mask_transfer.rs"]
+mod portable_mask_transfer;
+
 const CONNECTION: &str = "scoped-graph-lab";
 const CLEAN: u8 = 0;
 const STALE_ITEM: u8 = 1;
@@ -45,6 +50,7 @@ const DISCOVERY_LOST: u8 = 7;
 const STALE_EXPLICIT: u8 = 8;
 const IDENTITY_CHANGED: u8 = 9;
 const STALE_SECOND_MASK: u8 = 10;
+const ITEM_BATCH_UNAVAILABLE: u8 = 11;
 
 enum Scope {
     Explicit(Vec<String>),
@@ -100,6 +106,7 @@ struct Observer {
     scope: Scope,
     mode: AtomicU8,
     sends: AtomicU8,
+    reviewed_item_batches: AtomicU8,
 }
 
 async fn observe(
@@ -109,7 +116,23 @@ async fn observe(
 ) -> Response {
     let method = body["method"].as_str().unwrap_or_default();
     let params = &body["params"];
+    if method == "item.get"
+        && let Some(hostids) = params["hostids"].as_array()
+    {
+        assert!(hostids.len() <= zdashstitch_zabbix::MAX_HOST_SEARCH);
+    }
     let mode = state.mode.load(Ordering::Relaxed);
+    if mode == ITEM_BATCH_UNAVAILABLE
+        && method == "item.get"
+        && params["countOutput"] != true
+        && params["search"]["name_resolved"].is_array()
+        && params["hostids"]
+            .as_array()
+            .is_some_and(|hosts| hosts.len() == zdashstitch_zabbix::MAX_HOST_SEARCH)
+        && state.reviewed_item_batches.fetch_add(1, Ordering::Relaxed) > 0
+    {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
     let is_create = method == "dashboard.create";
     if is_create {
         let expected_name = format!(
@@ -411,6 +434,7 @@ async fn synthetic_graph_pipeline_grows_from_two_to_three_monitored_hosts() {
         "Synthetic Graph growth".into(),
         Scope::Explicit(["201", "202", "203"].map(str::to_owned).to_vec()),
         Authentication::ApiToken(SecretString::from("synthetic")),
+        None,
     )
     .await;
     let dashboards = dashboards
@@ -467,10 +491,138 @@ async fn product_creates_one_private_graph_at_a_time_and_recovers_without_resend
         },
         _ => Scope::Explicit(items),
     };
-    graph_pipeline(upstream, name, scope, auth).await;
+    graph_pipeline(upstream, name, scope, auth, None).await;
 }
 
-async fn graph_pipeline(upstream: Url, name: String, scope: Scope, auth: Authentication) {
+#[tokio::test]
+#[ignore = "requires a dedicated Admin and two synthetic numeric items on authorized Zabbix 8.0.0"]
+#[allow(clippy::expect_used)]
+async fn product_creates_private_graph_preserving_dashboard_rotation() {
+    use zdashstitch_core::formats::{
+        DashboardRotation, TypedProjectFormat, build_typed_package_bytes, read_typed_package_bytes,
+    };
+
+    let var = |key| std::env::var(key).expect("laboratory setting missing");
+    assert_eq!(
+        var("ZDASHSTITCH_P5_02_LAB_ACK"),
+        "dedicated-private-graph-8.0.0"
+    );
+    let url = Url::parse(&var("ZDASHSTITCH_P5_02_LAB_URL")).expect("laboratory URL");
+    assert_eq!(url.host_str(), Some("127.0.0.1"));
+    let name = var("ZDASHSTITCH_P5_02_LAB_NAME");
+    assert!(name.starts_with("ZDashstitch Z80-P5-02 Rust "));
+    let items = [
+        var("ZDASHSTITCH_P5_02_LAB_ITEM_A"),
+        var("ZDASHSTITCH_P5_02_LAB_ITEM_B"),
+    ];
+    let gateway = ZabbixClient::new(ZabbixEndpoint::parse(url.as_str()).expect("endpoint"))
+        .expect("lab client")
+        .authenticate(Authentication::UsernamePassword {
+            username: var("ZDASHSTITCH_P5_02_LAB_USERNAME"),
+            password: SecretString::from(var("ZDASHSTITCH_P5_02_LAB_PASSWORD")),
+        })
+        .await
+        .expect("lab authentication")
+        .enable_writes();
+    let reader = gateway.reader();
+    assert_eq!(reader.capabilities().version.to_string(), "8.0.0");
+    let temp = tempfile::tempdir().expect("storage");
+    let store = OfflineDashboardStore::new(temp.path().into());
+    let service = WorkcopyService::new(temp.path().into());
+    let journal = PublishJournal::new(temp.path().into());
+    let session = LocalSession::new();
+    let sources = read_fixtures(reader, &items).await;
+    assert_ne!(sources[0].item.hostid, sources[1].item.hostid);
+    for rotation in [
+        DashboardRotation {
+            auto_start: false,
+            display_period: 120,
+        },
+        DashboardRotation {
+            auto_start: true,
+            display_period: 600,
+        },
+    ] {
+        let mut bundle = fixture(&sources);
+        bundle.project.format = TypedProjectFormat::V3;
+        let ProjectRoot::Dashboard(root) = &mut bundle.project.root else {
+            panic!("dashboard root")
+        };
+        root.rotation = Some(rotation);
+        let package = build_typed_package_bytes(&bundle).expect("export v3");
+        let imported = read_typed_package_bytes(&package).expect("import v3");
+        assert_eq!(imported, bundle);
+        let draft = store.save_imported(imported).expect("save draft");
+        for (index, item) in sources.iter().enumerate() {
+            bind_item(reader, &service, &draft, (0, index), item).await;
+        }
+        let target_name = format!("{name} rotation {}", rotation.display_period);
+        let plan = plan_portable_dashboard_with_gateway(
+            &service,
+            &journal,
+            &session,
+            &gateway,
+            &PortableCreateRequest {
+                local_id: draft.local_id.clone(),
+                connection_id: CONNECTION.into(),
+                revision: draft.revision,
+                target_name: target_name.clone(),
+                create_another: false,
+                session: session.current(),
+            },
+        )
+        .await
+        .expect("rotation plan");
+        let preview = plan.preview();
+        assert_eq!(
+            preview.contracts,
+            ["create_portable_graph_dashboard_rotation_8_0_0"]
+        );
+        let plan = plan.confirm(&preview.plan_id).expect("confirm plan");
+        let stage = session.begin_write(plan.session()).expect("write stage");
+        let report =
+            publish_portable_dashboard_plan(&service, &gateway, &journal, plan, &stage).await;
+        assert!(report.journal_error.is_none());
+        assert_eq!(report.journal_state, Some(JournalState::Verified));
+        let entry = journal.entry(&preview.plan_id).expect("journal entry");
+        assert_eq!(entry.sends, 1);
+        let named = reader
+            .dashboards_named(CONNECTION, &target_name)
+            .await
+            .expect("read-back");
+        let [snapshot] = named.dashboards.as_slice() else {
+            panic!("one target dashboard")
+        };
+        let raw = snapshot.raw_api_document();
+        assert_eq!(raw["private"], "1");
+        assert_eq!(raw["userid"], reader.identity().account_userid());
+        assert_eq!(raw["users"], json!([]));
+        assert_eq!(raw["userGroups"], json!([]));
+        assert_eq!(raw["auto_start"], u8::from(rotation.auto_start).to_string());
+        assert_eq!(raw["display_period"], rotation.display_period.to_string());
+        let [page] = raw["pages"].as_array().expect("pages").as_slice() else {
+            panic!("one page")
+        };
+        assert_eq!(page["display_period"], "0");
+        let [widget] = page["widgets"].as_array().expect("widgets").as_slice() else {
+            panic!("one graph")
+        };
+        assert_eq!(widget["type"], "svggraph");
+        assert!(
+            Scope::Explicit(items.to_vec())
+                .accepts(widget["fields"].as_array().expect("fields"), false)
+        );
+    }
+    gateway.logout().await.expect("target session logout");
+}
+
+async fn graph_pipeline(
+    upstream: Url,
+    name: String,
+    scope: Scope,
+    auth: Authentication,
+    transfer: Option<portable_mask_transfer::PortableMaskTransfer>,
+) {
     let observer = Arc::new(Observer {
         upstream,
         name: name.clone(),
@@ -481,6 +633,7 @@ async fn graph_pipeline(upstream: Url, name: String, scope: Scope, auth: Authent
             .unwrap_or_else(|_| panic!("observer client")),
         mode: AtomicU8::new(CLEAN),
         sends: AtomicU8::new(0),
+        reviewed_item_batches: AtomicU8::new(0),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -512,9 +665,10 @@ async fn graph_pipeline(upstream: Url, name: String, scope: Scope, auth: Authent
     let service = WorkcopyService::new(temp.path().into());
     let journal = PublishJournal::new(temp.path().into());
     let session = LocalSession::new();
-    let drafts = match &observer.scope {
-        Scope::Explicit(items) => bind_explicit(reader, &service, &store, items).await,
-        Scope::Fields { fields, hosts } => {
+    let drafts = match (&observer.scope, &transfer) {
+        (_, Some(transfer)) => vec![transfer.bind(reader, &service, &store).await],
+        (Scope::Explicit(items), None) => bind_explicit(reader, &service, &store, items).await,
+        (Scope::Fields { fields, hosts }, None) => {
             vec![bind_fields(reader, &service, &store, fields, hosts).await]
         }
     };
@@ -533,6 +687,12 @@ async fn graph_pipeline(upstream: Url, name: String, scope: Scope, auth: Authent
             session: session.current(),
         }
     };
+    if let Some(transfer) = &transfer {
+        transfer
+            .assert_changed_draft_refused(&service, &store, &journal, &session, &gateway)
+            .await;
+        assert_eq!(observer.sends.load(Ordering::Relaxed), 0);
+    }
     let mut cases = vec![
         ("stale", STALE_ITEM, JournalState::FailedBeforeSend, 0),
         ("disabled", HOST_DISABLED, JournalState::FailedBeforeSend, 0),
@@ -545,6 +705,14 @@ async fn graph_pipeline(upstream: Url, name: String, scope: Scope, auth: Authent
             if fields.iter().any(|field| matches!(field.value, ZabbixWidgetFieldValue::LldInstance { .. })))
     }) {
         cases.push(("discovery", DISCOVERY_LOST, JournalState::FailedBeforeSend, 0));
+    }
+    if transfer.is_some() {
+        cases.push((
+            "incomplete-batch",
+            ITEM_BATCH_UNAVAILABLE,
+            JournalState::FailedBeforeSend,
+            0,
+        ));
     }
     let contract = if observer.scope.is_masked() {
         cases.extend([
@@ -634,14 +802,24 @@ async fn graph_pipeline(upstream: Url, name: String, scope: Scope, auth: Authent
                 .map_or("refused", |outcome| outcome.as_str())
         );
         assert_eq!(observer.sends.load(Ordering::Relaxed), writes);
+        if mode == ITEM_BATCH_UNAVAILABLE {
+            assert!(observer.reviewed_item_batches.load(Ordering::Relaxed) > 1);
+        }
         let entry = journal
             .entry(&last_id)
             .unwrap_or_else(|_| panic!("journal entry"));
         assert_eq!(entry.sends, u8::from(matches!(mode, CLEAN | LOST_RESPONSE)));
+        if let Some(transfer) = &transfer
+            && state == JournalState::Verified
+        {
+            transfer
+                .assert_readback(reader, &entry, &request(suffix).target_name)
+                .await;
+        }
     }
     let journal = PublishJournal::new(temp.path().into());
     observer.mode.store(CLEAN, Ordering::Relaxed);
-    assert!(
+    assert!(matches!(
         plan_portable_dashboard_with_gateway(
             &service,
             &journal,
@@ -649,9 +827,9 @@ async fn graph_pipeline(upstream: Url, name: String, scope: Scope, auth: Authent
             &gateway,
             &request("lost")
         )
-        .await
-        .is_err()
-    );
+        .await,
+        Err(CreatePlanError::Journal(error)) if error.code() == "target_blocked"
+    ));
     observer.mode.store(VERSION_CHANGED, Ordering::Relaxed);
     assert!(
         reconcile_create(&journal, &service, reader, &last_id)
@@ -672,6 +850,15 @@ async fn graph_pipeline(upstream: Url, name: String, scope: Scope, auth: Authent
     assert_eq!(result.entry.state, JournalState::ReconciledVerified);
     assert_eq!(result.entry.sends, 1);
     assert_eq!(observer.sends.load(Ordering::Relaxed), 2);
+    if let Some(transfer) = &transfer {
+        transfer
+            .assert_readback(reader, &result.entry, &request("lost").target_name)
+            .await;
+        gateway
+            .logout()
+            .await
+            .unwrap_or_else(|_| panic!("target session logout"));
+    }
 }
 
 async fn bind_explicit(
@@ -691,7 +878,7 @@ async fn bind_explicit(
             .save_imported(fixture(&fixtures[..len]))
             .unwrap_or_else(|error| panic!("Graph draft: {error}"));
         for (field_index, source) in fixtures[..len].iter().enumerate() {
-            bind_item(reader, service, &draft, field_index, source).await;
+            bind_item(reader, service, &draft, (0, field_index), source).await;
         }
         drafts.push(draft);
     }
@@ -740,13 +927,13 @@ async fn bind_item(
     reader: &ReadOnlyGateway,
     service: &WorkcopyService,
     draft: &OfflineDashboard,
-    field_index: usize,
+    (widget_index, field_index): (usize, usize),
     source: &SourceFixture,
 ) {
     let request = PortableLldReviewRequest {
         revision: draft.revision,
         page_index: 0,
-        widget_index: 0,
+        widget_index,
         field_index,
         hostid: source.item.hostid.clone(),
     };
@@ -821,7 +1008,7 @@ async fn bind_fields(
         .save_imported(bundle)
         .unwrap_or_else(|error| panic!("masked fixture: {error}"));
     for (field, source) in item_fields {
-        bind_item(reader, service, &draft, field, source).await;
+        bind_item(reader, service, &draft, (0, field), source).await;
     }
     if !fields.iter().any(dynamic_field) {
         return draft;

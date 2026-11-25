@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::{
     AdapterRegistry, DashboardAccessState, ItemDetails, ItemFlags, MAX_PORTABLE_APPEND_WIDGETS,
@@ -18,6 +19,10 @@ use super::item_update_8_0::{graph_row, is_page, is_widget};
 use super::style_8_0::color;
 use super::{VerifiedDashboardUpdate, WriteRejection, WriteRejectionCode, value_as_i64};
 
+// Independently proven on 8.0.0 for contiguous explicit datasets.
+const MAX_GRAPH_DATASETS: usize = 3;
+const MAX_GRAPH_ROWS: usize = 6;
+
 /// Source selector captured when the local slot was explicitly resolved.
 /// Kept local. Only `itemid` enters the dashboard update payload.
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
@@ -28,6 +33,156 @@ pub struct BlueprintItemBinding {
     pub key: String,
     pub value_type: u8,
     pub units: String,
+    /// Local proof for an explicitly chosen discovered instance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discovery: Option<BlueprintDiscoveryBinding>,
+}
+
+/// Identity retained locally to recheck a selected LLD instance.
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlueprintDiscoveryBinding {
+    pub prototype_id: String,
+    pub prototype_key: String,
+    pub template_uuid: String,
+    pub prototype_uuid: String,
+}
+
+/// Confirmed locally; a pattern remains dynamic in the outgoing widget.
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlueprintPatternBinding {
+    pub selected_hosts: Vec<String>,
+    pub fingerprint: String,
+}
+
+impl std::fmt::Debug for BlueprintPatternBinding {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("BlueprintPatternBinding")
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Serialize)]
+pub struct BlueprintPatternReview {
+    pub fingerprint: String,
+    pub matches: Vec<BlueprintPatternMatch>,
+}
+
+#[derive(Serialize)]
+pub struct BlueprintPatternMatch {
+    pub hostid: String,
+    pub host_name: String,
+    pub itemid: String,
+    pub item_name: String,
+    pub selected: bool,
+}
+
+impl crate::ReadOnlyGateway {
+    /// Complete, bounded account-visible review of one proven 8.0 pattern set.
+    /// This read-only result grants no write authority.
+    pub async fn review_blueprint_pattern(
+        &self,
+        fields: &[Value],
+        selected_hosts: &[String],
+    ) -> Result<Option<BlueprintPatternReview>> {
+        if self.capabilities().version.to_string() != "8.0.0" {
+            return Ok(None);
+        }
+        if !(2..=4).contains(&selected_hosts.len())
+            || fields.len() != selected_hosts.len() + 3
+            || selected_hosts.iter().any(|id| !is_zabbix_id(id))
+            || selected_hosts.iter().collect::<BTreeSet<_>>().len() != selected_hosts.len()
+        {
+            return Ok(None);
+        }
+        for index in 0..selected_hosts.len() {
+            let name = format!("ds.0.hosts.{index}");
+            let mut matching = fields
+                .iter()
+                .filter(|field| field["name"] == name && field["type"] == "1");
+            let Some(mask) = matching.next().and_then(|field| field["value"].as_str()) else {
+                return Ok(None);
+            };
+            if matching.next().is_some() || mask.contains('*') {
+                return Ok(None);
+            }
+        }
+        let Some(spec) =
+            crate::create::graph_8_0::patterns::PatternSpec::from_blueprint_fields(fields, 0)
+        else {
+            return Ok(None);
+        };
+        let Some(inputs) =
+            crate::create::graph_8_0::patterns::read_clone_inputs(self, &spec).await?
+        else {
+            return Ok(None);
+        };
+        if inputs.blueprint_selected_hosts() != selected_hosts {
+            return Ok(None);
+        }
+        let projection = inputs.blueprint_projection();
+        let hosts = projection["visible_hosts"]
+            .as_array()
+            .ok_or_else(|| crate::ZabbixError::SnapshotShape("pattern review".to_owned()))?;
+        let items = projection["visible_items"]
+            .as_array()
+            .ok_or_else(|| crate::ZabbixError::SnapshotShape("pattern review".to_owned()))?;
+        let mut matches = Vec::with_capacity(items.len());
+        for item in items {
+            let Some(hostid) = item["hostid"].as_str() else {
+                return Ok(None);
+            };
+            let Some(host) = hosts.iter().find(|host| host["hostid"] == hostid) else {
+                return Ok(None);
+            };
+            let (Some(host_name), Some(itemid), Some(item_name), Some(selected)) = (
+                host["name"].as_str(),
+                item["itemid"].as_str(),
+                item["name"].as_str(),
+                item["selected"].as_bool(),
+            ) else {
+                return Ok(None);
+            };
+            matches.push(BlueprintPatternMatch {
+                hostid: hostid.into(),
+                host_name: host_name.into(),
+                itemid: itemid.into(),
+                item_name: item_name.into(),
+                selected,
+            });
+        }
+        Ok(Some(BlueprintPatternReview {
+            fingerprint: pattern_fingerprint(
+                self.identity().fingerprint(),
+                &self.capabilities().version.to_string(),
+                fields,
+                selected_hosts,
+                &projection,
+            )?,
+            matches,
+        }))
+    }
+}
+
+fn pattern_fingerprint(
+    server: &str,
+    version: &str,
+    fields: &[Value],
+    selected: &[String],
+    projection: &Value,
+) -> Result<String> {
+    let encoded = serde_json::to_vec(&(
+        "blueprint-pattern-v1",
+        server,
+        version,
+        fields,
+        selected,
+        projection,
+    ))
+    .map_err(|_| crate::ZabbixError::SnapshotShape("pattern review".to_owned()))?;
+    Ok(format!("{:x}", Sha256::digest(encoded)))
 }
 
 impl std::fmt::Debug for BlueprintItemBinding {
@@ -42,6 +197,7 @@ pub(super) struct BlueprintAppend {
     widget: Value,
     pageid: String,
     bindings: Vec<BlueprintItemBinding>,
+    pattern: Option<BlueprintPatternBinding>,
     role: String,
     pub(super) readback: PortableUpdateReadback,
     attempted: AtomicBool,
@@ -85,12 +241,16 @@ impl BlueprintAppend {
             .iter()
             .map(|binding| &binding.hostid)
             .collect();
-        let host_rows = reader
-            .read_inventory_rows(
-                ReadMethod::HostGet,
-                json!({"hostids": hosts, "output": ["hostid", "status"]}),
-            )
-            .await?;
+        let host_rows = if hosts.is_empty() {
+            Vec::new()
+        } else {
+            reader
+                .read_inventory_rows(
+                    ReadMethod::HostGet,
+                    json!({"hostids": hosts, "output": ["hostid", "status"]}),
+                )
+                .await?
+        };
         if host_rows.len() != hosts.len()
             || host_rows
                 .iter()
@@ -116,10 +276,49 @@ impl BlueprintAppend {
                 if !matches_binding(&result.objects, binding) {
                     return Ok(false);
                 }
+                if let Some(discovery) = &binding.discovery {
+                    let prototypes = reader
+                        .item_prototypes_by_ids(std::slice::from_ref(&discovery.prototype_id))
+                        .await?;
+                    if !matches!(prototypes.as_slice(), [prototype]
+                        if prototype.itemid == discovery.prototype_id
+                        && prototype.hostid == binding.hostid
+                        && prototype.key == discovery.prototype_key
+                        && prototype.value_type == binding.value_type
+                        && prototype.units == binding.units)
+                    {
+                        return Ok(false);
+                    }
+                    let identity = reader
+                        .portable_prototype_identity(&discovery.prototype_id)
+                        .await?;
+                    if !identity.is_some_and(|(template, prototype)| {
+                        template.eq_ignore_ascii_case(&discovery.template_uuid)
+                            && prototype.eq_ignore_ascii_case(&discovery.prototype_uuid)
+                    }) {
+                        return Ok(false);
+                    }
+                }
             }
         }
-        Ok(writer.dashboard_is_editable(dashboardid).await?
-            && reader.eight_zero_update_role().await?.as_deref() == Some(&self.role))
+        if let Some(pattern) = &self.pattern {
+            let fields = self.widget["fields"]
+                .as_array()
+                .ok_or_else(|| crate::ZabbixError::SnapshotShape("pattern fields".to_owned()))?;
+            if reader
+                .review_blueprint_pattern(fields, &pattern.selected_hosts)
+                .await?
+                .is_none_or(|review| review.fingerprint != pattern.fingerprint)
+            {
+                return Ok(false);
+            }
+        }
+        let role = if self.pattern.is_some() {
+            reader.eight_zero_pattern_create_role().await?
+        } else {
+            reader.eight_zero_update_role().await?
+        };
+        Ok(writer.dashboard_is_editable(dashboardid).await? && role.as_deref() == Some(&self.role))
     }
 }
 
@@ -130,7 +329,17 @@ fn matches_binding(items: &[ItemDetails], binding: &BlueprintItemBinding) -> boo
             && item.hostid == binding.hostid
             && item.value_type == binding.value_type
             && item.units == binding.units
-            && item.flags == ItemFlags::Plain
+            && match &binding.discovery {
+                None => item.flags == ItemFlags::Plain,
+                Some(discovery) => {
+                    item.flags == ItemFlags::Discovered
+                        && item.discovery.as_ref().is_some_and(|link| {
+                            link.parent_itemid == discovery.prototype_id
+                                && link.prototype_key == discovery.prototype_key
+                                && link.currently_discovered == Some(true)
+                        })
+                }
+            }
             && item.enabled == Some(true)
     }) && candidates.next().is_none()
 }
@@ -242,7 +451,15 @@ fn shape(
             return None;
         }
     }
-    let items = widget_items(widget)?;
+    let Some(items) = widget_items(widget) else {
+        let fields = widget["fields"].as_array()?;
+        return (widget["type"] == "svggraph"
+            && bindings.is_empty()
+            && graph_row(widget, "ds.0.dataset_type", 0) == Some("1")
+            && crate::create::graph_8_0::patterns::PatternSpec::from_blueprint_fields(fields, 0)
+                .is_some())
+        .then_some(WriteContract::AppendBlueprintPattern);
+    };
     if bindings.len() != items.len()
         || !bindings.iter().zip(items).all(|(binding, item)| {
             item == binding.itemid
@@ -253,11 +470,67 @@ fn shape(
     {
         return None;
     }
+    if bindings.iter().any(|binding| binding.discovery.is_some()) {
+        let (first, rest) = bindings.split_first()?;
+        let a = first.discovery.as_ref()?;
+        if widget["type"] != "svggraph"
+            || !(2..=3).contains(&bindings.len())
+            || widget["fields"].as_array()?.len() != 1 + 2 * bindings.len()
+            || (rest.iter().any(|binding| {
+                binding.hostid != first.hostid
+                    || binding.discovery.as_ref().is_none_or(|b| {
+                        a.prototype_id != b.prototype_id
+                            || a.prototype_key != b.prototype_key
+                            || a.template_uuid != b.template_uuid
+                            || a.prototype_uuid != b.prototype_uuid
+                    })
+            }) && !mixed_lld_three_rows(bindings))
+        {
+            return None;
+        }
+        return Some(WriteContract::AppendBlueprintLld);
+    }
     match widget["type"].as_str()? {
         "item" => Some(WriteContract::AppendBlueprintItem),
         "svggraph" => Some(WriteContract::AppendBlueprintGraph),
         _ => None,
     }
+}
+
+// A separately tested shape: three selected discovered items, two hosts and
+// two prototypes from the same template, with one prototype present on both
+// hosts. No plain item may be mixed in; all proof is re-read before sending.
+fn mixed_lld_three_rows(bindings: &[BlueprintItemBinding]) -> bool {
+    if bindings.len() != 3 {
+        return false;
+    }
+    let mut hosts = BTreeSet::new();
+    let mut identities = BTreeSet::new();
+    let mut pairs = BTreeSet::new();
+    let mut template = None;
+    for binding in bindings {
+        let Some(discovery) = &binding.discovery else {
+            return false;
+        };
+        let current_template = discovery.template_uuid.to_ascii_lowercase();
+        if template
+            .as_ref()
+            .is_some_and(|value| value != &current_template)
+        {
+            return false;
+        }
+        template = Some(current_template);
+        let identity = (
+            discovery.prototype_uuid.to_ascii_lowercase(),
+            discovery.prototype_key.as_str(),
+        );
+        hosts.insert(binding.hostid.as_str());
+        identities.insert(identity.clone());
+        if !pairs.insert((binding.hostid.as_str(), identity)) {
+            return false;
+        }
+    }
+    hosts.len() == 2 && identities.len() == 2
 }
 
 fn widget_items(widget: &Value) -> Option<Vec<&str>> {
@@ -275,24 +548,51 @@ fn widget_items(widget: &Value) -> Option<Vec<&str>> {
         {
             Some(vec![item_id("itemid.0")?])
         }
-        "svggraph"
-            if matches!(count, 3 | 5 | 7 | 9)
-                && graph_row(widget, "ds.0.dataset_type", 0) == Some("0") =>
-        {
-            let mut items = Vec::new();
-            for slot in 0..(count - 1) / 2 {
-                let id = item_id(&format!("ds.0.itemids.{slot}"))?;
-                if items.contains(&id)
-                    || !graph_row(widget, &format!("ds.0.color.{slot}"), 1).is_some_and(color)
-                {
-                    return None;
-                }
-                items.push(id);
-            }
-            Some(items)
-        }
+        "svggraph" => explicit_graph_items(widget),
         _ => None,
     }
+}
+
+fn explicit_graph_items(widget: &Value) -> Option<Vec<&str>> {
+    let fields = widget["fields"].as_array()?;
+    if !(3..=MAX_GRAPH_DATASETS + 2 * MAX_GRAPH_ROWS).contains(&fields.len()) {
+        return None;
+    }
+    let mut items = Vec::new();
+    let mut matched_fields = 0;
+    for dataset in 0..MAX_GRAPH_DATASETS {
+        let prefix = format!("ds.{dataset}.");
+        let count = fields
+            .iter()
+            .filter_map(|field| field["name"].as_str())
+            .filter(|name| name.starts_with(&prefix))
+            .count();
+        if count == 0 {
+            break;
+        }
+        let rows = count / 2;
+        if count < 3
+            || count % 2 == 0
+            || items.len() + rows > MAX_GRAPH_ROWS
+            || graph_row(widget, &format!("{prefix}dataset_type"), 0) != Some("0")
+        {
+            return None;
+        }
+        for row in 0..rows {
+            let id = graph_row(widget, &format!("{prefix}itemids.{row}"), 4)?;
+            if !is_zabbix_id(id)
+                || id.starts_with('0')
+                || items.contains(&id)
+                || !graph_row(widget, &format!("{prefix}color.{row}"), 1).is_some_and(color)
+            {
+                return None;
+            }
+            items.push(id);
+        }
+        matched_fields += count;
+    }
+    // Every field must be a required row or the dataset discriminator.
+    (matched_fields == fields.len()).then_some(items)
 }
 
 /// Local precheck for offering a publication preview. Live authority and
@@ -302,11 +602,15 @@ pub fn can_preview_blueprint_append(
     pageid: &str,
     widget: &Value,
     bindings: &[BlueprintItemBinding],
+    pattern: Option<&BlueprintPatternBinding>,
 ) -> bool {
     let Some(target) = target_shape(source, pageid) else {
         return false;
     };
     shape(widget, target.widgets, bindings).is_some_and(|contract| {
+        if (contract == WriteContract::AppendBlueprintPattern) != pattern.is_some() {
+            return false;
+        }
         AdapterRegistry::resolve_server(source.server_version().clone())
             .is_ok_and(|profile| profile.dashboard_write_contracts.is_verified(contract))
     })
@@ -321,6 +625,7 @@ impl ReadWriteGateway {
         pageid: &str,
         widget: Value,
         bindings: Vec<BlueprintItemBinding>,
+        pattern: Option<BlueprintPatternBinding>,
         local_fingerprint: String,
     ) -> Result<std::result::Result<VerifiedDashboardUpdate, WriteRejection>> {
         let refusal = |code, step| Err(WriteRejection::new(code).with("step", step));
@@ -332,6 +637,9 @@ impl ReadWriteGateway {
         let Some(contract) = shape(&widget, target.widgets, &bindings) else {
             return Ok(invalid("blueprint_widget"));
         };
+        if (contract == WriteContract::AppendBlueprintPattern) != pattern.is_some() {
+            return Ok(invalid("blueprint_pattern_evidence"));
+        }
         let reader = self.reader();
         if !context
             .capabilities
@@ -350,7 +658,12 @@ impl ReadWriteGateway {
                 "blueprint_owner",
             ));
         }
-        let Some(role) = reader.eight_zero_update_role().await? else {
+        let role = if contract == WriteContract::AppendBlueprintPattern {
+            reader.eight_zero_pattern_create_role().await?
+        } else {
+            reader.eight_zero_update_role().await?
+        };
+        let Some(role) = role else {
             return Ok(refusal(
                 WriteRejectionCode::AuthorityOffline,
                 "blueprint_role",
@@ -364,6 +677,7 @@ impl ReadWriteGateway {
             widget,
             pageid: pageid.to_owned(),
             bindings,
+            pattern,
             role,
             readback: readback.clone(),
             attempted: AtomicBool::new(false),
@@ -425,6 +739,7 @@ mod tests {
             key: "example.blueprint".to_owned(),
             value_type: 3,
             units: "B".to_owned(),
+            discovery: None,
         }
     }
 
@@ -494,6 +809,188 @@ mod tests {
     }
 
     #[test]
+    fn discovered_binding_requires_the_same_current_prototype() {
+        let mut binding = binding();
+        binding.discovery = Some(BlueprintDiscoveryBinding {
+            prototype_id: "9".into(),
+            prototype_key: "disk[{#NAME}]".into(),
+            template_uuid: "11111111111111111111111111111111".into(),
+            prototype_uuid: "22222222222222222222222222222222".into(),
+        });
+        let item = ItemDetails {
+            itemid: binding.itemid.clone(),
+            hostid: binding.hostid.clone(),
+            key: binding.key.clone(),
+            name: "Discovered synthetic item".into(),
+            value_type: binding.value_type,
+            units: binding.units.clone(),
+            flags: ItemFlags::Discovered,
+            enabled: Some(true),
+            templateid: None,
+            owner_name: None,
+            discovery: Some(crate::ItemDiscoveryLink {
+                parent_itemid: "9".into(),
+                prototype_key: "disk[{#NAME}]".into(),
+                currently_discovered: Some(true),
+            }),
+        };
+        assert!(matches_binding(std::slice::from_ref(&item), &binding));
+        for link in [
+            None,
+            Some(crate::ItemDiscoveryLink {
+                parent_itemid: "10".into(),
+                ..item
+                    .discovery
+                    .clone()
+                    .unwrap_or_else(|| panic!("discovery"))
+            }),
+            Some(crate::ItemDiscoveryLink {
+                prototype_key: "other[{#NAME}]".into(),
+                ..item
+                    .discovery
+                    .clone()
+                    .unwrap_or_else(|| panic!("discovery"))
+            }),
+            Some(crate::ItemDiscoveryLink {
+                currently_discovered: None,
+                ..item
+                    .discovery
+                    .clone()
+                    .unwrap_or_else(|| panic!("discovery"))
+            }),
+            Some(crate::ItemDiscoveryLink {
+                currently_discovered: Some(false),
+                ..item
+                    .discovery
+                    .clone()
+                    .unwrap_or_else(|| panic!("discovery"))
+            }),
+        ] {
+            assert!(!matches_binding(
+                &[ItemDetails {
+                    discovery: link,
+                    ..item.clone()
+                }],
+                &binding
+            ));
+        }
+        assert!(!matches_binding(
+            &[ItemDetails {
+                flags: ItemFlags::Plain,
+                ..item
+            }],
+            &binding
+        ));
+    }
+
+    #[test]
+    fn lld_append_is_limited_to_two_or_three_instances_of_one_prototype_on_one_host() {
+        let mut first = binding();
+        first.discovery = Some(BlueprintDiscoveryBinding {
+            prototype_id: "9".into(),
+            prototype_key: "disk[{#NAME}]".into(),
+            template_uuid: "11111111111111111111111111111111".into(),
+            prototype_uuid: "22222222222222222222222222222222".into(),
+        });
+        let mut second = first.clone();
+        second.itemid = "8".into();
+        let widget = json!({"type":"svggraph","name":"LLD","view_mode":"0","x":"0","y":"3","width":"21","height":"3",
+            "fields":[{"name":"ds.0.dataset_type","type":"0","value":"0"},
+                {"name":"ds.0.itemids.0","type":"4","value":"7"},{"name":"ds.0.color.0","type":"1","value":"A1B2C3"},
+                {"name":"ds.0.itemids.1","type":"4","value":"8"},{"name":"ds.0.color.1","type":"1","value":"C3B2A1"}]});
+        assert_eq!(
+            shape(&widget, &[], &[first.clone(), second.clone()]),
+            Some(WriteContract::AppendBlueprintLld)
+        );
+        let mut other_host = second.clone();
+        other_host.hostid = "10".into();
+        assert_eq!(shape(&widget, &[], &[first.clone(), other_host]), None);
+        let mut other_prototype = second.clone();
+        other_prototype
+            .discovery
+            .as_mut()
+            .unwrap_or_else(|| panic!("discovery"))
+            .prototype_id = "10".into();
+        assert_eq!(shape(&widget, &[], &[first.clone(), other_prototype]), None);
+        let mut third = second.clone();
+        third.itemid = "11".into();
+        let mut three = widget.clone();
+        three["fields"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("fields"))
+            .extend([
+                json!({"name":"ds.0.itemids.2","type":"4","value":"11"}),
+                json!({"name":"ds.0.color.2","type":"1","value":"C3B2A1"}),
+            ]);
+        assert_eq!(
+            shape(&three, &[], &[first.clone(), second.clone(), third.clone()]),
+            Some(WriteContract::AppendBlueprintLld)
+        );
+        let mut other = third.clone();
+        other
+            .discovery
+            .as_mut()
+            .unwrap_or_else(|| panic!("discovery"))
+            .prototype_uuid = "33333333333333333333333333333333".into();
+        assert_eq!(
+            shape(&three, &[], &[first.clone(), second.clone(), other]),
+            None
+        );
+        let mut other_host_same_prototype = second.clone();
+        other_host_same_prototype.hostid = "10".into();
+        other_host_same_prototype
+            .discovery
+            .as_mut()
+            .unwrap_or_else(|| panic!("discovery"))
+            .prototype_id = "19".into();
+        let mut other_prototype_on_second_host = third.clone();
+        other_prototype_on_second_host.hostid = "10".into();
+        let discovery = other_prototype_on_second_host
+            .discovery
+            .as_mut()
+            .unwrap_or_else(|| panic!("discovery"));
+        discovery.prototype_id = "20".into();
+        discovery.prototype_key = "network[{#NAME}]".into();
+        discovery.prototype_uuid = "33333333333333333333333333333333".into();
+        let mixed = [
+            first.clone(),
+            other_host_same_prototype,
+            other_prototype_on_second_host,
+        ];
+        assert_eq!(
+            shape(&three, &[], &mixed),
+            Some(WriteContract::AppendBlueprintLld)
+        );
+        let mut mixed_plain = mixed.clone();
+        mixed_plain[2].discovery = None;
+        assert_eq!(shape(&three, &[], &mixed_plain), None);
+        let mut foreign_template = mixed;
+        foreign_template[2]
+            .discovery
+            .as_mut()
+            .unwrap_or_else(|| panic!("discovery"))
+            .template_uuid = "44444444444444444444444444444444".into();
+        assert_eq!(shape(&three, &[], &foreign_template), None);
+        let mut four = three.clone();
+        four["fields"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("fields"))
+            .extend([
+                json!({"name":"ds.0.itemids.3","type":"4","value":"12"}),
+                json!({"name":"ds.0.color.3","type":"1","value":"C3B2A1"}),
+            ]);
+        let mut fourth = third.clone();
+        fourth.itemid = "12".into();
+        assert_eq!(
+            shape(&four, &[], &[first.clone(), second.clone(), third, fourth]),
+            None
+        );
+        let mut plain = second;
+        plain.discovery = None;
+        assert_eq!(shape(&widget, &[], &[first, plain]), None);
+    }
+
+    #[test]
     fn append_rejects_unknown_fields_source_shapes_and_overlaps() {
         let clock = json!({"x":"0","y":"0","width":"20","height":"3"});
         let widget = json!({
@@ -520,6 +1017,117 @@ mod tests {
             assert_eq!(shape(&changed, std::slice::from_ref(&clock), &source), None);
         }
         assert_eq!(shape(&widget, &[clock], &[]), None);
+    }
+
+    #[test]
+    fn pattern_append_requires_exact_proven_shape_and_no_explicit_bindings() {
+        let clock = json!({"x":"0","y":"0","width":"20","height":"3"});
+        let widget = json!({"type":"svggraph","name":"Dynamic","view_mode":"0","x":"0","y":"3","width":"21","height":"3",
+        "fields":[
+            {"name":"ds.0.dataset_type","type":"0","value":"1"},
+            {"name":"ds.0.hosts.0","type":"1","value":"Example A"},
+            {"name":"ds.0.hosts.1","type":"1","value":"Example B"},
+            {"name":"ds.0.items.0","type":"1","value":"Synthetic *"},
+            {"name":"ds.0.color","type":"1","value":"A1B2C3"}
+        ]});
+        assert_eq!(
+            shape(&widget, std::slice::from_ref(&clock), &[]),
+            Some(WriteContract::AppendBlueprintPattern)
+        );
+        assert_eq!(
+            shape(&widget, std::slice::from_ref(&clock), &[binding()]),
+            None
+        );
+        let mut three = widget.clone();
+        three["fields"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("fields"))
+            .push(json!({"name":"ds.0.hosts.2","type":"1","value":"Example C"}));
+        assert_eq!(
+            shape(&three, std::slice::from_ref(&clock), &[]),
+            Some(WriteContract::AppendBlueprintPattern)
+        );
+        let mut four = three;
+        four["fields"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("fields"))
+            .push(json!({"name":"ds.0.hosts.3","type":"1","value":"Example D"}));
+        assert_eq!(
+            shape(&four, std::slice::from_ref(&clock), &[]),
+            Some(WriteContract::AppendBlueprintPattern)
+        );
+        let mut five = four.clone();
+        five["fields"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("fields"))
+            .push(json!({"name":"ds.0.hosts.4","type":"1","value":"Example E"}));
+        assert_eq!(shape(&five, std::slice::from_ref(&clock), &[]), None);
+        for (pointer, replacement) in [
+            ("/fields/1/value", json!("")),
+            ("/fields/2/value", json!("Example A")),
+            ("/fields/3/value", json!("")),
+            ("/fields/4/value", json!("not-a-color")),
+            ("/fields/0/value", json!("0")),
+        ] {
+            let mut changed = widget.clone();
+            *changed
+                .pointer_mut(pointer)
+                .unwrap_or_else(|| panic!("field")) = replacement;
+            assert_eq!(shape(&changed, std::slice::from_ref(&clock), &[]), None);
+        }
+        let mut changed = widget.clone();
+        changed["fields"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("fields"))
+            .push(json!({"name":"reference","type":"1","value":"ABCDE"}));
+        assert_eq!(shape(&changed, &[clock], &[]), None);
+    }
+
+    #[test]
+    fn pattern_evidence_changes_for_server_version_fields_hosts_and_external_matches() {
+        let fields = vec![json!({"name":"ds.0.items.0","value":"Synthetic *"})];
+        let hosts = vec!["1".to_owned(), "2".to_owned()];
+        let projection = json!({"role":"3","visible_items":[{"hostid":"3","itemid":"4","name":"Synthetic X","selected":false}]});
+        let fingerprint =
+            |server, version, fields: &[Value], hosts: &[String], projection: &Value| {
+                pattern_fingerprint(server, version, fields, hosts, projection)
+                    .unwrap_or_else(|error| panic!("{error}"))
+            };
+        let original = fingerprint("server", "8.0.0", &fields, &hosts, &projection);
+        assert_ne!(
+            original,
+            fingerprint("other", "8.0.0", &fields, &hosts, &projection)
+        );
+        assert_ne!(
+            original,
+            fingerprint("server", "8.0.1", &fields, &hosts, &projection)
+        );
+        assert_ne!(
+            original,
+            fingerprint(
+                "server",
+                "8.0.0",
+                &[json!({"name":"ds.0.items.0","value":"changed"})],
+                &hosts,
+                &projection
+            )
+        );
+        assert_ne!(
+            original,
+            fingerprint(
+                "server",
+                "8.0.0",
+                &fields,
+                &["2".into(), "1".into()],
+                &projection
+            )
+        );
+        let mut changed = projection.clone();
+        changed["visible_items"][0]["name"] = json!("Synthetic changed");
+        assert_ne!(
+            original,
+            fingerprint("server", "8.0.0", &fields, &hosts, &changed)
+        );
     }
 
     #[test]
@@ -565,31 +1173,61 @@ mod tests {
 
     #[test]
     fn explicit_graph_requires_distinct_contiguous_rows_and_colors() {
-        let graph = |count| {
-            let mut fields = vec![json!({"name":"ds.0.dataset_type","type":"0","value":"0"})];
-            for slot in 0..count {
-                fields.extend([
-                    json!({"name":format!("ds.0.itemids.{slot}"),"type":"4","value":(slot + 1).to_string()}),
-                    json!({"name":format!("ds.0.color.{slot}"),"type":"1","value":"A1B2C3"}),
-                ]);
+        let graph = |sizes: &[usize]| {
+            let mut fields = Vec::new();
+            let mut id = 1;
+            for (dataset, size) in sizes.iter().enumerate() {
+                fields.push(
+                    json!({"name":format!("ds.{dataset}.dataset_type"),"type":"0","value":"0"}),
+                );
+                for row in 0..*size {
+                    fields.extend([
+                        json!({"name":format!("ds.{dataset}.itemids.{row}"),"type":"4","value":id.to_string()}),
+                        json!({"name":format!("ds.{dataset}.color.{row}"),"type":"1","value":"A1B2C3"}),
+                    ]);
+                    id += 1;
+                }
             }
             json!({"type":"svggraph","fields":fields})
         };
-        assert_eq!(widget_items(&graph(4)), Some(vec!["1", "2", "3", "4"]));
-        assert!(widget_items(&graph(5)).is_none());
+        for sizes in [&[6][..], &[5, 1], &[2, 1, 3]] {
+            let mut widget = graph(sizes);
+            widget["fields"]
+                .as_array_mut()
+                .unwrap_or_else(|| panic!("fields"))
+                .reverse();
+            assert_eq!(
+                widget_items(&widget),
+                Some(vec!["1", "2", "3", "4", "5", "6"])
+            );
+        }
+        for sizes in [&[7][..], &[4, 3], &[1, 1, 1, 1], &[0, 1], &[1, 0, 1]] {
+            assert!(widget_items(&graph(sizes)).is_none());
+        }
         for (pointer, value) in [
             ("/fields/0/value", "1"),
-            ("/fields/7/value", "2"),
-            ("/fields/7/name", "ds.0.itemids.4"),
-            ("/fields/8/name", "ds.1.color.3"),
-            ("/fields/8/value", ""),
+            ("/fields/3/name", "ds.1.reference"),
+            ("/fields/3/value", "1"),
+            ("/fields/4/value", "1"),
+            ("/fields/4/value", "02"),
+            ("/fields/4/type", "1"),
+            ("/fields/4/name", "ds.1.itemids.1"),
+            ("/fields/5/name", "ds.2.color.0"),
+            ("/fields/5/value", ""),
+            ("/fields/5/value", "a1b2c3"),
         ] {
-            let mut changed = graph(4);
+            let mut changed = graph(&[1, 1]);
             *changed
                 .pointer_mut(pointer)
                 .unwrap_or_else(|| panic!("field")) = json!(value);
             assert!(widget_items(&changed).is_none());
         }
+        let mut changed = graph(&[1, 1]);
+        changed["fields"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("fields"))
+            .push(json!({"name":"time_period._reference","type":"1","value":"abcde._timeperiod"}));
+        assert!(widget_items(&changed).is_none());
     }
 
     #[test]

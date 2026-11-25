@@ -48,7 +48,10 @@ use std::fmt;
 use zdashstitch_zabbix::{FailureParam, ZabbixError};
 
 pub use advance::{AdvancedBase, PublishedUpdate};
-pub use blueprint::{CopyBlueprintPreview, CopyBlueprintRequest, CopyBlueprintState};
+pub use blueprint::{
+    BlueprintLldCandidate, BlueprintLldRequest, CopyBlueprintPreview, CopyBlueprintRequest,
+    CopyBlueprintState,
+};
 pub use formats::{
     DraftKind, ItemMetadataState, LocalMetadata, StoredItemMetadata, StoredValueMap,
     StoredValueMapping,

@@ -10,7 +10,7 @@ use zdashstitch_core::formats::{
     ZabbixWidgetFieldValue,
 };
 use zdashstitch_zabbix::{
-    HostDetails, HostObjects, ItemDetails, ReadOnlyGateway, SvgGraphItemMatch,
+    HostDetails, HostObjects, ItemDetails, MAX_HOST_SEARCH, ReadOnlyGateway, SvgGraphItemMatch,
     SvgGraphItemTagFilter, ZabbixError,
 };
 
@@ -370,7 +370,14 @@ impl ClonePatternLookup for PortablePatternLookup<'_> {
         &self,
         pattern: &str,
     ) -> Result<HostObjects<HostDetails>, ZabbixError> {
-        self.0.portable_svggraph_host_matches(pattern).await
+        let visible = self.0.portable_svggraph_host_matches(pattern).await?;
+        if pattern == "*"
+            && visible.truncated
+            && self.0.portable_pattern_inventory_role().await?.is_some()
+        {
+            return self.0.clone_svggraph_host_matches(pattern).await;
+        }
+        Ok(visible)
     }
 
     async fn visible_items_8_0(
@@ -379,6 +386,12 @@ impl ClonePatternLookup for PortablePatternLookup<'_> {
         pattern: &str,
         filter: &SvgGraphItemTagFilter,
     ) -> Result<HostObjects<SvgGraphItemMatch>, ZabbixError> {
+        if hostids.len() > MAX_HOST_SEARCH {
+            return self
+                .0
+                .clone_svggraph_item_matches(hostids, pattern, filter)
+                .await;
+        }
         self.0
             .portable_svggraph_item_matches(hostids, pattern, filter)
             .await

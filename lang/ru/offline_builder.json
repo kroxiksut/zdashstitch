@@ -486,6 +486,14 @@
     "message": "Выберите слот",
     "placeholders": {}
   },
+  "offline_builder.add_metric_slot": {
+    "message": "Добавить ряд графика для другого слота",
+    "placeholders": {}
+  },
+  "offline_builder.remove_metric_row": {
+    "message": "Убрать этот ряд метрики",
+    "placeholders": {}
+  },
   "offline_builder.add_repeat": {
     "message": "Добавить значение элемента данных для каждого узла сети",
     "placeholders": {}

@@ -20,6 +20,8 @@ pub enum ProjectFormat {
 pub enum TypedProjectFormat {
     #[serde(rename = "zdashstitch.project/v2")]
     V2,
+    #[serde(rename = "zdashstitch.project/v3")]
+    V3,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -162,7 +164,38 @@ pub struct Dashboard {
     pub id: String,
     pub name: String,
     pub kind: DashboardKind,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_rotation"
+    )]
+    pub rotation: Option<DashboardRotation>,
     pub pages: Vec<Page>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DashboardRotation {
+    pub auto_start: bool,
+    pub display_period: u32,
+}
+
+impl DashboardRotation {
+    pub const LEGACY_DEFAULT: Self = Self {
+        auto_start: true,
+        display_period: 30,
+    };
+
+    #[must_use]
+    pub const fn valid_period(seconds: u32) -> bool {
+        matches!(seconds, 10 | 30 | 60 | 120 | 600 | 1800 | 3600)
+    }
+}
+
+fn deserialize_rotation<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<DashboardRotation>, D::Error> {
+    DashboardRotation::deserialize(deserializer).map(Some)
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -372,6 +405,11 @@ impl Validate for PortableProject {
             "project dashboards must contain 1..=16 entries",
         )?;
         for dashboard in &self.dashboards {
+            ensure(
+                dashboard.rotation.is_none(),
+                "dashboard_rotation",
+                "project/v1 cannot carry dashboard rotation",
+            )?;
             dashboard.validate_with_page_limit(PROJECT_V1_MAX_PAGES)?;
             ensure(
                 dashboard.pages.iter().all(|page| {
@@ -394,6 +432,18 @@ impl Validate for TypedProject {
         validate_catalogs_and_roles(&self.catalogs, &self.roles, true)?;
         match (self.kind, &self.root) {
             (ProjectKind::Dashboard, ProjectRoot::Dashboard(dashboard)) => {
+                ensure(
+                    dashboard.rotation.is_some() == (self.format == TypedProjectFormat::V3),
+                    "dashboard_rotation",
+                    "dashboard rotation is required in project/v3 and forbidden in project/v2",
+                )?;
+                if let Some(rotation) = dashboard.rotation {
+                    ensure(
+                        DashboardRotation::valid_period(rotation.display_period),
+                        "dashboard_rotation",
+                        "invalid dashboard display period",
+                    )?;
+                }
                 dashboard.validate_with_page_limit(PROJECT_V2_MAX_PAGES)?
             }
             (ProjectKind::Page, ProjectRoot::Page(page)) => page.validate()?,

@@ -2,6 +2,7 @@
 //! Read-only target review. The result never grants publication authority.
 mod graph_8_0;
 mod sources;
+pub(crate) use graph_8_0::check_portable_item_create;
 
 use crate::workcopy::store::{LocalStore, read_bounded, write_atomic};
 use crate::workcopy::{WorkcopyError, WorkcopyService};
@@ -417,6 +418,13 @@ impl WorkcopyService {
         let ProjectRoot::Dashboard(dashboard) = &draft.bundle.project.root else {
             return Err(invalid());
         };
+        if dashboard.rotation.is_some_and(|rotation| {
+            rotation != zdashstitch_core::formats::DashboardRotation::LEGACY_DEFAULT
+        }) {
+            return Err(WorkcopyError::new(
+                "portable_dashboard_rotation_create_unverified",
+            ));
+        }
         let registry = zdashstitch_zabbix::WidgetCapabilityRegistry::v7_4();
         let mut pages = Vec::with_capacity(dashboard.pages.len());
         let mut used = 0usize;

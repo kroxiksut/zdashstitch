@@ -59,7 +59,10 @@ mod blueprint_8_0;
 mod item_update_8_0;
 mod style_8_0;
 use blueprint_8_0::BlueprintAppend;
-pub use blueprint_8_0::{BlueprintItemBinding, can_preview_blueprint_append};
+pub use blueprint_8_0::{
+    BlueprintDiscoveryBinding, BlueprintItemBinding, BlueprintPatternBinding,
+    BlueprintPatternMatch, BlueprintPatternReview, can_preview_blueprint_append,
+};
 use item_update_8_0::{ItemUpdateEvidence, ScopedItemUpdate};
 
 /// Upper bound of replacements in one verified update.

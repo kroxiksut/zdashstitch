@@ -1,5 +1,5 @@
 import type { LocalizedText } from '../components';
-import type { CatalogMetric, NewOfflinePage, OfflineWidgetEvaluation } from './client';
+import type { CatalogMetric, NewOfflinePage, OfflineWidgetEvaluation, PageMetricChoice, PageSeriesChoice } from './client';
 import { overlaps, validBox } from './editor-geometry';
 import { singleSource, validSource } from './offline-roles';
 
@@ -16,6 +16,24 @@ export interface EditorFinding {
 export function graphRowCount(sources: Array<{ hosts: { role: string; selection: string } }>, roles: NewOfflinePage['roles']): number {
   return sources.reduce((count, source) => count + (source.hosts.selection === 'all'
     ? (roles[source.hosts.role]?.slots?.length ?? 0) : 1), 0);
+}
+
+export function sameMetric(first: PageMetricChoice, second: PageMetricChoice): boolean {
+  return first.catalog_id === second.catalog_id && first.metric_id === second.metric_id;
+}
+
+export function graphRowForFreeSlot(
+  sources: PageSeriesChoice[], index: number, roles: NewOfflinePage['roles']
+): PageSeriesChoice | undefined {
+  const source = sources[index];
+  if (!source || sources.length >= 32 || source.hosts.selection !== 'slot' || !validSource(source.hosts, roles)) return;
+  const role = source.hosts.role;
+  if (roles[role]?.cardinality !== 'many') return;
+  const peers = sources.filter((other) => sameMetric(source, other) && other.hosts.role === role);
+  if (peers.some((other) => other.hosts.selection !== 'slot')) return;
+  const used = new Set(peers.map((other) => other.hosts.slot_id));
+  const slot_id = roles[role].slots?.find((slot) => !used.has(slot));
+  if (slot_id) return { catalog_id: source.catalog_id, metric_id: source.metric_id, hosts: { role, selection: 'slot', slot_id } };
 }
 
 export function acceptsMetricType(kind: 'graph' | 'item_value', valueType: string): boolean {

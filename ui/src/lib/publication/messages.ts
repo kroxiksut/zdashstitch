@@ -147,6 +147,10 @@ const ERRORS = {
   journal_write_failed: 'errors.publication.journal_write_failed',
   dashboard_name_taken: 'errors.publication.name_taken_maybe_hidden',
   portable_already_deployed: 'publication.portable.already_deployed',
+  portable_create_item_unverified: 'publication.portable.create_item_unverified',
+  portable_materialization_unsupported: 'publication.portable.materialization_unsupported',
+  portable_dashboard_rotation_create_unverified: 'publication.portable.rotation_create_unverified',
+  portable_dashboard_rotation_update_unverified: 'publication.portable.rotation_update_unverified',
   portable_diff_item_not_visible: 'publication.portable.diff_unavailable'
 } as const;
 
@@ -170,6 +174,7 @@ export function publicationCodeText(i18n: I18n, failure: Pick<PublicationFailure
       return { id: 'errors.publication.journal_damaged', params: { operation_id: params.operation_id ?? '—' } };
     case 'write_contract_unverified':
       if (params.contract === 'dashboard_access_8_0_0') return { id: 'publication.access.rejected' };
+      if (params.contract === 'create_portable_graph_dashboard_rotation_8_0_0') return { id: 'publication.portable.rotation_create_unverified' };
       return { id: 'errors.publication.code', params: { code } };
     case 'changed_page_widget_unproven':
     case 'create_link_outside_page':

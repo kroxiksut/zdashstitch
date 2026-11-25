@@ -239,13 +239,14 @@ pub async fn plan_workcopy_blueprint(
             "reusable_blueprint_shape_unsupported",
         ))
     };
-    let (widget, bindings) = entry.publication_input().ok_or_else(unsupported)?;
+    let (widget, bindings, pattern) = entry.publication_input().ok_or_else(unsupported)?;
     let update = gateway
         .verify_blueprint_append(
             &remote,
             &entry.page_id,
             widget,
             bindings,
+            pattern,
             binding.local_fingerprint.clone(),
         )
         .await

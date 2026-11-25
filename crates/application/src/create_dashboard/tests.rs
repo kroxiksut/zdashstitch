@@ -1124,7 +1124,7 @@ async fn clone_recovery_after_restart_links_only_the_verified_copy() {
         expected.clone(),
     )
     .unwrap_or_else(|e| panic!("snapshot: {e}"));
-    let id = "zds-0123456789abcdef0123456789abcdef";
+    let id = "zds-27c339e7f74f4302b7ed201ca4b2d8d2";
     let mut handle = mock
         .journal
         .begin(

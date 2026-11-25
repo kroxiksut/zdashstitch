@@ -277,6 +277,7 @@ pub fn validate_typed_project(
             id: "page-root".to_owned(),
             name: "Page root".to_owned(),
             kind: DashboardKind::Global,
+            rotation: None,
             pages: vec![page.clone()],
         }],
     };

@@ -136,6 +136,8 @@ pub struct DashboardWriteContracts {
     pub svggraph_series_color: CapabilityState,
     pub append_blueprint_item: CapabilityState,
     pub append_blueprint_graph: CapabilityState,
+    pub append_blueprint_pattern: CapabilityState,
+    pub append_blueprint_lld: CapabilityState,
 }
 
 /// One laboratory write contract. A mutation lists the contracts it relies
@@ -157,6 +159,8 @@ pub enum WriteContract {
     SvggraphSeriesColor,
     AppendBlueprintItem,
     AppendBlueprintGraph,
+    AppendBlueprintPattern,
+    AppendBlueprintLld,
 }
 
 impl WriteContract {
@@ -187,6 +191,8 @@ impl WriteContract {
             Self::SvggraphSeriesColor => "svggraph_series_color",
             Self::AppendBlueprintItem => "append_blueprint_item",
             Self::AppendBlueprintGraph => "append_blueprint_graph",
+            Self::AppendBlueprintPattern => "append_blueprint_pattern",
+            Self::AppendBlueprintLld => "append_blueprint_lld",
         }
     }
 }
@@ -212,6 +218,8 @@ impl DashboardWriteContracts {
             svggraph_series_color: CapabilityState::Supported,
             append_blueprint_item: CapabilityState::Supported,
             append_blueprint_graph: CapabilityState::Supported,
+            append_blueprint_pattern: CapabilityState::Supported,
+            append_blueprint_lld: CapabilityState::Supported,
             ..Self::unproven()
         }
     }
@@ -233,6 +241,8 @@ impl DashboardWriteContracts {
             svggraph_series_color: CapabilityState::Unsupported,
             append_blueprint_item: CapabilityState::Unsupported,
             append_blueprint_graph: CapabilityState::Unsupported,
+            append_blueprint_pattern: CapabilityState::Unsupported,
+            append_blueprint_lld: CapabilityState::Unsupported,
         }
     }
 
@@ -253,6 +263,8 @@ impl DashboardWriteContracts {
             WriteContract::SvggraphSeriesColor => self.svggraph_series_color,
             WriteContract::AppendBlueprintItem => self.append_blueprint_item,
             WriteContract::AppendBlueprintGraph => self.append_blueprint_graph,
+            WriteContract::AppendBlueprintPattern => self.append_blueprint_pattern,
+            WriteContract::AppendBlueprintLld => self.append_blueprint_lld,
         }
     }
 

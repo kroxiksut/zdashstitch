@@ -4,6 +4,12 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use super::*;
 use zdashstitch_application::offline_dashboards::{OfflineDashboard, OfflineDashboardStore};
+use zdashstitch_zabbix::{
+    DashboardAccessSelection, DashboardPublishOutcome, PortableGraphChange, VerifiedPortableUpdate,
+};
+
+#[path = "lab_p5_04_mixed.rs"]
+mod mixed;
 
 struct Observer {
     client: reqwest::Client,
@@ -150,6 +156,7 @@ async fn forward(
         }
         observer.sends.fetch_add(1, Ordering::SeqCst);
     } else if method == "dashboard.update" {
+        observer.updates.fetch_add(1, Ordering::SeqCst);
         let (dashboardid, mode) = observer
             .update_scope
             .lock()
@@ -159,14 +166,14 @@ async fn forward(
         let params = &body["params"];
         assert_eq!(params["dashboardid"], dashboardid);
         assert!(
-            matches!(mode, 8..=10)
+            matches!(mode, 8..=11)
                 || params.get("userid").is_none()
                     && params.get("users").is_none()
                     && params.get("userGroups").is_none()
                     && params.get("private").is_none()
         );
         match mode {
-            8 | 9 => {
+            8 | 9 | 11 => {
                 assert!(observer.sharing.is_some());
                 assert_eq!(
                     params,
@@ -352,7 +359,6 @@ async fn forward(
             }
             _ => panic!("unexpected update scope"),
         }
-        observer.updates.fetch_add(1, Ordering::SeqCst);
     } else {
         assert!(
             zdashstitch_zabbix::read_only_allowlist().contains(&method),
@@ -859,6 +865,11 @@ async fn lab_p5_04_portable_create_http_link_and_recovery() {
     }
     if let Some(sharing) = &observer.sharing {
         verify_sharing_http(&app, &observer, sharing, &draft, connection, &root).await;
+        let (status, disconnected) = app
+            .call("POST", &format!("{prefix}/disconnect"), Some(json!({})))
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(disconnected["logout"].is_null());
         proxy_task.abort();
         return;
     }
@@ -966,6 +977,7 @@ async fn lab_p5_04_portable_create_http_link_and_recovery() {
                 name: format!("{title} updated"),
                 page_order: vec![root_page.pages[0].id.clone()],
                 append_page_ids: Vec::new(),
+                rotation: None,
             },
         )
         .unwrap_or_else(|error| panic!("draft rename: {error}"));
@@ -1427,6 +1439,7 @@ async fn lab_p5_04_portable_create_http_link_and_recovery() {
                         name: format!("{title} composite updated"),
                         page_order: page_order.clone(),
                         append_page_ids: Vec::new(),
+                        rotation: None,
                     },
                 )
                 .unwrap_or_else(|error| panic!("composite dashboard name: {error}"));
@@ -1545,6 +1558,7 @@ async fn verify_linked_topology(app: &App, observer: &Observer, fixture: Topolog
                 name: name.to_owned(),
                 page_order: order,
                 append_page_ids: vec![new_page_id.to_owned()],
+                rotation: None,
             },
         )
         .unwrap_or_else(|error| panic!("reordered draft and new page: {error}"));
@@ -1877,15 +1891,23 @@ async fn verify_sharing_http(
         envelope["result"].clone()
     };
     let read_full =
-        async || {
+        async |dashboardid: &str| {
             let observed = audit("dashboard.get", json!({
             "dashboardids":[dashboardid],"output":["dashboardid","name","userid","private"],
             "selectUsers":["userid","permission"],"selectUserGroups":["usrgrpid","permission"],
             "selectPages":"extend"
         })).await;
-            observed[0].clone()
+            let mut row = observed[0].clone();
+            // The API can reorder sharing rows when a grant is restored.
+            for (list, id) in [("users", "userid"), ("userGroups", "usrgrpid")] {
+                row[list]
+                    .as_array_mut()
+                    .expect("independent access rows")
+                    .sort_by(|left, right| left[id].as_str().cmp(&right[id].as_str()));
+            }
+            row
         };
-    let initial = read_full().await;
+    let initial = read_full(dashboardid).await;
     assert_eq!(initial["dashboardid"], dashboardid);
     assert_eq!(initial["name"], first);
     let hidden_users = json!([{"userid":sharing.recipient,"permission":"2"},{"userid":sharing.hidden,"permission":"2"}]);
@@ -1898,7 +1920,7 @@ async fn verify_sharing_http(
     )
     .await;
     assert_eq!(injected["dashboardids"], json!([dashboardid]));
-    let independent_base = read_full().await;
+    let independent_base = read_full(dashboardid).await;
     assert_eq!(independent_base["users"].as_array().map(Vec::len), Some(2));
     assert_eq!(
         independent_base["userGroups"].as_array().map(Vec::len),
@@ -1956,7 +1978,7 @@ async fn verify_sharing_http(
     assert_eq!(observed["private"], true);
     assert_eq!(observed["users"], users);
     assert_eq!(observed["groups"], groups);
-    let mut independent_after = read_full().await;
+    let mut independent_after = read_full(dashboardid).await;
     assert_eq!(independent_after["private"], "1");
     independent_after["private"] = json!("0");
     assert_eq!(independent_after, independent_base);
@@ -1990,6 +2012,141 @@ async fn verify_sharing_http(
             .iter()
             .all(|link| link["raw_snapshot"].is_null())
     );
+    let another = links["deployments"]
+        .as_array()
+        .expect("fixture deployments")
+        .iter()
+        .find(|link| link["deployment_id"] != deployment)
+        .expect("second test deployment");
+    let another_deployment = another["deployment_id"].as_str().expect("deployment ID");
+    let another_dashboard = another["dashboard"]["dashboardid"]
+        .as_str()
+        .expect("dashboard ID");
+    let another_access = format!("{links_path}/{another_deployment}/access");
+    let original = read_full(another_dashboard).await;
+    assert_eq!(original["name"], second);
+    assert_eq!(original["private"], "0");
+    assert_ne!(original["userid"], sharing.hidden);
+    let (status, visible) = app.call("GET", &another_access, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(visible["owner"], original["userid"]);
+    audit(
+        "dashboard.update",
+        json!({"dashboardid":another_dashboard,"userid":sharing.hidden,
+            "users":hidden_users,"userGroups":hidden_groups}),
+    )
+    .await;
+    let non_owner_base = read_full(another_dashboard).await;
+    assert_eq!(non_owner_base["userid"], sharing.hidden);
+    assert_eq!(non_owner_base["users"].as_array().map(Vec::len), Some(2));
+    assert_eq!(
+        non_owner_base["userGroups"].as_array().map(Vec::len),
+        Some(2)
+    );
+    let (status, stale) = app
+        .call("POST", &update_path, Some(json!({
+            "connection_id":connection,"revision":draft.revision,
+            "intent":{"kind":"change_access","deployment_id":another_deployment,"access":{"private":true}}
+        })))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(stale["code"], "plan_invalidated");
+    assert_eq!(stale["params"]["reason"], "target_changed");
+    assert_eq!(observer.updates.load(Ordering::SeqCst), 1);
+
+    // The linked HTTP flow is intentionally stale after the owner transfer.
+    // Use a fresh snapshot to exercise the independently scoped writer.
+    let connections = app.connections.service().expect("app connection");
+    let non_owner_plan = async |private: bool| {
+        let active = connections.lock().await;
+        let writer = active.portable_writer().expect("portable writer");
+        let target = writer
+            .reader()
+            .dashboard_snapshot(connection, another_dashboard)
+            .await
+            .expect("non-owner dashboard request")
+            .expect("visible test dashboard");
+        writer
+            .verify_eight_zero_portable_update(
+                Vec::new(),
+                target,
+                PortableGraphChange::ChangeAccess(DashboardAccessSelection {
+                    private: Some(private),
+                    ..Default::default()
+                }),
+            )
+            .await
+            .expect("non-owner has group write access")
+    };
+    let publish_access = async |plan: &VerifiedPortableUpdate| {
+        connections
+            .lock()
+            .await
+            .portable_writer()
+            .expect("portable writer")
+            .publish_verified_portable_update(plan, || true)
+            .await
+    };
+    let change = non_owner_plan(true).await;
+    let (before, after) = change.access_change().expect("access before and after");
+    assert_eq!(before.owner, sharing.hidden);
+    assert_eq!(
+        serde_json::to_value(&before.groups).expect("groups"),
+        groups
+    );
+    assert_eq!(serde_json::to_value(&after.users).expect("users"), users);
+    audit(
+        "dashboard.update",
+        json!({"dashboardid":another_dashboard,"userGroups":[
+            {"usrgrpid":sharing.group,"permission":"2"},
+            {"usrgrpid":sharing.hidden_group,"permission":"2"}
+        ]}),
+    )
+    .await;
+    let read_only = connections
+        .lock()
+        .await
+        .reader()
+        .expect("portable reader")
+        .dashboard_snapshot(connection, another_dashboard)
+        .await;
+    let revoked = publish_access(&change).await;
+    audit(
+        "dashboard.update",
+        json!({"dashboardid":another_dashboard,"userGroups":hidden_groups}),
+    )
+    .await;
+    let read_only = read_only
+        .expect("non-owner dashboard request")
+        .expect("dashboard remains readable after revocation")
+        .dashboard_access_state()
+        .expect("read-only access state");
+    assert_eq!(
+        serde_json::to_value(&read_only.groups).expect("groups"),
+        json!([{"id":sharing.group,"permission":"read_only"}])
+    );
+    assert_eq!(revoked, DashboardPublishOutcome::FailedBeforeSend);
+    assert_eq!(observer.updates.load(Ordering::SeqCst), 1);
+    assert_eq!(read_full(another_dashboard).await, non_owner_base);
+
+    let change = non_owner_plan(true).await;
+    *observer
+        .update_scope
+        .lock()
+        .expect("non-owner access update") = Some((another_dashboard.to_owned(), 11));
+    assert_eq!(
+        publish_access(&change).await,
+        DashboardPublishOutcome::Verified
+    );
+    assert_eq!(observer.updates.load(Ordering::SeqCst), 2);
+    let mut expected = non_owner_base;
+    expected["private"] = json!("1");
+    assert_eq!(read_full(another_dashboard).await, expected);
+    drop(non_owner_plan(false).await);
+    println!(
+        "P5-05: HTTP rejected the stale owner snapshot. At the adapter, non-owner Admin lost and regained group write access, then made the panel private without losing recipients or editability"
+    );
+
     let name = format!("{} updated", observer.title);
     let renamed = OfflineDashboardStore::new(app.storage.path().to_path_buf())
         .update(
@@ -1999,6 +2156,7 @@ async fn verify_sharing_http(
                 name: name.clone(),
                 page_order: vec!["page".to_owned()],
                 append_page_ids: Vec::new(),
+                rotation: None,
             },
         )
         .expect("rename linked draft");
@@ -2037,8 +2195,8 @@ async fn verify_sharing_http(
     assert_eq!(status, StatusCode::OK);
     assert_eq!(result["state"], "verified");
     assert!(result["record_error"].is_null());
-    assert_eq!(observer.updates.load(Ordering::SeqCst), 2);
-    let mut final_read = read_full().await;
+    assert_eq!(observer.updates.load(Ordering::SeqCst), 3);
+    let mut final_read = read_full(dashboardid).await;
     assert_eq!(final_read["name"], name);
     final_read["name"] = independent_base["name"].clone();
     final_read["private"] = json!("0");

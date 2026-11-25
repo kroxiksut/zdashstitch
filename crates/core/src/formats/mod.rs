@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! Portable and local data formats, including typed `project/v2` and legacy v1.
+//! Portable and local data formats, including typed `project/v2` and `project/v3` and legacy v1.
 //!
 //! This module reads and writes in-memory YAML/JSON. Safe filesystem and ZIP
 //! access intentionally belongs to P0-03.
@@ -43,8 +43,8 @@ pub use profiles::{
     WidgetBlueprint,
 };
 pub use project::{
-    Cardinality, CatalogReference, Dashboard, DashboardKind, GraphExpansion, GraphSeries,
-    HostSelection, ItemExpansion, Layout, LegacyRootSelection, MetricReference,
+    Cardinality, CatalogReference, Dashboard, DashboardKind, DashboardRotation, GraphExpansion,
+    GraphSeries, HostSelection, ItemExpansion, Layout, LegacyRootSelection, MetricReference,
     PROJECT_V1_MAX_PAGES, PROJECT_V2_MAX_PAGES, Page, PortableProject, ProjectFormat, ProjectKind,
     ProjectProvenance, ProjectRoot, RegistryState, Role, Selection, TypedProject,
     TypedProjectFormat, Widget, ZabbixObjectKind, ZabbixWidgetField, ZabbixWidgetFieldValue,

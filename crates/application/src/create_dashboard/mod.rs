@@ -362,7 +362,8 @@ async fn plan_portable_create(
         ));
     }
     let reader = client.reader();
-    if access.is_some() && reader.capabilities().version.to_string() != "8.0.0" {
+    let exact_eight_zero = reader.capabilities().version.to_string() == "8.0.0";
+    if access.is_some() && !exact_eight_zero {
         return Err(CreatePlanError::Invalidated(
             PlanInvalidReason::ConnectionChanged,
         ));
@@ -391,7 +392,7 @@ async fn plan_portable_create(
             PlanInvalidReason::DraftChanged,
         ));
     }
-    let planned_deployment = if reader.capabilities().version.to_string() == "8.0.0" {
+    let planned_deployment = if exact_eight_zero {
         let mapping = crate::portable_deployment::PlannedDeployment::from_project(
             &draft.bundle.project,
             request.create_another,
@@ -428,13 +429,17 @@ async fn plan_portable_create(
             PlanInvalidReason::ConnectionChanged,
         ));
     }
+    if exact_eight_zero {
+        crate::portable_lld_review::check_portable_item_create(&draft.bundle)
+            .map_err(CreatePlanError::Workcopy)?;
+    }
     let proof = service
         .verify_portable_lld_for_plan(reader, &request.local_id, request.revision)
         .await
         .map_err(CreatePlanError::Workcopy)?;
     let scoped_graph = reader.capabilities().version.major == 8;
     let materialized = if scoped_graph {
-        service.materialize_portable_graph_8_0(&proof)
+        service.materialize_portable_create_8_0(&proof)
     } else {
         service.materialize_portable_lld_dashboard(&proof)
     }
@@ -620,6 +625,7 @@ pub struct CreatePlanPreview {
     pub target_name: String,
     /// Always `true` until access writes are proven (P5-08, O-031).
     pub private: bool,
+    pub rotation: Option<zdashstitch_core::formats::DashboardRotation>,
     pub access: Option<zdashstitch_zabbix::DashboardAccessState>,
     pub access_visible_only: bool,
     /// Pages of the new dashboard: 1 for a page draft.
@@ -759,6 +765,7 @@ impl VerifiedCreatePlan {
             source_dashboardid: self.binding.source_dashboardid.clone(),
             target_name: self.create.name().to_owned(),
             private: self.create.access().is_none_or(|access| access.private),
+            rotation: self.create.portable_rotation(),
             access: self.create.access().cloned(),
             access_visible_only: self.create.copies_visible_access_only(),
             page_count: requirements.page_count,

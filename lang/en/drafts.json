@@ -363,6 +363,14 @@
     "message": "Some copy data cannot be represented in a portable draft.",
     "placeholders": {}
   },
+  "drafts.portable.blocker.dashboard_rotation_unsupported": {
+    "message": "The portable format cannot keep this dashboard’s automatic slideshow setting. You can take an individual page instead.",
+    "placeholders": {}
+  },
+  "drafts.portable.blocker.dashboard_period_unsupported": {
+    "message": "The portable format cannot keep this dashboard’s custom page display period. You can take an individual page instead.",
+    "placeholders": {}
+  },
   "drafts.portable.blocker.binding_required": {
     "message": "Server-bound fields need a portable mapping before this copy can be converted.",
     "placeholders": {}

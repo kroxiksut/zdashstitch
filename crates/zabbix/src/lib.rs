@@ -76,7 +76,8 @@ pub use widget_capabilities::{
     WidgetFieldType,
 };
 pub use write::{
-    BlueprintItemBinding, DashboardPublishOutcome, MAX_FIELD_REPLACEMENTS,
+    BlueprintDiscoveryBinding, BlueprintItemBinding, BlueprintPatternBinding,
+    BlueprintPatternMatch, BlueprintPatternReview, DashboardPublishOutcome, MAX_FIELD_REPLACEMENTS,
     MAX_REPLACE_HOST_LLD_CANDIDATES, PublicationContext, RESEND_PROVEN_WIDGET_TYPES,
     UnprovenWidget, VerifiedDashboardUpdate, WidgetFieldReplacement, WriteRejection,
     WriteRejectionCode, WriteRequirements, can_preview_blueprint_append,

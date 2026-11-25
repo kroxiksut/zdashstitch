@@ -192,12 +192,401 @@ pub(super) fn make_change(
     ))
 }
 
+pub(super) fn expand_mixed_hosts(
+    target: &VersionedDashboardSnapshot,
+    graph: &VerifiedDashboardCreate,
+    links: Vec<LinkedGraphCompositionPage>,
+) -> Option<(Value, Value, PortableUpdateReadback)> {
+    if !graph.scoped_graph.as_ref()?.is_host_expansion() {
+        return None;
+    }
+    let mut expected = target.raw_api_document().clone();
+    if expected["name"] != graph.name {
+        return None;
+    }
+    let pages = expected["pages"].as_array_mut()?;
+    let desired = graph.create_params["pages"].as_array()?;
+    if pages.len() != 2 || links.len() != 2 || desired.len() != 2 {
+        return None;
+    }
+    let new_id = placeholder_ids(
+        pages
+            .iter()
+            .flat_map(|page| page["widgets"].as_array().into_iter().flatten())
+            .filter_map(|widget| widget["widgetid"].as_str()),
+        1,
+    )?
+    .pop()?;
+    let mut payload_pages = Vec::with_capacity(pages.len());
+    for (index, ((page, wanted), link)) in pages.iter_mut().zip(desired).zip(links).enumerate() {
+        let pageid = link.pageid?;
+        if page["dashboard_pageid"] != pageid
+            || page["name"] != wanted["name"]
+            || page["display_period"] != wanted["display_period"]
+        {
+            return None;
+        }
+        let before = page["widgets"].as_array_mut()?;
+        let desired = wanted["widgets"].as_array()?;
+        let append_item = index == 0;
+        if before.len() != if append_item { 3 } else { 1 }
+            || desired.len() != before.len() + usize::from(append_item)
+            || link.widgetids.len() != desired.len()
+            || link
+                .widgetids
+                .iter()
+                .take(before.len())
+                .any(Option::is_none)
+            || (append_item && link.widgetids.last()?.is_some())
+        {
+            return None;
+        }
+        let mut patches = Vec::with_capacity(desired.len());
+        for widget in before.iter_mut() {
+            let id = widget["widgetid"].as_str()?;
+            let position = link
+                .widgetids
+                .iter()
+                .position(|stored| stored.as_deref() == Some(id))?;
+            let proposed = desired.get(position)?;
+            let mut prior = widget.clone();
+            prior.as_object_mut()?.remove("widgetid")?;
+            let mut patch = json!({"widgetid":id});
+            if prior["type"] == "svggraph" {
+                if !allowed_graph_fields(
+                    &prior["fields"],
+                    &proposed["fields"],
+                    PortableUpdateSources::ThreeOrdinary,
+                )? {
+                    return None;
+                }
+                prior["fields"] = proposed["fields"].clone();
+                patch["fields"] = proposed["fields"].clone();
+            }
+            if prior != *proposed {
+                return None;
+            }
+            if let Some(fields) = patch.get("fields") {
+                widget["fields"] = fields.clone();
+            }
+            patches.push(patch);
+        }
+        if append_item {
+            let item = desired.last()?;
+            if item["type"] != "item" || !has_room(before, item)? {
+                return None;
+            }
+            patches.push(item.clone());
+            let mut item = item.clone();
+            item["widgetid"] = json!(new_id);
+            before.push(item);
+        }
+        payload_pages.push(json!({"dashboard_pageid":pageid,"widgets":patches}));
+    }
+    Some((
+        json!({"dashboardid":target.dashboard_id(),"pages":payload_pages}),
+        expected,
+        PortableUpdateReadback::ExpandedMixedHosts,
+    ))
+}
+
 fn by_id<'a>(rows: &'a [Value], key: &str) -> Option<BTreeMap<&'a str, &'a Value>> {
     let mapped = rows
         .iter()
         .map(|row| Some((row[key].as_str()?, row)))
         .collect::<Option<BTreeMap<_, _>>>()?;
     (rows.len() == mapped.len()).then_some(mapped)
+}
+
+pub(super) fn rename_pattern_companion(
+    target: &VersionedDashboardSnapshot,
+    graph: &VerifiedDashboardCreate,
+    links: Vec<LinkedGraphPage>,
+) -> Option<(Value, Value, PortableUpdateReadback)> {
+    if !graph.scoped_graph.as_ref()?.is_pattern_graph_and_item() {
+        return None;
+    }
+    let mut expected = target.raw_api_document().clone();
+    if expected["name"] != graph.name
+        || graph_8_0::pattern_graph_and_item_readback(&expected) != Some(true)
+    {
+        return None;
+    }
+    let [page] = expected["pages"].as_array_mut()?.as_mut_slice() else {
+        return None;
+    };
+    let [wanted] = graph.create_params["pages"].as_array()?.as_slice() else {
+        return None;
+    };
+    let [link] = links.as_slice() else {
+        return None;
+    };
+    if page["dashboard_pageid"] != link.pageid
+        || page["name"] != wanted["name"]
+        || page["display_period"] != wanted["display_period"]
+        || link.widgetids.len() != 2
+    {
+        return None;
+    }
+    let mut patches = Vec::with_capacity(2);
+    for widget in page["widgets"].as_array_mut()? {
+        let id = widget["widgetid"].as_str()?.to_owned();
+        let index = link.widgetids.iter().position(|expected| *expected == id)?;
+        let patch = patch_linked_widget(
+            widget,
+            &wanted["widgets"][index],
+            &id,
+            LinkedWidgetChange::Labels,
+        )?;
+        if patch.get("name").is_some() != (widget["type"] == "item") {
+            return None;
+        }
+        patches.push(patch);
+    }
+    Some((
+        json!({"dashboardid":target.dashboard_id(),"pages":[
+            {"dashboard_pageid":link.pageid,"widgets":patches}
+        ]}),
+        expected,
+        PortableUpdateReadback::UpdatedPatternItemName,
+    ))
+}
+
+pub(super) fn replace_independent_role_host(
+    target: &VersionedDashboardSnapshot,
+    graph: &VerifiedDashboardCreate,
+    links: Vec<LinkedGraphPage>,
+) -> Option<(Value, Value, PortableUpdateReadback)> {
+    if !graph.scoped_graph.as_ref()?.is_independent_role_pairs() {
+        return None;
+    }
+    let mut expected = target.raw_api_document().clone();
+    if expected["name"] != graph.name
+        || graph_8_0::independent_role_pairs_readback(&expected) != Some(true)
+    {
+        return None;
+    }
+    let pages = expected["pages"].as_array_mut()?;
+    let desired = graph.create_params["pages"].as_array()?;
+    if pages.len() != 2 || desired.len() != 2 || links.len() != 2 {
+        return None;
+    }
+    let mut payload = Vec::with_capacity(pages.len());
+    let mut changed_page = None;
+    for (page_index, ((page, wanted), link)) in pages.iter_mut().zip(desired).zip(links).enumerate()
+    {
+        if page["dashboard_pageid"] != link.pageid
+            || page["name"] != wanted["name"]
+            || page["display_period"] != wanted["display_period"]
+            || link.widgetids.len() != 2
+        {
+            return None;
+        }
+        let mut patches = Vec::with_capacity(2);
+        for widget in page["widgets"].as_array_mut()? {
+            let id = widget["widgetid"].as_str()?.to_owned();
+            let index = link.widgetids.iter().position(|expected| *expected == id)?;
+            let patch = patch_linked_widget(
+                widget,
+                &wanted["widgets"][index],
+                &id,
+                LinkedWidgetChange::CompositionReferences,
+            )?;
+            if patch.get("fields").is_some() {
+                patches.push(patch);
+            }
+        }
+        let mut payload_page = json!({"dashboard_pageid":link.pageid});
+        if !patches.is_empty() {
+            if patches.len() != 2 || changed_page.replace(page_index).is_some() {
+                return None;
+            }
+            payload_page["widgets"] = json!(patches);
+        }
+        payload.push(payload_page);
+    }
+    Some((
+        json!({"dashboardid":target.dashboard_id(),"pages":payload}),
+        expected,
+        PortableUpdateReadback::UpdatedIndependentRolePairs {
+            page: changed_page?,
+        },
+    ))
+}
+
+pub(super) fn append_linked_mixed_item(
+    target: &VersionedDashboardSnapshot,
+    graph: &VerifiedDashboardCreate,
+    link: LinkedGraphCompositionPage,
+) -> Option<(Value, Value, PortableUpdateReadback)> {
+    if !graph.scoped_graph.as_ref()?.is_linked_item_append() {
+        return None;
+    }
+    let mut expected = target.raw_api_document().clone();
+    graph_8_0::linked_item_page_readback(&expected)?;
+    if expected["name"] != graph.name {
+        return None;
+    }
+    let current_page = &mut expected["pages"][0];
+    let incoming_page = &graph.create_params["pages"][0];
+    let pageid = link.pageid?;
+    if current_page["dashboard_pageid"] != pageid
+        || current_page["name"] != incoming_page["name"]
+        || current_page["display_period"] != incoming_page["display_period"]
+    {
+        return None;
+    }
+    let previous = current_page["widgets"].as_array_mut()?;
+    let desired = incoming_page["widgets"].as_array()?;
+    let (new_id, old_links) = link.widgetids.split_last()?;
+    if !(2..=3).contains(&previous.len())
+        || desired.len() != previous.len() + 1
+        || old_links.len() != previous.len()
+        || new_id.is_some()
+    {
+        return None;
+    }
+    let mut patches = Vec::with_capacity(desired.len());
+    for widget in previous.iter() {
+        let id = widget["widgetid"].as_str()?;
+        let position = old_links
+            .iter()
+            .position(|link| link.as_deref() == Some(id))?;
+        let mut comparison = widget.clone();
+        patch_linked_widget(
+            &mut comparison,
+            &desired[position],
+            id,
+            LinkedWidgetChange::Labels,
+        )?;
+        if comparison != *widget {
+            return None;
+        }
+        patches.push(json!({"widgetid":id}));
+    }
+    let newest = desired.last()?;
+    if newest["type"] != "item" || !has_room(previous, newest)? {
+        return None;
+    }
+    let assigned = placeholder_ids(
+        previous
+            .iter()
+            .filter_map(|widget| widget["widgetid"].as_str()),
+        1,
+    )?
+    .pop()?;
+    let mut widget = newest.clone();
+    widget["widgetid"] = json!(assigned);
+    previous.push(widget);
+    patches.push(newest.clone());
+    Some((
+        json!({"dashboardid":target.dashboard_id(),"pages":[
+            {"dashboard_pageid":pageid,"widgets":patches}
+        ]}),
+        expected,
+        PortableUpdateReadback::AppendedLinkedMixedItem {
+            widget_count: desired.len(),
+        },
+    ))
+}
+
+pub(super) fn append_linked_mixed_page(
+    target: &VersionedDashboardSnapshot,
+    graphs: &[VerifiedDashboardCreate],
+    links: Vec<LinkedGraphCompositionPage>,
+) -> Option<(Value, Value, PortableUpdateReadback)> {
+    let before = target.raw_api_document();
+    graph_8_0::linked_mixed_pages_readback(before)?;
+    let pages = before["pages"].as_array()?;
+    let (added, retained) = graphs.split_last()?;
+    let (new_link, old_links) = links.split_last()?;
+    if !(1..=2).contains(&pages.len())
+        || retained.len() != pages.len()
+        || old_links.len() != pages.len()
+        || new_link.pageid.is_some()
+        || !matches!(new_link.widgetids.as_slice(), [None, None])
+    {
+        return None;
+    }
+    let added_proof = added.scoped_graph.as_ref()?;
+    if added.name != before["name"].as_str()? || !added_proof.is_graph_and_item() {
+        return None;
+    }
+    let mut payload_pages = Vec::with_capacity(graphs.len());
+    for ((page, proposal), link) in pages.iter().zip(retained).zip(old_links) {
+        if proposal.name != added.name
+            || !added_proof.same_mixed_pair_evidence(proposal.scoped_graph.as_ref()?)
+            || page["dashboard_pageid"].as_str()? != link.pageid.as_deref()?
+        {
+            return None;
+        }
+        let wanted = &proposal.create_params["pages"][0];
+        if page["name"] != wanted["name"]
+            || page["display_period"] != wanted["display_period"]
+            || link.widgetids.len() != 2
+        {
+            return None;
+        }
+        for widget in page["widgets"].as_array()? {
+            let id = widget["widgetid"].as_str()?;
+            let position = link
+                .widgetids
+                .iter()
+                .position(|stored| stored.as_deref() == Some(id))?;
+            let mut comparison = widget.clone();
+            patch_linked_widget(
+                &mut comparison,
+                &wanted["widgets"][position],
+                id,
+                LinkedWidgetChange::Labels,
+            )?;
+            if comparison != *widget {
+                return None;
+            }
+        }
+        payload_pages.push(json!({"dashboard_pageid":page["dashboard_pageid"]}));
+    }
+    let mut added_page = added.create_params["pages"][0].clone();
+    for widget in added_page["widgets"].as_array()? {
+        let anchor = retained[0].create_params["pages"][0]["widgets"]
+            .as_array()?
+            .iter()
+            .find(|old| old["type"] == widget["type"])?;
+        let mut without_rename = widget.clone();
+        without_rename["name"] = anchor["name"].clone();
+        if without_rename != *anchor {
+            return None;
+        }
+    }
+    payload_pages.push(added_page.clone());
+    added_page["dashboard_pageid"] = json!(
+        placeholder_ids(
+            pages
+                .iter()
+                .filter_map(|page| page["dashboard_pageid"].as_str()),
+            1,
+        )?
+        .pop()?
+    );
+    let ids = placeholder_ids(
+        pages
+            .iter()
+            .flat_map(|page| page["widgets"].as_array().into_iter().flatten())
+            .filter_map(|widget| widget["widgetid"].as_str()),
+        2,
+    )?;
+    for (widget, id) in added_page["widgets"].as_array_mut()?.iter_mut().zip(ids) {
+        widget["widgetid"] = json!(id);
+    }
+    let mut expected = before.clone();
+    expected["pages"].as_array_mut()?.push(added_page);
+    Some((
+        json!({"dashboardid":target.dashboard_id(),"pages":payload_pages}),
+        expected,
+        PortableUpdateReadback::AppendedLinkedMixedPage {
+            page_count: payload_pages.len(),
+        },
+    ))
 }
 
 fn rename(

@@ -44,7 +44,7 @@ The first release prioritizes **global dashboards on Zabbix 8.0**. Existing 7.4 
 | Area | MVP result |
 |---|---|
 | Offline import | Normalize supported YAML/JSON/XML template exports into metric catalogs with explicit diagnostics. The 7.4 profile retains its existing checks. The 8.0 profile has been tested against synthetic files based on the official format. |
-| Typed offline drafts | A dashboard project or page project opens on another computer without Zabbix or internet access; `project/v2` stores one `dashboard|page` root, while multi-dashboard `project/v1` remains readable and requires explicit root selection for migration |
+| Typed offline drafts | A dashboard or page opens on another computer without Zabbix or internet access. `project/v3` preserves dashboard slideshow settings. `project/v2` remains readable, and migrating a multi-dashboard `project/v1` requires selecting a root. |
 | Authentication | API token or username/password where server policy permits `user.login`; no MFA bypasses. Credentials are stored in the OS credential store only if the user chooses to save them. |
 | Dashboard operations | CreateDashboard, SaveAsCopy, UpdateDashboard, AppendPage, AppendWidgets, CloneDashboard and ReplaceHost for global dashboards (full list in ADR-006) |
 | Initial widgets | Create modern Graph (`svggraph`) and Item value (`item`); other widget changes require separate proof |

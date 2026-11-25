@@ -5,6 +5,7 @@
   import PortablePublication from '../publication/PortablePublication.svelte';
   import { createCatalogClient, type OfflineDashboard, type OfflinePageSummary, type LibraryPageSummary } from './client';
   import { dashboardPagePath, draftPath, internalLinkPath } from '../shell/router';
+  import { durationText } from '../shell/format';
   import { choosePageSource } from './page-source-selection';
   import SensitivePreview from './SensitivePreview.svelte';
   import PortablePatternReview from './PortablePatternReview.svelte';
@@ -22,6 +23,11 @@
   const client = createCatalogClient();
   let opened = $state<OfflineDashboard | null>(untrack(() => initialDashboard));
   let name = $state(untrack(() => initialDashboard?.bundle.project.root.name ?? ''));
+  const displayPeriods = [10, 30, 60, 120, 600, 1800, 3600];
+  let autoStart = $state(untrack(() => initialDashboard?.bundle.project.root.rotation?.auto_start ?? true));
+  let displayPeriod = $state(untrack(() => initialDashboard?.bundle.project.root.rotation?.display_period ?? 30));
+  const rotationChanged = $derived(autoStart !== (opened?.bundle.project.root.rotation?.auto_start ?? true)
+    || displayPeriod !== (opened?.bundle.project.root.rotation?.display_period ?? 30));
   let existing = $state(untrack(() => (initialDashboard?.bundle.project.root.pages ?? []).map((page) => ({ id: page.id, name: page.name, widgets: page.widgets.length }))));
   let sources = $state<OfflinePageSummary[]>([]);
   let librarySources = $state<LibraryPageSummary[]>([]);
@@ -109,9 +115,10 @@
     failureCode = '';
     saved = false;
     try {
+      const rotation = { auto_start: autoStart, display_period: displayPeriod };
       const dashboard = opened
-        ? await client.updateDashboard(opened.local_id, opened.revision, name, existing.map((page) => page.id), append)
-        : await client.createDashboard(name, append);
+        ? await client.updateDashboard(opened.local_id, opened.revision, name, existing.map((page) => page.id), append, rotationChanged ? rotation : undefined)
+        : await client.createDashboard(name, append, rotation);
       if (!opened) {
         dirty = false;
         busy = false;
@@ -178,6 +185,17 @@
   {#if opened}<PortablePublication {i18n} draft={opened} enabled={!dirty && !busy} {active} {profile} />{/if}
   <label for="offline-dashboard-name">{i18n.t('offline_dashboard.name')}</label>
   <input id="offline-dashboard-name" maxlength="120" bind:value={name} oninput={() => { dirty = true; saved = false; }} disabled={busy || conflict} />
+
+  <label>
+    <input type="checkbox" bind:checked={autoStart} onchange={() => { dirty = true; saved = false; }} disabled={busy || conflict} />
+    {i18n.t('offline_dashboard.auto_start')}
+  </label>
+  <label for="offline-dashboard-period">{i18n.t('offline_dashboard.display_period')}</label>
+  <select id="offline-dashboard-period" bind:value={displayPeriod} onchange={() => { dirty = true; saved = false; }} disabled={busy || conflict}>
+    {#each displayPeriods as seconds (seconds)}
+      <option value={seconds}>{durationText(i18n, seconds)}</option>
+    {/each}
+  </select>
 
   {#if existing.length > 0}
     <h3>{i18n.t('offline_dashboard.pages')}</h3>

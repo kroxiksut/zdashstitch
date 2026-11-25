@@ -783,6 +783,8 @@ impl MessageId {
     pub const DRAFTS_PORTABLE_BINDINGS_STALE: Self = Self("drafts.portable.bindings.stale");
     pub const DRAFTS_PORTABLE_BINDINGS_UNAVAILABLE: Self = Self("drafts.portable.bindings.unavailable");
     pub const DRAFTS_PORTABLE_BLOCKER_BINDING_REQUIRED: Self = Self("drafts.portable.blocker.binding_required");
+    pub const DRAFTS_PORTABLE_BLOCKER_DASHBOARD_PERIOD_UNSUPPORTED: Self = Self("drafts.portable.blocker.dashboard_period_unsupported");
+    pub const DRAFTS_PORTABLE_BLOCKER_DASHBOARD_ROTATION_UNSUPPORTED: Self = Self("drafts.portable.blocker.dashboard_rotation_unsupported");
     pub const DRAFTS_PORTABLE_BLOCKER_FIELD_UNSUPPORTED: Self = Self("drafts.portable.blocker.field_unsupported");
     pub const DRAFTS_PORTABLE_BLOCKER_GRAPH_BINDING_REQUIRED: Self = Self("drafts.portable.blocker.graph_binding_required");
     pub const DRAFTS_PORTABLE_BLOCKER_HOST_BINDING_REQUIRED: Self = Self("drafts.portable.blocker.host_binding_required");
@@ -997,6 +999,7 @@ impl MessageId {
     pub const OBJECT_PAGE_WIDGET_COUNT: Self = Self("object.page.widget_count");
     pub const OFFLINE_BUILDER_ADD_GRAPH: Self = Self("offline_builder.add_graph");
     pub const OFFLINE_BUILDER_ADD_ITEM: Self = Self("offline_builder.add_item");
+    pub const OFFLINE_BUILDER_ADD_METRIC_SLOT: Self = Self("offline_builder.add_metric_slot");
     pub const OFFLINE_BUILDER_ADD_REPEAT: Self = Self("offline_builder.add_repeat");
     pub const OFFLINE_BUILDER_ADD_ROLE: Self = Self("offline_builder.add_role");
     pub const OFFLINE_BUILDER_APPLY_GRAPH: Self = Self("offline_builder.apply_graph");
@@ -1040,6 +1043,7 @@ impl MessageId {
     pub const OFFLINE_BUILDER_PROFILE_UNAVAILABLE: Self = Self("offline_builder.profile_unavailable");
     pub const OFFLINE_BUILDER_RELOAD: Self = Self("offline_builder.reload");
     pub const OFFLINE_BUILDER_REMOVE: Self = Self("offline_builder.remove");
+    pub const OFFLINE_BUILDER_REMOVE_METRIC_ROW: Self = Self("offline_builder.remove_metric_row");
     pub const OFFLINE_BUILDER_REMOVE_ROLE: Self = Self("offline_builder.remove_role");
     pub const OFFLINE_BUILDER_REPEATED: Self = Self("offline_builder.repeated");
     pub const OFFLINE_BUILDER_ROLE_ID: Self = Self("offline_builder.role_id");
@@ -1070,8 +1074,10 @@ impl MessageId {
     pub const OFFLINE_BUILDER_WIDGETS: Self = Self("offline_builder.widgets");
     pub const OFFLINE_DASHBOARD_ADD: Self = Self("offline_dashboard.add");
     pub const OFFLINE_DASHBOARD_ADD_PAGE: Self = Self("offline_dashboard.add_page");
+    pub const OFFLINE_DASHBOARD_AUTO_START: Self = Self("offline_dashboard.auto_start");
     pub const OFFLINE_DASHBOARD_BACK: Self = Self("offline_dashboard.back");
     pub const OFFLINE_DASHBOARD_CONFLICT: Self = Self("offline_dashboard.conflict");
+    pub const OFFLINE_DASHBOARD_DISPLAY_PERIOD: Self = Self("offline_dashboard.display_period");
     pub const OFFLINE_DASHBOARD_EXPORT: Self = Self("offline_dashboard.export");
     pub const OFFLINE_DASHBOARD_EXPORT_CAUTION: Self = Self("offline_dashboard.export_caution");
     pub const OFFLINE_DASHBOARD_EXPORT_FAILED: Self = Self("offline_dashboard.export_failed");
@@ -1565,6 +1571,7 @@ impl MessageId {
     pub const PUBLICATION_PORTABLE_CHECK_LINK: Self = Self("publication.portable.check_link");
     pub const PUBLICATION_PORTABLE_CHOOSE_TARGET: Self = Self("publication.portable.choose_target");
     pub const PUBLICATION_PORTABLE_CREATE_ANOTHER: Self = Self("publication.portable.create_another");
+    pub const PUBLICATION_PORTABLE_CREATE_ITEM_UNVERIFIED: Self = Self("publication.portable.create_item_unverified");
     pub const PUBLICATION_PORTABLE_CREATED: Self = Self("publication.portable.created");
     pub const PUBLICATION_PORTABLE_CURRENT: Self = Self("publication.portable.current");
     pub const PUBLICATION_PORTABLE_DIFF_ADD_FIELD: Self = Self("publication.portable.diff_add_field");
@@ -1583,6 +1590,7 @@ impl MessageId {
     pub const PUBLICATION_PORTABLE_LINK_PENDING: Self = Self("publication.portable.link_pending");
     pub const PUBLICATION_PORTABLE_LOCATION_X: Self = Self("publication.portable.location_x");
     pub const PUBLICATION_PORTABLE_LOCATION_Y: Self = Self("publication.portable.location_y");
+    pub const PUBLICATION_PORTABLE_MATERIALIZATION_UNSUPPORTED: Self = Self("publication.portable.materialization_unsupported");
     pub const PUBLICATION_PORTABLE_MISSING: Self = Self("publication.portable.missing");
     pub const PUBLICATION_PORTABLE_OTHER_SERVER: Self = Self("publication.portable.other_server");
     pub const PUBLICATION_PORTABLE_PAGE_POSITION: Self = Self("publication.portable.page_position");
@@ -1591,6 +1599,8 @@ impl MessageId {
     pub const PUBLICATION_PORTABLE_PREVIEW_SOURCE: Self = Self("publication.portable.preview_source");
     pub const PUBLICATION_PORTABLE_QUESTION_UPDATE: Self = Self("publication.portable.question_update");
     pub const PUBLICATION_PORTABLE_REQUIRE_CONNECTION: Self = Self("publication.portable.require_connection");
+    pub const PUBLICATION_PORTABLE_ROTATION_CREATE_UNVERIFIED: Self = Self("publication.portable.rotation_create_unverified");
+    pub const PUBLICATION_PORTABLE_ROTATION_UPDATE_UNVERIFIED: Self = Self("publication.portable.rotation_update_unverified");
     pub const PUBLICATION_PORTABLE_SELECT: Self = Self("publication.portable.select");
     pub const PUBLICATION_PORTABLE_SOURCE_PAGE: Self = Self("publication.portable.source_page");
     pub const PUBLICATION_PORTABLE_SOURCE_WIDGETS: Self = Self("publication.portable.source_widgets");
@@ -2927,6 +2937,8 @@ impl MessageId {
         Self::DRAFTS_PORTABLE_BINDINGS_STALE,
         Self::DRAFTS_PORTABLE_BINDINGS_UNAVAILABLE,
         Self::DRAFTS_PORTABLE_BLOCKER_BINDING_REQUIRED,
+        Self::DRAFTS_PORTABLE_BLOCKER_DASHBOARD_PERIOD_UNSUPPORTED,
+        Self::DRAFTS_PORTABLE_BLOCKER_DASHBOARD_ROTATION_UNSUPPORTED,
         Self::DRAFTS_PORTABLE_BLOCKER_FIELD_UNSUPPORTED,
         Self::DRAFTS_PORTABLE_BLOCKER_GRAPH_BINDING_REQUIRED,
         Self::DRAFTS_PORTABLE_BLOCKER_HOST_BINDING_REQUIRED,
@@ -3141,6 +3153,7 @@ impl MessageId {
         Self::OBJECT_PAGE_WIDGET_COUNT,
         Self::OFFLINE_BUILDER_ADD_GRAPH,
         Self::OFFLINE_BUILDER_ADD_ITEM,
+        Self::OFFLINE_BUILDER_ADD_METRIC_SLOT,
         Self::OFFLINE_BUILDER_ADD_REPEAT,
         Self::OFFLINE_BUILDER_ADD_ROLE,
         Self::OFFLINE_BUILDER_APPLY_GRAPH,
@@ -3184,6 +3197,7 @@ impl MessageId {
         Self::OFFLINE_BUILDER_PROFILE_UNAVAILABLE,
         Self::OFFLINE_BUILDER_RELOAD,
         Self::OFFLINE_BUILDER_REMOVE,
+        Self::OFFLINE_BUILDER_REMOVE_METRIC_ROW,
         Self::OFFLINE_BUILDER_REMOVE_ROLE,
         Self::OFFLINE_BUILDER_REPEATED,
         Self::OFFLINE_BUILDER_ROLE_ID,
@@ -3214,8 +3228,10 @@ impl MessageId {
         Self::OFFLINE_BUILDER_WIDGETS,
         Self::OFFLINE_DASHBOARD_ADD,
         Self::OFFLINE_DASHBOARD_ADD_PAGE,
+        Self::OFFLINE_DASHBOARD_AUTO_START,
         Self::OFFLINE_DASHBOARD_BACK,
         Self::OFFLINE_DASHBOARD_CONFLICT,
+        Self::OFFLINE_DASHBOARD_DISPLAY_PERIOD,
         Self::OFFLINE_DASHBOARD_EXPORT,
         Self::OFFLINE_DASHBOARD_EXPORT_CAUTION,
         Self::OFFLINE_DASHBOARD_EXPORT_FAILED,
@@ -3709,6 +3725,7 @@ impl MessageId {
         Self::PUBLICATION_PORTABLE_CHECK_LINK,
         Self::PUBLICATION_PORTABLE_CHOOSE_TARGET,
         Self::PUBLICATION_PORTABLE_CREATE_ANOTHER,
+        Self::PUBLICATION_PORTABLE_CREATE_ITEM_UNVERIFIED,
         Self::PUBLICATION_PORTABLE_CREATED,
         Self::PUBLICATION_PORTABLE_CURRENT,
         Self::PUBLICATION_PORTABLE_DIFF_ADD_FIELD,
@@ -3727,6 +3744,7 @@ impl MessageId {
         Self::PUBLICATION_PORTABLE_LINK_PENDING,
         Self::PUBLICATION_PORTABLE_LOCATION_X,
         Self::PUBLICATION_PORTABLE_LOCATION_Y,
+        Self::PUBLICATION_PORTABLE_MATERIALIZATION_UNSUPPORTED,
         Self::PUBLICATION_PORTABLE_MISSING,
         Self::PUBLICATION_PORTABLE_OTHER_SERVER,
         Self::PUBLICATION_PORTABLE_PAGE_POSITION,
@@ -3735,6 +3753,8 @@ impl MessageId {
         Self::PUBLICATION_PORTABLE_PREVIEW_SOURCE,
         Self::PUBLICATION_PORTABLE_QUESTION_UPDATE,
         Self::PUBLICATION_PORTABLE_REQUIRE_CONNECTION,
+        Self::PUBLICATION_PORTABLE_ROTATION_CREATE_UNVERIFIED,
+        Self::PUBLICATION_PORTABLE_ROTATION_UPDATE_UNVERIFIED,
         Self::PUBLICATION_PORTABLE_SELECT,
         Self::PUBLICATION_PORTABLE_SOURCE_PAGE,
         Self::PUBLICATION_PORTABLE_SOURCE_WIDGETS,

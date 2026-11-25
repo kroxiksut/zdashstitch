@@ -19,7 +19,7 @@ use zdashstitch_application::{
     reusable_widgets::{
         self, Extraction, ReusableAction, ReusableActionResult, ReusableHistoryAction,
     },
-    workcopy::{CopyBlueprintRequest, CopyStyleRequest},
+    workcopy::{BlueprintLldRequest, CopyBlueprintRequest, CopyStyleRequest},
 };
 use zdashstitch_core::formats::{MAX_FILE_BYTES, strict};
 
@@ -56,6 +56,10 @@ pub(super) fn routes() -> Router<LocalSecurity> {
             "/drafts/{id}/reusable-blueprint-hosts",
             post(copy_blueprint_hosts),
         )
+        .route(
+            "/drafts/{id}/reusable-blueprint-lld",
+            post(copy_blueprint_lld),
+        )
         .route("/library/offline-pages/{id}/reusable", post(page_action))
         .route(
             "/library/offline-pages/{id}/reusable-history",
@@ -77,6 +81,31 @@ pub(super) fn routes() -> Router<LocalSecurity> {
             "/library/offline-dashboards/{id}/pages/{page}/reusable-extract",
             post(extract_dashboard_page),
         )
+}
+
+async fn copy_blueprint_lld(
+    Extension(handle): Extension<DraftsHandle>,
+    Extension(connections): Extension<ConnectionsHandle>,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Result<Response, Failure> {
+    let input: BlueprintLldRequest = request(&body)?;
+    let runtime = tokio::runtime::Handle::current();
+    let result = blocking(move || {
+        let workcopies = handle.service()?;
+        let connection_id = workcopies.draft_connection_id(&id)?;
+        let service = connections
+            .service()
+            .ok_or_else(super::super::not_connected)?;
+        runtime.block_on(async {
+            let guard = service.lock().await;
+            super::super::ensure_active(&guard, &connection_id)?;
+            let reader = guard.reader().ok_or_else(super::super::not_connected)?;
+            Ok(workcopies.review_blueprint_lld(&id, reader, &input).await?)
+        })
+    })
+    .await;
+    Ok(respond(StatusCode::OK, result))
 }
 
 fn request<T: DeserializeOwned>(raw: &[u8]) -> Result<T, Failure> {

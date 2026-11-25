@@ -5,6 +5,71 @@ use zdashstitch_application::offline_pages::OfflinePageStore;
 use zdashstitch_core::formats::{CatalogReference, ProjectRoot, build_typed_package_bytes};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn portable_dashboard_rotation_is_preserved_by_conversion_and_local_edits() {
+    let source = json!({
+        "dashboardid":"90110", "name":"Synthetic dashboard", "userid":"3", "private":"1",
+        "display_period":"120", "auto_start":"0", "users":[], "userGroups":[],
+        "pages":[{"dashboard_pageid":"90331", "name":"Page", "display_period":"0", "widgets":[]}]
+    });
+    let app = App::start(Script {
+        snapshots: VecDeque::from([json!([source])]),
+        list: json!({"exact_8_0":true}),
+        methods: Vec::new(),
+    })
+    .await;
+    let connection = app.connect().await;
+    let (status, workcopy) = app
+        .call(
+            "POST",
+            &format!("/api/server/{connection}/dashboards/90110/import"),
+            Some(json!({"scope":"dashboard"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{workcopy}");
+    let workcopy_path = format!(
+        "/api/drafts/{}",
+        workcopy["local_id"].as_str().unwrap_or_default()
+    );
+    let before_methods = app.methods();
+    let (status, preview) = app
+        .call("GET", &format!("{workcopy_path}/portable-preview"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["ready"], true, "{preview}");
+    let (status, converted) = app
+        .call(
+            "POST",
+            &format!("{workcopy_path}/make-portable"),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{converted}");
+    let local_id = converted["local_id"].as_str().unwrap_or_default();
+    let local = format!("/api/library/offline-dashboards/{local_id}");
+    let (status, loaded) = app
+        .call("GET", &format!("/api/drafts/{local_id}"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{loaded}");
+    let draft = &loaded["dashboard"];
+    let project = &draft["bundle"]["project"];
+    let rotation = json!({"auto_start":false, "display_period":120});
+    assert_eq!(project["format"], "zdashstitch.project/v3");
+    assert_eq!(project["root"]["rotation"], rotation);
+    let (status, updated) = app.call("POST", &local, Some(json!({"expected_revision":draft["revision"], "name":"Renamed draft", "page_order":[project["root"]["pages"][0]["id"]], "append_page_ids":[]}))).await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["bundle"]["project"]["root"]["rotation"], rotation);
+    let changed = json!({"auto_start":true, "display_period":600});
+    let (status, updated) = app.call("POST", &local, Some(json!({"expected_revision":updated["revision"], "name":"Renamed draft", "page_order":[project["root"]["pages"][0]["id"]], "append_page_ids":[], "rotation":changed}))).await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["bundle"]["project"]["root"]["rotation"], changed);
+    assert_eq!(
+        app.methods(),
+        before_methods,
+        "conversion and draft edits are local-only"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn portable_source_addresses_and_host_confirmation_use_saved_revision() {
     let app = App::start(Script {
         list: json!({}),
@@ -140,7 +205,7 @@ async fn portable_8_0_composes_versioned_snapshot_local_and_file_pages() {
     unknown["widgets"][1]["fields"][1]["name"] = json!("vendor.unknown");
     let source = json!({
         "dashboardid":"70110","name":"Synthetic dashboard","userid":"3","private":"1",
-        "display_period":"30","auto_start":"1","users":[],"userGroups":[],
+        "display_period":"30","auto_start":"0","users":[],"userGroups":[],
         "pages":[page, unknown]
     });
     let app = App::start(Script {
@@ -162,6 +227,22 @@ async fn portable_8_0_composes_versioned_snapshot_local_and_file_pages() {
     let draft_path = format!("/api/drafts/{id}");
     let (_, before) = app.call("GET", &draft_path, None).await;
     let before_methods = app.methods();
+    let (status, preview) = app
+        .call("GET", &format!("{draft_path}/portable-preview"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["ready"], false);
+    let field_blocker = "portable_conversion_field_unsupported";
+    assert_eq!(preview["blocker"], field_blocker);
+    let (status, rejected) = app
+        .call(
+            "POST",
+            &format!("{draft_path}/make-portable"),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{rejected}");
+    assert_eq!(rejected["code"], field_blocker);
     let library_path = format!("/api/library/pages/from-workcopy/{id}/pages");
     let (status, blocked) = app
         .call("POST", &format!("{library_path}/70332"), Some(json!({})))
@@ -323,4 +404,34 @@ async fn portable_8_0_composes_versioned_snapshot_local_and_file_pages() {
             .map(|stored| stored.bundle),
         Some(library_page.bundle)
     );
+
+    app.script
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .list["exact_8_0"] = json!(true);
+    let publication_connection = app.connect().await;
+    let connection_service = app
+        .connections
+        .service()
+        .unwrap_or_else(|| panic!("connections"));
+    connection_service
+        .lock()
+        .await
+        .enable_writes(&publication_connection, true)
+        .unwrap_or_else(|err| panic!("enable writes: {err}"));
+    let before_methods = app.methods();
+    let (status, blocked) = app
+        .call(
+            "POST",
+            &format!("/api/drafts/{dashboard_id}/portable-publication/plan"),
+            Some(json!({
+                "connection_id": publication_connection,
+                "revision": assembled["revision"],
+                "name": "Synthetic mixed panel"
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{blocked}");
+    assert_eq!(blocked["code"], "portable_create_item_unverified");
+    assert_eq!(app.methods(), before_methods);
 }

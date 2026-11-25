@@ -242,6 +242,12 @@ fn workcopy_status(code: &str) -> StatusCode {
         | "portable_conversion_reference_required"
         | "portable_conversion_widget_unsupported"
         | "portable_conversion_field_unsupported"
+        | "portable_conversion_dashboard_rotation_unsupported"
+        | "portable_conversion_dashboard_period_unsupported"
+        | "portable_dashboard_rotation_create_unverified"
+        | "portable_dashboard_rotation_update_unverified"
+        | "portable_create_item_unverified"
+        | "portable_materialization_unsupported"
         | "portable_conversion_unsupported_data"
         | "portable_conversion_scope_unsupported" => StatusCode::CONFLICT,
         "snapshot_delete_blocked" | "snapshot_references_unknown" | "snapshot_scope_mismatch" => {

@@ -1132,8 +1132,11 @@ mod tests {
     use zdashstitch_core::formats::{Role, from_yaml_str, load_typed_project_file};
 
     fn fixture() -> TypedPortableBundle {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/page-v2.yaml");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .unwrap_or_else(|| panic!("workspace"))
+            .join("examples/page-v2.yaml");
         load_typed_project_file(&path).unwrap_or_else(|error| panic!("{error}"))
     }
 
@@ -1326,7 +1329,10 @@ mod tests {
         let directory = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
         let root = directory.path().to_owned();
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../examples/dashboard-v2.yaml");
+            .ancestors()
+            .nth(2)
+            .unwrap_or_else(|| panic!("workspace"))
+            .join("examples/dashboard-v2.yaml");
         let mut bundle = load_typed_project_file(&path).unwrap_or_else(|error| panic!("{error}"));
         let ProjectRoot::Dashboard(data) = &mut bundle.project.root else {
             panic!("dashboard")

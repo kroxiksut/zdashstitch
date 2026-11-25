@@ -761,6 +761,8 @@ enum PlanPreviewBody {
         target_name: String,
         private: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
+        rotation: Option<zdashstitch_core::formats::DashboardRotation>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         access: Option<DashboardAccessState>,
         page_count: usize,
         widget_count: usize,
@@ -812,6 +814,7 @@ impl From<&CreatePlanPreview> for PlanPreviewBody {
                 created_at: rfc3339_utc_ms(preview.created_at_ms),
                 target_name: preview.target_name.clone(),
                 private: preview.private,
+                rotation: preview.rotation,
                 access: preview.access.clone(),
                 page_count: preview.page_count,
                 widget_count: preview.widget_count,

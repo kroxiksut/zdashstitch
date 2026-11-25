@@ -486,6 +486,14 @@
     "message": "Choose a slot",
     "placeholders": {}
   },
+  "offline_builder.add_metric_slot": {
+    "message": "Add graph row for another slot",
+    "placeholders": {}
+  },
+  "offline_builder.remove_metric_row": {
+    "message": "Remove this metric row",
+    "placeholders": {}
+  },
   "offline_builder.add_repeat": {
     "message": "Add item value for each host",
     "placeholders": {}

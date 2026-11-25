@@ -42,6 +42,7 @@ export interface ReusableBlueprint extends ReusableCommon {
   blueprint_id: string;
   widget_type: ReusableWidgetType;
   parameters: { roles: BlueprintRole[]; metrics: BlueprintMetric[] };
+  fields: Array<{ name: string; field_type: number; value: { kind: string; metric?: string; role?: string; selection?: string; slot_id?: string } }>;
 }
 export type ReusableAsset = { kind: 'style_profile'; document: ReusableStyle }
   | { kind: 'widget_blueprint'; document: ReusableBlueprint };
@@ -66,12 +67,14 @@ export interface CopyStyleState {
 export interface CopyStyleRequest { expected_revision: number; profile_id: string; profile_revision: number; page: number; widgets?: number[] }
 export interface CopyStyleChange { page: number; widget: number; field: string; before: string; after: string }
 export interface CopyStylePreview { revision: number; skipped: number; changes: CopyStyleChange[] }
-export type CopyBlueprintMetric = { catalog_id: string; version: number; metric_id: string };
+export type CopyBlueprintMetric = { catalog_id: string; version: number; metric_id: string; itemid?: string };
 export interface CopyBlueprintRequest {
   expected_revision: number; blueprint_id: string; blueprint_revision: number; page_id: string;
   rebind_widget?: string;
   roles: Record<string, { host: string | null; slots: Record<string, string | null> }>;
   metrics: Record<string, CopyBlueprintMetric | null>;
+  patterns?: Record<string, string>;
+  acknowledge_outside?: boolean;
   x: number; y: number;
 }
 export interface CopyBlueprintPreview {
@@ -79,6 +82,7 @@ export interface CopyBlueprintPreview {
   widget: { id: string; name: string; x: number; y: number; width: number; height: number };
   unresolved: string[];
   fingerprint: string;
+  pattern_matches?: Array<{ hostid: string; host_name: string; itemid: string; item_name: string; selected: boolean }>;
 }
 export interface CopyBlueprintState {
   revision: number;
@@ -197,6 +201,8 @@ export interface CatalogDeletionPreview {
   used_by: string[];
 }
 
+export interface DashboardRotation { auto_start: boolean; display_period: number }
+
 export interface OfflineDashboard {
   local_id: string;
   revision: number;
@@ -206,7 +212,7 @@ export interface OfflineDashboard {
       kind: 'dashboard';
       roles: Record<string, PageRole>;
       catalogs: Array<{ id: string; file: string }>;
-      root: { id: string; name: string; pages: Array<{ id: string; name: string; widgets: PortablePageWidget[] }> };
+      root: { id: string; name: string; rotation?: DashboardRotation; pages: Array<{ id: string; name: string; widgets: PortablePageWidget[] }> };
     };
   };
 }
@@ -285,6 +291,8 @@ export function createCatalogClient(fetcher: typeof fetch = (...args) => fetch(.
     copyBlueprintHosts: (id: string, search: string) =>
       request<{ hosts: Array<{ hostid: string; name: string }>; truncated: boolean }>(
         `/api/drafts/${encodeURIComponent(id)}/reusable-blueprint-hosts`, 'POST', { search }),
+    copyBlueprintLld: (id: string, input: { revision: number; hostid: string; catalog_id: string; version: number; metric_id: string }) =>
+      request<Array<{ itemid: string; name: string; key: string }>>(`/api/drafts/${encodeURIComponent(id)}/reusable-blueprint-lld`, 'POST', input),
     copyStyle: (id: string, action: CopyStyleRequest, apply: boolean) =>
       request<CopyStylePreview>(`/api/drafts/${encodeURIComponent(id)}/reusable-style`, 'POST', { action, apply }),
     undoCopyStyle: (id: string, expected_revision: number) =>
@@ -343,8 +351,8 @@ export function createCatalogClient(fetcher: typeof fetch = (...args) => fetch(.
     dashboards: () => request<Array<{ local_id: string; name: string; pages: number; widgets: number }>>(`${base}/offline-dashboards`),
     dashboard: (id: string) => request<OfflineDashboard>(`${base}/offline-dashboards/${encodeURIComponent(id)}`),
     dashboardPage: (id: string, pageId: string) => request<OfflinePage>(`${base}/offline-dashboards/${encodeURIComponent(id)}/pages/${encodeURIComponent(pageId)}`),
-    createDashboard: (name: string, page_ids: string[]) => request<OfflineDashboard>(`${base}/offline-dashboards`, 'POST', { name, page_ids }),
-    updateDashboard: (id: string, expected_revision: number, name: string, page_order: string[], append_page_ids: string[]) => request<OfflineDashboard>(`${base}/offline-dashboards/${encodeURIComponent(id)}`, 'POST', { expected_revision, name, page_order, append_page_ids }),
+    createDashboard: (name: string, page_ids: string[], rotation?: DashboardRotation) => request<OfflineDashboard>(`${base}/offline-dashboards`, 'POST', { name, page_ids, rotation }),
+    updateDashboard: (id: string, expected_revision: number, name: string, page_order: string[], append_page_ids: string[], rotation?: DashboardRotation) => request<OfflineDashboard>(`${base}/offline-dashboards/${encodeURIComponent(id)}`, 'POST', { expected_revision, name, page_order, append_page_ids, rotation }),
     prepareDashboardExport: (id: string, revision?: number) => request<PackageDownload>(`${base}/offline-dashboards/${encodeURIComponent(id)}/export`, 'POST', { expected_revision: revision }),
     createExportJob: () => request<{ id: string }>(`${base}/export-jobs`, 'POST', {}),
     exportJobStatus: (id: string) => request<{ phase: 'created' | 'choosing' | 'preparing' | 'scanning' | 'transforming' | 'validating' | 'packaging' | 'verifying' | 'writing' | 'committing' | 'done' | 'failed' | 'cancelled'; cancellable: boolean }>(`${base}/export-jobs/${encodeURIComponent(id)}`),

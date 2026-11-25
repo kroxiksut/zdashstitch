@@ -9,11 +9,11 @@ use std::{
 use serde::Deserialize;
 use tempfile::tempdir;
 use zdashstitch_core::formats::{
-    LegacyRootSelection, MAX_ARCHIVE_ENTRIES, MAX_FILE_BYTES, MetricCatalog, ProjectRoot,
-    build_package_bytes, build_typed_package_bytes, build_typed_yaml_bytes, from_yaml_str,
-    load_project_file, load_typed_project_file, package_entry_hashes, read_package,
-    read_package_bytes, read_typed_package, read_typed_package_bytes, write_package,
-    write_typed_package,
+    DashboardRotation, LegacyRootSelection, MAX_ARCHIVE_ENTRIES, MAX_FILE_BYTES, MetricCatalog,
+    ProjectRoot, TypedProject, TypedProjectFormat, build_package_bytes, build_typed_package_bytes,
+    build_typed_yaml_bytes, from_yaml_str, load_project_file, load_typed_project_file,
+    package_entry_hashes, read_package, read_package_bytes, read_typed_package,
+    read_typed_package_bytes, write_package, write_typed_package,
 };
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
@@ -23,6 +23,67 @@ fn root() -> PathBuf {
         .nth(2)
         .unwrap_or_else(|| panic!("core crate must be nested under the workspace root"))
         .to_path_buf()
+}
+
+#[test]
+fn dashboard_rotation_is_versioned_and_survives_yaml_and_zip() {
+    let fixture = root().join("examples/dashboard-v3.yaml");
+    let source = load_typed_project_file(&fixture).unwrap_or_else(|error| panic!("v3: {error}"));
+    let ProjectRoot::Dashboard(root) = &source.project.root else {
+        panic!("dashboard root")
+    };
+    assert_eq!(source.project.format, TypedProjectFormat::V3);
+    assert_eq!(
+        root.rotation,
+        Some(DashboardRotation {
+            auto_start: false,
+            display_period: 120
+        })
+    );
+    for auto_start in [false, true] {
+        let mut bundle = source.clone();
+        let ProjectRoot::Dashboard(dashboard) = &mut bundle.project.root else {
+            panic!("dashboard root")
+        };
+        dashboard.rotation = Some(DashboardRotation {
+            auto_start,
+            display_period: 120,
+        });
+        let yaml = build_typed_yaml_bytes(&bundle).unwrap_or_else(|error| panic!("yaml: {error}"));
+        let parsed = from_yaml_str::<TypedProject>(std::str::from_utf8(&yaml).unwrap_or_default());
+        assert_eq!(parsed.ok().as_ref(), Some(&bundle.project));
+        let zip = build_typed_package_bytes(&bundle).unwrap_or_else(|error| panic!("zip: {error}"));
+        assert_eq!(read_typed_package_bytes(&zip).ok(), Some(bundle.clone()));
+        assert_eq!(
+            read_package_bytes(&zip).err().map(|error| error.code()),
+            Some("project_format")
+        );
+        bundle.project.format = TypedProjectFormat::V2;
+        assert_eq!(
+            build_typed_package_bytes(&bundle)
+                .err()
+                .map(|error| error.code()),
+            Some("dashboard_rotation")
+        );
+    }
+    let yaml = fs::read_to_string(fixture)
+        .unwrap_or_else(|error| panic!("read example: {error}"))
+        .replace("\r\n", "\n");
+    for broken in [
+        yaml.replace("auto_start: false", "auto_start: 'false'"),
+        yaml.replace("display_period: 120", "display_period: 121"),
+        yaml.replace("display_period: 120", "display_period: 120.0"),
+        yaml.replace(
+            "rotation:\n    auto_start: false\n    display_period: 120",
+            "rotation: null",
+        ),
+        yaml.replace(
+            "  rotation:\n    auto_start: false\n    display_period: 120\n",
+            "",
+        ),
+    ] {
+        assert!(from_yaml_str::<TypedProject>(&broken).is_err());
+    }
 }
 
 #[test]

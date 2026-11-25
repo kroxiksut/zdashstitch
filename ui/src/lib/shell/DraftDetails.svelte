@@ -371,7 +371,7 @@
       {:else}
         <ul class="blocker-list">
           {#each [...new Set([...(pagePreview.blocker ? [pagePreview.blocker] : []), ...pagePreview.blockers])] as blocker (blocker)}
-            <li>{resolveText(i18n, portableBlockerMessages[blocker] ?? { id: 'errors.connection.unknown', params: { code: blocker } })}</li>
+            <li>{resolveText(i18n, portableBlockerMessages[blocker] ?? workcopyCodeText(blocker))}</li>
           {/each}
         </ul>
       {/if}
@@ -422,13 +422,13 @@
     {:else}
       <ul class="blocker-list">
         {#each [...new Set([...(portablePreview.blocker ? [portablePreview.blocker] : []), ...portablePreview.blockers])] as blocker (blocker)}
-          <li>{resolveText(i18n, portableBlockerMessages[blocker] ?? { id: 'errors.connection.unknown', params: { code: blocker } })}</li>
+          <li>{resolveText(i18n, portableBlockerMessages[blocker] ?? workcopyCodeText(blocker))}</li>
         {/each}
         {#if portablePreview.blocker === null && portablePreview.blockers.length === 0}
           <li>{resolveText(i18n, { id: 'errors.connection.unknown', params: { code: 'portable_conversion_blocked' } })}</li>
         {/if}
       </ul>
-      {#if (portablePreview.inventory.item_fields > 0 || portablePreview.inventory.host_fields > 0 || portablePreview.inventory.graph_fields > 0 || portablePreview.inventory.host_pattern_fields > 0 || portablePreview.inventory.item_pattern_fields > 0) && portable?.bindingSetup && portable.createWithBindings}
+      {#if portablePreview.blocker !== 'portable_conversion_dashboard_rotation_unsupported' && portablePreview.blocker !== 'portable_conversion_dashboard_period_unsupported' && (portablePreview.inventory.item_fields > 0 || portablePreview.inventory.host_fields > 0 || portablePreview.inventory.graph_fields > 0 || portablePreview.inventory.host_pattern_fields > 0 || portablePreview.inventory.item_pattern_fields > 0) && portable?.bindingSetup && portable.createWithBindings}
         <Button {i18n} label={{ id: 'drafts.portable.bindings.open' }} disabled={portableBusy !== null} onclick={() => void loadBindings()} />
         {#if bindingSetup}
           <p>{i18n.t('drafts.portable.bindings.help')}</p>

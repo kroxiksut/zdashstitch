@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{Value, json};
+use zdashstitch_core::formats::DashboardRotation;
 
 use super::{
     CreateRejection, CreateRejectionCode, CreateRequirements, ReadWriteGateway,
@@ -15,6 +16,16 @@ use crate::{ReadMethod, ReadOnlyGateway, is_zabbix_id};
 pub(crate) mod patterns;
 
 pub(super) const CONTRACT: &str = "create_portable_graph_8_0_0";
+const GRAPH_AND_ITEM_CONTRACT: &str = "create_portable_graph_and_item_8_0_0";
+const PATTERN_GRAPH_AND_ITEM_CONTRACT: &str = "create_portable_pattern_graph_and_item_8_0_0";
+const GRAPH_AND_LLD_ITEM_CONTRACT: &str = "create_portable_graph_and_lld_item_8_0_0";
+const INDEPENDENT_ROLE_PAIRS_CONTRACT: &str = "create_portable_independent_role_pairs_8_0_0";
+const GRAPH_AND_ITEMS_COMPOSITION_CONTRACT: &str =
+    "create_portable_graph_and_items_composition_8_0_0";
+const GRAPH_AND_ITEMS_DETAIL_CONTRACT: &str = "create_portable_graph_and_items_detail_8_0_0";
+pub(super) const HOST_EXPANSION_CONTRACT: &str = "expand_portable_graph_and_items_hosts_8_0_0";
+pub(super) const LINKED_ITEM_APPEND_CONTRACT: &str = "append_item_to_linked_mixed_page_8_0_0";
+const ROTATION_CONTRACT: &str = "create_portable_graph_dashboard_rotation_8_0_0";
 pub const MAX_PORTABLE_GRAPH_PAGES: usize = 50;
 
 pub(super) const fn exact_version(version: &ZabbixVersion) -> bool {
@@ -47,10 +58,11 @@ impl GraphCreateRole {
 pub(super) struct ScopedGraphCreate {
     evidence: Vec<GraphEvidence>,
     widget_count: usize,
+    pub(super) nondefault_rotation: bool,
     attempted: AtomicBool,
 }
 
-struct GraphEvidence {
+pub(super) struct GraphEvidence {
     sources: GraphSources,
     inputs: GraphInputs,
 }
@@ -134,8 +146,7 @@ impl ScopedGraphCreate {
 
     pub(super) async fn recheck(&self, client: &ReadWriteGateway) -> bool {
         for evidence in &self.evidence {
-            if !matches!(evidence.sources.read_inputs(client).await, Ok(Some(inputs)) if inputs == evidence.inputs)
-            {
+            if !evidence.recheck(client).await {
                 return false;
             }
         }
@@ -143,11 +154,341 @@ impl ScopedGraphCreate {
     }
 
     pub(super) fn contract(&self) -> &'static str {
-        if self.widget_count == 1 {
+        if self.nondefault_rotation {
+            ROTATION_CONTRACT
+        } else if self.is_graph_and_lld_item() {
+            GRAPH_AND_LLD_ITEM_CONTRACT
+        } else if self.widget_count == 1
+            || self.is_graph_and_item()
+            || self.is_pattern_graph_and_item()
+            || self.is_graph_and_items_composition()
+            || self.is_host_expansion()
+            || self.is_linked_item_append()
+            || self.is_independent_role_pairs()
+        {
             self.evidence[0].sources.contract()
         } else {
             "create_portable_graph_composition_8_0_0"
         }
+    }
+
+    pub(super) fn is_graph_and_item(&self) -> bool {
+        matches!(self.evidence.as_slice(), [evidence]
+            if matches!((&evidence.sources, &evidence.inputs),
+                (GraphSources::GraphAndItem { .. }, GraphInputs::Explicit(inputs))
+                    if inputs.discovered_origins.is_empty()))
+    }
+
+    pub(super) fn is_pattern_graph_and_item(&self) -> bool {
+        matches!(self.evidence.as_slice(), [evidence]
+            if matches!(evidence.sources, GraphSources::PatternGraphAndItem { .. }))
+    }
+
+    pub(super) fn is_graph_and_lld_item(&self) -> bool {
+        matches!(self.evidence.as_slice(), [evidence]
+            if matches!((&evidence.sources, &evidence.inputs),
+                (GraphSources::GraphAndItem { .. }, GraphInputs::Explicit(inputs))
+                    if inputs.discovered_origins.len() == 1))
+    }
+
+    pub(super) fn is_special_mixed_pair(&self) -> bool {
+        self.is_pattern_graph_and_item() || self.is_graph_and_lld_item()
+    }
+
+    pub(super) fn is_graph_and_items_composition(&self) -> bool {
+        self.composition_has_details_item().is_some()
+    }
+
+    pub(super) fn is_host_expansion(&self) -> bool {
+        matches!(self.evidence.as_slice(), [evidence]
+            if matches!(evidence.sources, GraphSources::ExpandedGraphAndItems { .. }))
+    }
+
+    pub(super) fn is_linked_item_append(&self) -> bool {
+        matches!(self.evidence.as_slice(), [evidence]
+            if matches!(evidence.sources, GraphSources::LinkedItemAppend { .. }))
+    }
+
+    pub(super) fn is_update_only(&self) -> bool {
+        self.is_host_expansion() || self.is_linked_item_append()
+    }
+
+    pub(super) fn is_independent_role_pairs(&self) -> bool {
+        matches!(self.evidence.as_slice(), [evidence]
+            if matches!(evidence.sources, GraphSources::IndependentRolePairs(_)))
+    }
+
+    pub(super) async fn verify_independent_role_replacement(
+        &self,
+        client: &ReadWriteGateway,
+        before: &Value,
+    ) -> Option<GraphEvidence> {
+        let [evidence] = self.evidence.as_slice() else {
+            return None;
+        };
+        let (
+            GraphSources::IndependentRolePairs(wanted),
+            GraphInputs::IndependentRolePairs(new, expected_roots),
+        ) = (&evidence.sources, &evidence.inputs)
+        else {
+            return None;
+        };
+        let GraphSources::IndependentRolePairs(old) =
+            independent_role_sources(before, &split_graph_documents(before)?, true)?
+        else {
+            return None;
+        };
+        let page = replaced_independent_role(&old, wanted)?;
+        let replaced_item = old[page][0].clone();
+        let sources = GraphSources::IndependentRolePairPredecessor {
+            pages: old,
+            replaced_item: replaced_item.clone(),
+        };
+        let inputs = sources.read_inputs(client).await.ok().flatten()?;
+        let GraphInputs::IndependentRolePairs(old_inputs, roots) = &inputs else {
+            return None;
+        };
+        let source = item_row(old_inputs, &replaced_item)?;
+        let target = item_row(new, &wanted[page][0])?;
+        (roots == expected_roots
+            && old_inputs.roleid == new.roleid
+            && source["hostid"] != target["hostid"]
+            && same_item_definition(source, target)?)
+        .then_some(GraphEvidence { sources, inputs })
+    }
+
+    pub(super) async fn verify_expansion_base(
+        &self,
+        client: &ReadWriteGateway,
+        before: &Value,
+    ) -> Option<GraphEvidence> {
+        let [evidence] = self.evidence.as_slice() else {
+            return None;
+        };
+        let sources = mixed_composition_readback_sources(before)?;
+        let GraphSources::GraphAndItemsComposition {
+            graphs: old_graphs,
+            items: old_items,
+            details_item: None,
+        } = &sources
+        else {
+            return None;
+        };
+        let GraphSources::ExpandedGraphAndItems { graphs, items } = &evidence.sources else {
+            return None;
+        };
+        if !old_graphs
+            .iter()
+            .zip(graphs)
+            .all(|(old, new)| old[..] == new[..2])
+            || !old_items.iter().all(|item| items[..2].contains(item))
+        {
+            return None;
+        }
+        let inputs = sources.read_inputs(client).await.ok()??;
+        let (GraphInputs::Explicit(old), GraphInputs::Explicit(new)) = (&inputs, &evidence.inputs)
+        else {
+            return None;
+        };
+        (old.roleid == new.roleid
+            && old.hosts.iter().all(|host| new.hosts.contains(host))
+            && old.items.iter().all(|item| new.items.contains(item)))
+        .then_some(GraphEvidence { sources, inputs })
+    }
+
+    pub(super) fn composition_has_details_item(&self) -> Option<bool> {
+        let [evidence] = self.evidence.as_slice() else {
+            return None;
+        };
+        let GraphSources::GraphAndItemsComposition { details_item, .. } = &evidence.sources else {
+            return None;
+        };
+        Some(details_item.is_some())
+    }
+
+    pub(super) fn same_mixed_sources(&self, raw: &Value) -> bool {
+        matches!(self.evidence.as_slice(), [evidence]
+            if mixed_readback_sources(raw).as_ref() == Some(&evidence.sources))
+    }
+
+    pub(super) fn same_mixed_pair_evidence(&self, other: &Self) -> bool {
+        matches!((self.evidence.as_slice(), other.evidence.as_slice()), ([left], [right])
+            if matches!(left.sources, GraphSources::GraphAndItem { .. })
+                && left.sources == right.sources && left.inputs == right.inputs)
+    }
+
+    pub(super) fn same_mixed_composition_sources(&self, raw: &Value) -> bool {
+        let [evidence] = self.evidence.as_slice() else {
+            return false;
+        };
+        let GraphSources::GraphAndItemsComposition {
+            graphs: after,
+            items: new_items,
+            details_item: new_details_item,
+        } = &evidence.sources
+        else {
+            return false;
+        };
+        matches!(mixed_composition_readback_sources(raw),
+            Some(GraphSources::GraphAndItemsComposition { graphs, items, details_item })
+                if graphs == *after && details_item == *new_details_item
+                    && items.iter().all(|item| new_items.contains(item)))
+    }
+
+    pub(super) async fn verify_mixed_replacement(
+        &self,
+        client: &ReadWriteGateway,
+        raw: &Value,
+    ) -> Option<GraphEvidence> {
+        let [evidence] = self.evidence.as_slice() else {
+            return None;
+        };
+        let sources = mixed_readback_sources(raw)?;
+        let GraphSources::GraphAndItem {
+            graph: before,
+            item: old_item,
+        } = &sources
+        else {
+            return None;
+        };
+        let GraphSources::GraphAndItem {
+            graph: after,
+            item: new_item,
+        } = &evidence.sources
+        else {
+            return None;
+        };
+        if before[0] != after[0] || before[1] == after[1] || old_item == new_item {
+            return None;
+        }
+        let inputs = sources.read_inputs(client).await.ok()??;
+        let (GraphInputs::Explicit(old_inputs), GraphInputs::Explicit(new_inputs)) =
+            (&inputs, &evidence.inputs)
+        else {
+            return None;
+        };
+        (inputs.role_id() == evidence.inputs.role_id()
+            && old_inputs.discovered_origins.is_empty()
+            && item_host(old_inputs, &before[1])? == item_host(new_inputs, &after[1])?
+            && item_host(old_inputs, old_item)? == item_host(new_inputs, new_item)?)
+        .then_some(GraphEvidence { sources, inputs })
+    }
+
+    pub(super) async fn verify_lld_item_replacement(
+        &self,
+        client: &ReadWriteGateway,
+        raw: &Value,
+    ) -> Option<GraphEvidence> {
+        let [evidence] = self.evidence.as_slice() else {
+            return None;
+        };
+        let sources = mixed_readback_sources(raw)?;
+        let GraphSources::GraphAndItem {
+            graph: before,
+            item: old_id,
+        } = &sources
+        else {
+            return None;
+        };
+        let (
+            GraphSources::GraphAndItem {
+                graph: after,
+                item: new_id,
+            },
+            GraphInputs::Explicit(new),
+        ) = (&evidence.sources, &evidence.inputs)
+        else {
+            return None;
+        };
+        if before != after || old_id == new_id {
+            return None;
+        }
+        let inputs = sources.read_inputs(client).await.ok()??;
+        let GraphInputs::Explicit(old) = &inputs else {
+            return None;
+        };
+        let old_item = item_row(old, old_id)?;
+        let new_item = item_row(new, new_id)?;
+        (old.roleid == new.roleid
+            && old.discovered_origins.len() == 1
+            && old.discovered_origins == new.discovered_origins
+            && old_item["hostid"] == new_item["hostid"]
+            && ["parent_itemid", "key_", "status"].iter().all(|field| {
+                old_item["discoveryData"][*field] == new_item["discoveryData"][*field]
+            })
+            && old_item["value_type"] == new_item["value_type"]
+            && old_item["units"] == new_item["units"])
+            .then_some(GraphEvidence { sources, inputs })
+    }
+
+    pub(super) async fn verify_mixed_composition_replacement(
+        &self,
+        client: &ReadWriteGateway,
+        before: &Value,
+        after: &Value,
+    ) -> Option<GraphEvidence> {
+        let [evidence] = self.evidence.as_slice() else {
+            return None;
+        };
+        let sources = mixed_composition_readback_sources(before)?;
+        let GraphSources::GraphAndItemsComposition { details_item, .. } = &sources else {
+            return None;
+        };
+        if self.composition_has_details_item() != Some(details_item.is_some()) {
+            return None;
+        }
+        let inputs = sources.read_inputs(client).await.ok()??;
+        let (GraphInputs::Explicit(old_inputs), GraphInputs::Explicit(new_inputs)) =
+            (&inputs, &evidence.inputs)
+        else {
+            return None;
+        };
+        if inputs.role_id() != evidence.inputs.role_id() {
+            return None;
+        }
+        let mut changes = Vec::new();
+        for (old_page, new_page) in before["pages"]
+            .as_array()?
+            .iter()
+            .zip(after["pages"].as_array()?)
+        {
+            for (old, new) in old_page["widgets"]
+                .as_array()?
+                .iter()
+                .zip(new_page["widgets"].as_array()?)
+            {
+                if old["widgetid"] != new["widgetid"] {
+                    return None;
+                }
+                for &field in composition_reference_fields(old["type"].as_str()?)? {
+                    let old_id = field_value(old["fields"].as_array()?, field, 4)?.as_str()?;
+                    let new_id = field_value(new["fields"].as_array()?, field, 4)?.as_str()?;
+                    let old_item = item_row(old_inputs, old_id)?;
+                    let new_item = item_row(new_inputs, new_id)?;
+                    let from_host = old_item["hostid"].as_str()?;
+                    let to_host = new_item["hostid"].as_str()?;
+                    if from_host != to_host
+                        && (old_id == new_id || !same_item_definition(old_item, new_item)?)
+                    {
+                        return None;
+                    }
+                    if old_id != new_id {
+                        changes.push(CompositionReferenceChange {
+                            field,
+                            from_host,
+                            to_host,
+                        });
+                    }
+                }
+            }
+        }
+        composition_reference_changes_allowed(
+            &changes,
+            &old_inputs.items,
+            &old_inputs.hosts,
+            &new_inputs.hosts,
+        )
+        .then_some(GraphEvidence { sources, inputs })
     }
 
     pub(super) fn reserve_send(&self) -> bool {
@@ -157,9 +498,105 @@ impl ScopedGraphCreate {
     }
 }
 
+impl GraphEvidence {
+    pub(super) async fn recheck(&self, client: &ReadWriteGateway) -> bool {
+        matches!(self.sources.read_inputs(client).await, Ok(Some(inputs)) if inputs == self.inputs)
+    }
+}
+
+fn item_host<'a>(inputs: &'a Inputs, id: &str) -> Option<&'a str> {
+    item_row(inputs, id)?["hostid"].as_str()
+}
+
+fn item_row<'a>(inputs: &'a Inputs, id: &str) -> Option<&'a Value> {
+    inputs.items.iter().find(|row| row["itemid"] == id)
+}
+
+fn same_item_definition(old: &Value, new: &Value) -> Option<bool> {
+    Some(
+        old["key_"].as_str()? == new["key_"].as_str()?
+            && uint(&old["value_type"])? == uint(&new["value_type"])?
+            && old["units"].as_str()? == new["units"].as_str()?,
+    )
+}
+
+struct CompositionReferenceChange<'a> {
+    field: &'static str,
+    from_host: &'a str,
+    to_host: &'a str,
+}
+
+fn composition_reference_changes_allowed(
+    changes: &[CompositionReferenceChange<'_>],
+    old_items: &[Value],
+    old_hosts: &[Value],
+    new_hosts: &[Value],
+) -> bool {
+    let transition = changes
+        .iter()
+        .find(|change| change.from_host != change.to_host);
+    let Some(transition) = transition else {
+        return !changes.is_empty()
+            && changes
+                .iter()
+                .all(|change| matches!(change.field, "ds.0.itemids.1" | "itemid.0"));
+    };
+    let affected = old_items
+        .iter()
+        .filter(|row| row["hostid"] == transition.from_host)
+        .count();
+    matches!(affected, 3 | 4)
+        && changes.len() == affected
+        && changes
+            .iter()
+            .filter(|change| change.field == "itemid.0")
+            .count()
+            == affected - 2
+        && changes
+            .iter()
+            .filter(|change| matches!(change.field, "ds.0.itemids.0" | "ds.0.itemids.1"))
+            .count()
+            == 2
+        && changes.iter().all(|change| {
+            change.from_host == transition.from_host && change.to_host == transition.to_host
+        })
+        && !old_hosts
+            .iter()
+            .any(|host| host["hostid"] == transition.to_host)
+        && !new_hosts
+            .iter()
+            .any(|host| host["hostid"] == transition.from_host)
+}
+
 #[derive(Eq, PartialEq)]
 enum GraphSources {
     Explicit(Vec<String>),
+    IndependentRolePairs([[String; 2]; 2]),
+    IndependentRolePairPredecessor {
+        pages: [[String; 2]; 2],
+        replaced_item: String,
+    },
+    GraphAndItem {
+        graph: [String; 2],
+        item: String,
+    },
+    LinkedItemAppend {
+        graph: [String; 2],
+        items: Vec<String>,
+    },
+    PatternGraphAndItem {
+        pattern: patterns::PatternSpec,
+        item: String,
+    },
+    GraphAndItemsComposition {
+        graphs: [[String; 2]; 2],
+        items: [String; 2],
+        details_item: Option<String>,
+    },
+    ExpandedGraphAndItems {
+        graphs: [[String; 3]; 2],
+        items: [String; 3],
+    },
     Patterns(patterns::PatternSpec),
     PairedPatterns([patterns::PatternSpec; 2]),
     Mixed {
@@ -172,6 +609,7 @@ enum GraphSources {
 #[derive(Eq, PartialEq)]
 enum GraphInputs {
     Explicit(Inputs),
+    IndependentRolePairs(Inputs, [(String, String); 2]),
     Patterns(patterns::PatternInputs),
     PairedPatterns([patterns::PatternInputs; 2]),
     Mixed(Inputs, patterns::PatternInputs),
@@ -180,7 +618,9 @@ enum GraphInputs {
 impl GraphInputs {
     fn role_id(&self) -> &str {
         match self {
-            Self::Explicit(inputs) | Self::Mixed(inputs, _) => &inputs.roleid,
+            Self::Explicit(inputs)
+            | Self::Mixed(inputs, _)
+            | Self::IndependentRolePairs(inputs, _) => &inputs.roleid,
             Self::Patterns(inputs) | Self::PairedPatterns([inputs, _]) => inputs.role_id(),
         }
     }
@@ -230,6 +670,20 @@ impl GraphSources {
     fn contract(&self) -> &'static str {
         match self {
             Self::Explicit(_) => CONTRACT,
+            Self::IndependentRolePairs(_) | Self::IndependentRolePairPredecessor { .. } => {
+                INDEPENDENT_ROLE_PAIRS_CONTRACT
+            }
+            Self::GraphAndItem { .. } => GRAPH_AND_ITEM_CONTRACT,
+            Self::LinkedItemAppend { .. } => LINKED_ITEM_APPEND_CONTRACT,
+            Self::PatternGraphAndItem { .. } => PATTERN_GRAPH_AND_ITEM_CONTRACT,
+            Self::GraphAndItemsComposition {
+                details_item: Some(_),
+                ..
+            } => GRAPH_AND_ITEMS_DETAIL_CONTRACT,
+            Self::GraphAndItemsComposition {
+                details_item: None, ..
+            } => GRAPH_AND_ITEMS_COMPOSITION_CONTRACT,
+            Self::ExpandedGraphAndItems { .. } => HOST_EXPANSION_CONTRACT,
             Self::Patterns(_) => "create_portable_graph_patterns_8_0_0",
             Self::PairedPatterns(_) => "create_portable_graph_paired_patterns_8_0_0",
             Self::Mixed { .. } => "create_portable_graph_mixed_8_0_0",
@@ -242,6 +696,114 @@ impl GraphSources {
                 .graph_create_inputs(ids, GraphCreateRole::Admin)
                 .await?
                 .map(GraphInputs::Explicit),
+            Self::IndependentRolePairs(pages) => {
+                client.independent_role_inputs(pages, None).await?
+            }
+            Self::IndependentRolePairPredecessor {
+                pages,
+                replaced_item,
+            } => {
+                client
+                    .independent_role_inputs(pages, Some(replaced_item))
+                    .await?
+            }
+            Self::GraphAndItem { graph, item } => {
+                let ids = [graph[0].clone(), graph[1].clone(), item.clone()];
+                client
+                    .graph_create_inputs(&ids, GraphCreateRole::Admin)
+                    .await?
+                    .filter(|inputs| {
+                        mixed_pair_item_origin(inputs, item)
+                            && inputs.hosts.len() == 2
+                            && inputs
+                                .items
+                                .iter()
+                                .filter(|row| graph.iter().any(|id| row["itemid"] == id.as_str()))
+                                .map(|row| row["hostid"].as_str())
+                                .collect::<BTreeSet<_>>()
+                                .len()
+                                == 2
+                    })
+                    .map(GraphInputs::Explicit)
+            }
+            Self::LinkedItemAppend { graph, items } => {
+                let ids = graph.iter().chain(items).cloned().collect::<BTreeSet<_>>();
+                client
+                    .graph_create_inputs(
+                        &ids.into_iter().collect::<Vec<_>>(),
+                        GraphCreateRole::Admin,
+                    )
+                    .await?
+                    .filter(|inputs| {
+                        inputs.discovered_origins.is_empty()
+                            && inputs.hosts.len() == 2
+                            && item_host(inputs, &graph[0]) != item_host(inputs, &graph[1])
+                    })
+                    .map(GraphInputs::Explicit)
+            }
+            Self::PatternGraphAndItem { pattern, item } => {
+                let Some(explicit) = client
+                    .graph_create_inputs(std::slice::from_ref(item), GraphCreateRole::SuperAdmin)
+                    .await?
+                else {
+                    return Ok(None);
+                };
+                let Some(pattern) = patterns::read_inputs(client.reader(), pattern).await? else {
+                    return Ok(None);
+                };
+                pattern
+                    .accepts_direct_item(&explicit)
+                    .then_some(GraphInputs::Mixed(explicit, pattern))
+            }
+            Self::GraphAndItemsComposition {
+                graphs,
+                items,
+                details_item,
+            } => {
+                let ids: Vec<_> = graphs
+                    .iter()
+                    .flatten()
+                    .chain(items)
+                    .chain(details_item)
+                    .cloned()
+                    .collect();
+                client
+                    .graph_create_inputs(&ids, GraphCreateRole::Admin)
+                    .await?
+                    .filter(|inputs| {
+                        inputs.discovered_origins.is_empty()
+                            && inputs.hosts.len() == 2
+                            && graphs
+                                .iter()
+                                .chain(std::iter::once(items))
+                                .all(|[first, second]| {
+                                    matches!((item_host(inputs, first), item_host(inputs, second)),
+                                    (Some(a), Some(b)) if a != b)
+                                })
+                    })
+                    .map(GraphInputs::Explicit)
+            }
+            Self::ExpandedGraphAndItems { graphs, items } => {
+                let ids: Vec<_> = graphs.iter().flatten().chain(items).cloned().collect();
+                client
+                    .graph_create_inputs(&ids, GraphCreateRole::Admin)
+                    .await?
+                    .filter(|inputs| {
+                        let third = item_host(inputs, &items[2]);
+                        inputs.discovered_origins.is_empty()
+                            && inputs.hosts.len() == 3
+                            && third.is_some()
+                            && graphs.iter().all(|ids| item_host(inputs, &ids[2]) == third)
+                            && graphs.iter().chain(std::iter::once(items)).all(|ids| {
+                                ids.iter()
+                                    .filter_map(|id| item_host(inputs, id))
+                                    .collect::<BTreeSet<_>>()
+                                    .len()
+                                    == 3
+                            })
+                    })
+                    .map(GraphInputs::Explicit)
+            }
             Self::Patterns(spec) => patterns::read_inputs(client.reader(), spec)
                 .await?
                 .map(GraphInputs::Patterns),
@@ -276,11 +838,440 @@ impl GraphSources {
     }
 }
 
-pub(super) fn graph_readback_supported(document: &Value) -> bool {
-    split_graph_documents(document).is_some_and(|widgets| {
-        widgets
+fn graph_and_item_sources(
+    document: &Value,
+    widgets: &[Value],
+    readback: bool,
+) -> Option<GraphSources> {
+    let (graph, item) = graph_and_item_widgets(document, widgets)?;
+    let graph = two_row_graph_ids(graph, readback)?;
+    let item = direct_item_value_id(item, readback)?;
+    (!graph.contains(&item)).then_some(GraphSources::GraphAndItem { graph, item })
+}
+
+fn mixed_pair_item_origin(inputs: &Inputs, item: &str) -> bool {
+    inputs.discovered_origins.is_empty()
+        || (inputs.discovered_origins.len() == 1
+            && item_row(inputs, item).is_some_and(|row| uint(&row["flags"]) == Some(4)))
+}
+
+fn graph_and_item_widgets<'a>(
+    document: &Value,
+    widgets: &'a [Value],
+) -> Option<(&'a Value, &'a Value)> {
+    let [_] = document["pages"].as_array()?.as_slice() else {
+        return None;
+    };
+    let [first, second] = widgets else {
+        return None;
+    };
+    Some(if first["pages"][0]["widgets"][0]["type"] == "svggraph" {
+        (first, second)
+    } else {
+        (second, first)
+    })
+}
+
+fn pattern_graph_and_item_sources(
+    document: &Value,
+    widgets: &[Value],
+    readback: bool,
+) -> Option<GraphSources> {
+    let (graph, item) = graph_and_item_widgets(document, widgets)?;
+    let pattern = patterns::PatternSpec::plain_two_hosts(graph_fields(graph, readback)?)?;
+    let item = direct_item_value_id(item, readback)?;
+    Some(GraphSources::PatternGraphAndItem { pattern, item })
+}
+
+fn two_row_graph_ids(graph: &Value, readback: bool) -> Option<[String; 2]> {
+    let fields = graph_fields(graph, readback)?;
+    if fields.len() != 5 {
+        return None;
+    }
+    graph_item_ids(fields)?.try_into().ok()
+}
+
+fn direct_item_value_id(item: &Value, readback: bool) -> Option<String> {
+    let fields = widget_fields(item, readback, "item")?;
+    let [_] = fields else {
+        return None;
+    };
+    let item = text(Some(field_value(fields, "itemid.0", 4)?))?;
+    is_zabbix_id(&item).then_some(item)
+}
+
+fn independent_role_sources(
+    document: &Value,
+    widgets: &[Value],
+    readback: bool,
+) -> Option<GraphSources> {
+    let [first, second] = document["pages"].as_array()?.as_slice() else {
+        return None;
+    };
+    if first["widgets"].as_array()?.len() != 2 || second["widgets"].as_array()?.len() != 2 {
+        return None;
+    }
+    let [graph_a, item_a, graph_b, item_b] = widgets else {
+        return None;
+    };
+    let graphs = [
+        two_row_graph_ids(graph_a, readback)?,
+        two_row_graph_ids(graph_b, readback)?,
+    ];
+    (direct_item_value_id(item_a, readback)? == graphs[0][0]
+        && direct_item_value_id(item_b, readback)? == graphs[1][0]
+        && graphs.iter().flatten().collect::<BTreeSet<_>>().len() == 4)
+        .then_some(GraphSources::IndependentRolePairs(graphs))
+}
+
+fn replaced_independent_role(before: &[[String; 2]; 2], after: &[[String; 2]; 2]) -> Option<usize> {
+    let mut changed = (0..2).filter(|&page| before[page] != after[page]);
+    let page = changed.next()?;
+    (changed.next().is_none() && before[page][1] == after[page][1]).then_some(page)
+}
+
+fn linked_item_append_sources(
+    document: &Value,
+    widgets: &[Value],
+    readback: bool,
+) -> Option<GraphSources> {
+    let [_] = document["pages"].as_array()?.as_slice() else {
+        return None;
+    };
+    if !(2..=4).contains(&widgets.len()) {
+        return None;
+    }
+    let is_graph = |row: &Value| row["pages"][0]["widgets"][0]["type"] == "svggraph";
+    let mut graphs = widgets.iter().filter(|row| is_graph(row));
+    let graph = two_row_graph_ids(graphs.next()?, readback)?;
+    if graphs.next().is_some() {
+        return None;
+    }
+    let items = widgets
+        .iter()
+        .filter(|row| !is_graph(row))
+        .map(|row| direct_item_value_id(row, readback).filter(|item| !graph.contains(item)))
+        .collect::<Option<Vec<_>>>()?;
+    Some(GraphSources::LinkedItemAppend { graph, items })
+}
+
+fn graph_and_items_composition_shape(document: &Value) -> Option<bool> {
+    let [overview, details] = document["pages"].as_array()?.as_slice() else {
+        return None;
+    };
+    let overview = overview["widgets"].as_array()?;
+    if overview.len() != 3
+        || overview
             .iter()
-            .all(|widget| GraphSources::from_document(widget, true).is_some())
+            .filter(|widget| widget["type"] == "svggraph")
+            .count()
+            != 1
+        || overview
+            .iter()
+            .filter(|widget| widget["type"] == "item")
+            .count()
+            != 2
+    {
+        return None;
+    }
+    match details["widgets"].as_array()?.as_slice() {
+        [graph] if graph["type"] == "svggraph" => Some(false),
+        [first, second]
+            if matches!(
+                (first["type"].as_str()?, second["type"].as_str()?),
+                ("svggraph", "item") | ("item", "svggraph")
+            ) =>
+        {
+            Some(true)
+        }
+        _ => None,
+    }
+}
+
+fn graph_and_items_composition_sources(
+    document: &Value,
+    widgets: &[Value],
+    readback: bool,
+) -> Option<GraphSources> {
+    let has_details_item = graph_and_items_composition_shape(document)?;
+    let [first, second, third, details @ ..] = widgets else {
+        return None;
+    };
+    if details.len() != 1 + usize::from(has_details_item) {
+        return None;
+    }
+    let overview = [first, second, third];
+    let kind =
+        |widget: &Value| widget["pages"][0]["widgets"][0]["type"].as_str() == Some("svggraph");
+    let graphs = [
+        two_row_graph_ids(
+            overview.iter().copied().find(|widget| kind(widget))?,
+            readback,
+        )?,
+        two_row_graph_ids(details.iter().find(|widget| kind(widget))?, readback)?,
+    ];
+    let items: [String; 2] = overview
+        .into_iter()
+        .filter(|widget| !kind(widget))
+        .map(|widget| direct_item_value_id(widget, readback))
+        .collect::<Option<Vec<_>>>()?
+        .try_into()
+        .ok()?;
+    let details_item = if has_details_item {
+        Some(direct_item_value_id(
+            details.iter().find(|widget| !kind(widget))?,
+            readback,
+        )?)
+    } else {
+        None
+    };
+    let distinct: BTreeSet<_> = graphs
+        .iter()
+        .flatten()
+        .chain(&items)
+        .chain(&details_item)
+        .collect();
+    (distinct.len() == 6 + usize::from(has_details_item)).then_some(
+        GraphSources::GraphAndItemsComposition {
+            graphs,
+            items,
+            details_item,
+        },
+    )
+}
+
+fn mixed_readback_sources(document: &Value) -> Option<GraphSources> {
+    graph_and_item_sources(document, &split_graph_documents(document)?, true)
+}
+
+fn expanded_mixed_shape(document: &Value) -> Option<()> {
+    let [overview, details] = document["pages"].as_array()?.as_slice() else {
+        return None;
+    };
+    let [graph] = details["widgets"].as_array()?.as_slice() else {
+        return None;
+    };
+    let [first, second, third, last] = overview["widgets"].as_array()?.as_slice() else {
+        return None;
+    };
+    let existing = [first, second, third];
+    (graph["type"] == "svggraph"
+        && last["type"] == "item"
+        && existing
+            .iter()
+            .filter(|widget| widget["type"] == "svggraph")
+            .count()
+            == 1
+        && existing
+            .iter()
+            .filter(|widget| widget["type"] == "item")
+            .count()
+            == 2)
+        .then_some(())
+}
+
+fn expanded_mixed_sources(
+    document: &Value,
+    widgets: &[Value],
+    readback: bool,
+) -> Option<GraphSources> {
+    expanded_mixed_shape(document)?;
+    let [first, second, third, fourth, details] = widgets else {
+        return None;
+    };
+    let overview = [first, second, third, fourth];
+    let graph = |widget: &Value| widget["pages"][0]["widgets"][0]["type"] == "svggraph";
+    let rows = |widget| -> Option<[String; 3]> {
+        let fields = graph_fields(widget, readback)?;
+        if fields.len() != 7 {
+            return None;
+        }
+        graph_item_ids(fields)?.try_into().ok()
+    };
+    let graphs = [
+        rows(overview.iter().copied().find(|widget| graph(widget))?)?,
+        rows(details)?,
+    ];
+    let items: [String; 3] = overview
+        .into_iter()
+        .filter(|widget| !graph(widget))
+        .map(|item| direct_item_value_id(item, readback))
+        .collect::<Option<Vec<_>>>()?
+        .try_into()
+        .ok()?;
+    let distinct: BTreeSet<_> = graphs.iter().flatten().chain(&items).collect();
+    (distinct.len() == 9).then_some(GraphSources::ExpandedGraphAndItems { graphs, items })
+}
+
+pub(super) fn expanded_mixed_readback(document: &Value) -> Option<bool> {
+    expanded_mixed_shape(document)?;
+    Some(
+        dashboard_rotation(document) == Some(DashboardRotation::LEGACY_DEFAULT)
+            && allowed_readback_dashboard_keys(document)
+            && split_graph_documents(document)
+                .is_some_and(|widgets| expanded_mixed_sources(document, &widgets, true).is_some())
+            && unique_composition_ids(document).is_some(),
+    )
+}
+
+fn mixed_composition_readback_sources(document: &Value) -> Option<GraphSources> {
+    graph_and_items_composition_sources(document, &split_graph_documents(document)?, true)
+}
+
+pub(super) fn linked_reference_field(kind: &str) -> Option<&'static str> {
+    match kind {
+        "svggraph" => Some("ds.0.itemids.1"),
+        "item" => Some("itemid.0"),
+        _ => None,
+    }
+}
+
+pub(super) fn composition_reference_fields(kind: &str) -> Option<&'static [&'static str]> {
+    match kind {
+        "svggraph" => Some(&["ds.0.itemids.0", "ds.0.itemids.1"]),
+        "item" => Some(&["itemid.0"]),
+        _ => None,
+    }
+}
+
+/// Validate IDs for the exact mixed Create shape without tightening other
+/// independently verified clone and read-back shapes.
+pub(super) fn graph_and_item_readback(document: &Value) -> Option<bool> {
+    let [page] = document["pages"].as_array()?.as_slice() else {
+        return None;
+    };
+    let [first, second] = page["widgets"].as_array()?.as_slice() else {
+        return None;
+    };
+    if !matches!(
+        (first["type"].as_str()?, second["type"].as_str()?),
+        ("svggraph", "item") | ("item", "svggraph")
+    ) {
+        return None;
+    }
+    if dashboard_rotation(document) != Some(DashboardRotation::LEGACY_DEFAULT) {
+        return Some(false);
+    }
+    mixed_readback_sources(document)?;
+    Some(unique_composition_ids(document).is_some() && allowed_readback_dashboard_keys(document))
+}
+
+pub(super) fn linked_mixed_pages_readback(document: &Value) -> Option<()> {
+    let pages = document["pages"].as_array()?;
+    if !(1..=3).contains(&pages.len()) {
+        return None;
+    }
+    unique_composition_ids(document)?;
+    let mut isolated = document.clone();
+    for page in pages {
+        isolated["pages"] = json!([page]);
+        if graph_and_item_readback(&isolated) != Some(true) {
+            return None;
+        }
+    }
+    Some(())
+}
+
+pub(super) fn pattern_graph_and_item_readback(document: &Value) -> Option<bool> {
+    pattern_graph_and_item_sources(document, &split_graph_documents(document)?, true)?;
+    Some(
+        dashboard_rotation(document) == Some(DashboardRotation::LEGACY_DEFAULT)
+            && allowed_readback_dashboard_keys(document)
+            && unique_composition_ids(document).is_some(),
+    )
+}
+
+pub(super) fn linked_item_page_readback(document: &Value) -> Option<()> {
+    linked_item_append_sources(document, &split_graph_documents(document)?, true)?;
+    if dashboard_rotation(document) != Some(DashboardRotation::LEGACY_DEFAULT)
+        || !allowed_readback_dashboard_keys(document)
+    {
+        return None;
+    }
+    unique_composition_ids(document)
+}
+
+pub(super) fn independent_role_pairs_readback(document: &Value) -> Option<bool> {
+    independent_role_sources(document, &split_graph_documents(document)?, true)?;
+    Some(
+        dashboard_rotation(document) == Some(DashboardRotation::LEGACY_DEFAULT)
+            && allowed_readback_dashboard_keys(document)
+            && unique_composition_ids(document).is_some(),
+    )
+}
+
+pub(super) fn graph_and_items_composition_readback(document: &Value) -> Option<bool> {
+    graph_and_items_composition_shape(document)?;
+    let valid = dashboard_rotation(document) == Some(DashboardRotation::LEGACY_DEFAULT)
+        && allowed_readback_dashboard_keys(document)
+        && mixed_composition_readback_sources(document).is_some()
+        && unique_composition_ids(document).is_some();
+    Some(valid)
+}
+
+fn unique_composition_ids(document: &Value) -> Option<()> {
+    let valid_id = |id: &str| is_zabbix_id(id) && !id.starts_with('0');
+    document["dashboardid"].as_str().filter(|id| valid_id(id))?;
+    let mut page_ids = BTreeSet::new();
+    let mut widget_ids = BTreeSet::new();
+    for page in document["pages"].as_array()? {
+        let id = page["dashboard_pageid"]
+            .as_str()
+            .filter(|id| valid_id(id))?;
+        if !page_ids.insert(id) {
+            return None;
+        }
+        for widget in page["widgets"].as_array()? {
+            let id = widget["widgetid"].as_str().filter(|id| valid_id(id))?;
+            if !widget_ids.insert(id) {
+                return None;
+            }
+        }
+    }
+    Some(())
+}
+
+fn allowed_readback_dashboard_keys(document: &Value) -> bool {
+    allowed_keys(
+        document,
+        &[
+            "dashboardid",
+            "name",
+            "display_period",
+            "auto_start",
+            "pages",
+            "private",
+            "userid",
+            "users",
+            "userGroups",
+        ],
+        &["uuid"],
+    )
+}
+
+pub(super) fn graph_readback_supported(document: &Value) -> bool {
+    let Some(rotation) = dashboard_rotation(document) else {
+        return false;
+    };
+    split_graph_documents(document).is_some_and(|widgets| {
+        if rotation == DashboardRotation::LEGACY_DEFAULT {
+            return widgets.iter().all(|widget| GraphSources::from_document(widget, true).is_some());
+        }
+        let [widget] = widgets.as_slice() else { return false };
+        matches!(GraphSources::from_document(widget, true), Some(GraphSources::Explicit(ids)) if ids.len() == 2)
+    })
+}
+
+pub(super) fn dashboard_rotation(document: &Value) -> Option<DashboardRotation> {
+    let auto_start = match uint(&document["auto_start"])? {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    let display_period = uint(&document["display_period"])?;
+    DashboardRotation::valid_period(display_period).then_some(DashboardRotation {
+        auto_start,
+        display_period,
     })
 }
 
@@ -334,9 +1325,14 @@ fn uint(value: &Value) -> Option<u32> {
     text(Some(value))?.parse().ok()
 }
 
-/// A single page with a single Graph. Generated IDs are accepted only when
-/// reading the resulting dashboard.
 fn graph_fields(document: &Value, readback: bool) -> Option<&[Value]> {
+    let fields = widget_fields(document, readback, "svggraph")?;
+    (5..=32).contains(&fields.len()).then_some(fields)
+}
+
+/// A single page with one isolated widget. Generated IDs are accepted only
+/// when reading the resulting dashboard.
+fn widget_fields<'a>(document: &'a Value, readback: bool, kind: &str) -> Option<&'a [Value]> {
     if !readback
         && !allowed_keys(
             document,
@@ -364,9 +1360,7 @@ fn graph_fields(document: &Value, readback: bool) -> Option<&[Value]> {
         if readback { &["widgetid"] } else { &[] },
     ) || page["name"].as_str().is_none()
         || widget["name"].as_str().is_none()
-        || widget["type"] != "svggraph"
-        || uint(&document["display_period"]) != Some(30)
-        || uint(&document["auto_start"]) != Some(1)
+        || widget["type"] != kind
         || uint(&page["display_period"]) != Some(0)
         || uint(&widget["view_mode"]) != Some(0)
     {
@@ -382,10 +1376,9 @@ fn graph_fields(document: &Value, readback: bool) -> Option<&[Value]> {
         return None;
     }
     let fields = widget["fields"].as_array()?;
-    if !(5..=32).contains(&fields.len())
-        || fields
-            .iter()
-            .any(|field| !allowed_keys(field, &["name", "type", "value"], &[]))
+    if fields
+        .iter()
+        .any(|field| !allowed_keys(field, &["name", "type", "value"], &[]))
     {
         return None;
     }
@@ -472,7 +1465,15 @@ fn graph_item_ids(fields: &[Value]) -> Option<Vec<String>> {
 
 pub(super) async fn monitored_hosts(
     reader: &ReadOnlyGateway,
+    hostids: Vec<&str>,
+) -> crate::Result<Option<Vec<Value>>> {
+    monitored_hosts_except(reader, hostids, None).await
+}
+
+async fn monitored_hosts_except(
+    reader: &ReadOnlyGateway,
     mut hostids: Vec<&str>,
+    replaced_host: Option<&str>,
 ) -> crate::Result<Option<Vec<Value>>> {
     hostids.sort_unstable();
     if hostids.windows(2).any(|window| window[0] == window[1]) {
@@ -486,10 +1487,13 @@ pub(super) async fn monitored_hosts(
         .await?;
     hosts.sort_by(|a, b| a["hostid"].as_str().cmp(&b["hostid"].as_str()));
     if hosts.len() != hostids.len()
-        || hosts
-            .iter()
-            .zip(hostids)
-            .any(|(host, id)| host["hostid"] != id || uint(&host["status"]) != Some(0))
+        || hosts.iter().zip(hostids).any(|(host, id)| {
+            host["hostid"] != id
+                || !matches!(
+                    (uint(&host["status"]), replaced_host == Some(id)),
+                    (Some(0), _) | (Some(1), true)
+                )
+        })
     {
         return Ok(None);
     }
@@ -524,11 +1528,30 @@ pub(crate) async fn current_lld_origin(
     reader.portable_prototype_identity(parent).await
 }
 
+#[derive(Clone, Copy)]
+enum GraphVerification {
+    Standard,
+    HostExpansion,
+    AppendLinkedItem,
+}
+
 impl ReadWriteGateway {
     async fn graph_create_inputs(
         &self,
         itemids: &[String],
         role: GraphCreateRole,
+    ) -> crate::Result<Option<Inputs>> {
+        let minimum_hosts = if itemids.len() == 1 { 1 } else { 2 };
+        self.graph_create_inputs_for_hosts(itemids, role, minimum_hosts..=3, None)
+            .await
+    }
+
+    async fn graph_create_inputs_for_hosts(
+        &self,
+        itemids: &[String],
+        role: GraphCreateRole,
+        host_count: std::ops::RangeInclusive<usize>,
+        replaced_item: Option<&str>,
     ) -> crate::Result<Option<Inputs>> {
         let reader = self.reader();
         let Some(roleid) = role.read(reader).await? else {
@@ -569,10 +1592,21 @@ impl ReadWriteGateway {
         let Some(hostids) = hostids else {
             return Ok(None);
         };
-        if !(2..=3).contains(&hostids.len()) {
+        if !host_count.contains(&hostids.len()) {
             return Ok(None);
         }
-        let Some(hosts) = monitored_hosts(reader, hostids.into_iter().collect()).await? else {
+        let replaced_host = replaced_item.and_then(|id| {
+            items
+                .iter()
+                .find(|row| row["itemid"] == id)
+                .and_then(|row| row["hostid"].as_str())
+        });
+        if replaced_item.is_some() && replaced_host.is_none() {
+            return Ok(None);
+        }
+        let Some(hosts) =
+            monitored_hosts_except(reader, hostids.into_iter().collect(), replaced_host).await?
+        else {
             return Ok(None);
         };
         if role.read(reader).await?.as_deref() != Some(&roleid) {
@@ -586,6 +1620,40 @@ impl ReadWriteGateway {
         }))
     }
 
+    async fn independent_role_inputs(
+        &self,
+        pages: &[[String; 2]; 2],
+        replaced_item: Option<&str>,
+    ) -> crate::Result<Option<GraphInputs>> {
+        let ids: Vec<_> = pages.iter().flatten().cloned().collect();
+        let Some(inputs) = self
+            .graph_create_inputs_for_hosts(&ids, GraphCreateRole::Admin, 4..=4, replaced_item)
+            .await?
+            .filter(|inputs| inputs.discovered_origins.is_empty())
+        else {
+            return Ok(None);
+        };
+        let mut roots = Vec::with_capacity(pages.len());
+        for [first, second] in pages {
+            let roles_match = item_row(&inputs, first)
+                .and_then(|a| same_item_definition(a, item_row(&inputs, second)?));
+            if roles_match != Some(true) {
+                return Ok(None);
+            }
+            let Some(first_root) = self.reader().portable_item_identity(first).await? else {
+                return Ok(None);
+            };
+            if self.reader().portable_item_identity(second).await?.as_ref() != Some(&first_root) {
+                return Ok(None);
+            }
+            roots.push(first_root);
+        }
+        let Ok(roots) = <[(String, String); 2]>::try_from(roots) else {
+            return Ok(None);
+        };
+        Ok((roots[0].0 != roots[1].0).then_some(GraphInputs::IndependentRolePairs(inputs, roots)))
+    }
+
     /// Issue the 8.0.0 adapter token only for the independently verified
     /// Graph shape, live dashboard role and distinct monitored hosts.
     pub async fn verify_eight_zero_portable_graph_create(
@@ -595,8 +1663,69 @@ impl ReadWriteGateway {
         local_fingerprint: &str,
         name: &str,
     ) -> std::result::Result<VerifiedDashboardCreate, CreateRejection> {
+        self.verify_eight_zero_portable_graphs(
+            document,
+            connection_id,
+            local_fingerprint,
+            name,
+            GraphVerification::Standard,
+        )
+        .await
+    }
+
+    /// The three-host composition is verified only as input to linked Update.
+    pub async fn verify_eight_zero_portable_host_expansion(
+        &self,
+        document: &Value,
+        connection_id: &str,
+        local_fingerprint: &str,
+        name: &str,
+    ) -> std::result::Result<VerifiedDashboardCreate, CreateRejection> {
+        self.verify_eight_zero_portable_graphs(
+            document,
+            connection_id,
+            local_fingerprint,
+            name,
+            GraphVerification::HostExpansion,
+        )
+        .await
+    }
+
+    /// Verify all old and new sources for a linked Update that appends one Item.
+    pub async fn verify_eight_zero_portable_linked_item_append(
+        &self,
+        document: &Value,
+        connection_id: &str,
+        local_fingerprint: &str,
+        name: &str,
+    ) -> std::result::Result<VerifiedDashboardCreate, CreateRejection> {
+        self.verify_eight_zero_portable_graphs(
+            document,
+            connection_id,
+            local_fingerprint,
+            name,
+            GraphVerification::AppendLinkedItem,
+        )
+        .await
+    }
+
+    async fn verify_eight_zero_portable_graphs(
+        &self,
+        document: &Value,
+        connection_id: &str,
+        local_fingerprint: &str,
+        name: &str,
+        scope: GraphVerification,
+    ) -> std::result::Result<VerifiedDashboardCreate, CreateRejection> {
         let unverified = || {
-            CreateRejection::new(CreateRejectionCode::ContractUnverified).with("contract", CONTRACT)
+            CreateRejection::new(CreateRejectionCode::ContractUnverified).with(
+                "contract",
+                match scope {
+                    GraphVerification::Standard => CONTRACT,
+                    GraphVerification::HostExpansion => HOST_EXPANSION_CONTRACT,
+                    GraphVerification::AppendLinkedItem => LINKED_ITEM_APPEND_CONTRACT,
+                },
+            )
         };
         let context = self.publication_context();
         let version = &context.capabilities().version;
@@ -607,11 +1736,44 @@ impl ReadWriteGateway {
             return Err(CreateRejection::new(CreateRejectionCode::NameInvalid));
         }
         let widgets = split_graph_documents(document).ok_or_else(|| shape("widget"))?;
+        let rotation = dashboard_rotation(document).ok_or_else(|| shape("dashboard"))?;
+        let nondefault_rotation = rotation != DashboardRotation::LEGACY_DEFAULT;
+        let rotation_unverified = || {
+            CreateRejection::new(CreateRejectionCode::ContractUnverified)
+                .with("contract", ROTATION_CONTRACT)
+        };
         let widget_count = widgets.len();
+        let mixed_shape = match scope {
+            GraphVerification::Standard => graph_and_item_sources(document, &widgets, false)
+                .or_else(|| pattern_graph_and_item_sources(document, &widgets, false))
+                .or_else(|| independent_role_sources(document, &widgets, false))
+                .or_else(|| graph_and_items_composition_sources(document, &widgets, false)),
+            GraphVerification::HostExpansion => Some(
+                expanded_mixed_sources(document, &widgets, false).ok_or_else(|| shape("widget"))?,
+            ),
+            GraphVerification::AppendLinkedItem => Some(
+                linked_item_append_sources(document, &widgets, false)
+                    .filter(|_| (3..=4).contains(&widget_count))
+                    .ok_or_else(|| shape("widget"))?,
+            ),
+        };
+        let sources = match mixed_shape {
+            Some(sources) => vec![sources],
+            None => widgets
+                .iter()
+                .map(|widget| {
+                    GraphSources::from_document(widget, false).ok_or_else(|| shape("widget"))
+                })
+                .collect::<std::result::Result<_, _>>()?,
+        };
+        if nondefault_rotation
+            && !(widget_count == 1
+                && matches!(sources.as_slice(), [GraphSources::Explicit(ids)] if ids.len() == 2))
+        {
+            return Err(rotation_unverified());
+        }
         let mut evidence: Vec<GraphEvidence> = Vec::new();
-        for widget in widgets {
-            let sources =
-                GraphSources::from_document(&widget, false).ok_or_else(|| shape("widget"))?;
+        for sources in sources {
             if evidence.iter().any(|verified| verified.sources == sources) {
                 continue;
             }
@@ -624,6 +1786,11 @@ impl ReadWriteGateway {
                     CreateRejection::new(CreateRejectionCode::ContractUnverified)
                         .with("contract", sources.contract())
                 })?;
+            if nondefault_rotation
+                && !matches!(&inputs, GraphInputs::Explicit(inputs) if inputs.hosts.len() == 2 && inputs.discovered_origins.is_empty())
+            {
+                return Err(rotation_unverified());
+            }
             if evidence
                 .first()
                 .is_some_and(|verified| verified.inputs.role_id() != inputs.role_id())
@@ -646,6 +1813,7 @@ impl ReadWriteGateway {
             scoped_graph: Some(ScopedGraphCreate {
                 evidence,
                 widget_count,
+                nondefault_rotation,
                 attempted: AtomicBool::new(false),
             }),
             scoped_clone: None,
@@ -673,6 +1841,79 @@ impl ReadWriteGateway {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mixed_composition_requires_one_complete_host_transition() {
+        let change = |field, from_host, to_host| CompositionReferenceChange {
+            field,
+            from_host,
+            to_host,
+        };
+        let old_hosts = [json!({"hostid":"10"}), json!({"hostid":"20"})];
+        let new_hosts = [json!({"hostid":"10"}), json!({"hostid":"30"})];
+        let old_items = vec![json!({"hostid":"20"}); 3];
+        let allowed = |changes: &[CompositionReferenceChange<'_>]| {
+            composition_reference_changes_allowed(changes, &old_items, &old_hosts, &new_hosts)
+        };
+        let transition = [
+            change("ds.0.itemids.0", "20", "30"),
+            change("ds.0.itemids.1", "20", "30"),
+            change("itemid.0", "20", "30"),
+        ];
+        assert!(allowed(&transition));
+        assert!(!allowed(&transition[..2]));
+        assert!(!composition_reference_changes_allowed(
+            &transition,
+            &old_items,
+            &old_hosts,
+            &old_hosts
+        ));
+        assert!(!composition_reference_changes_allowed(
+            &transition,
+            &old_items,
+            &new_hosts,
+            &new_hosts
+        ));
+        assert!(!allowed(&[
+            change("ds.0.itemids.0", "20", "30"),
+            change("ds.0.itemids.1", "20", "30"),
+            change("itemid.0", "10", "10"),
+        ]));
+        assert!(!allowed(&[
+            change("ds.0.itemids.0", "20", "30"),
+            change("ds.0.itemids.1", "20", "30"),
+            change("itemid.0", "20", "10"),
+        ]));
+        assert!(!allowed(&[change("ds.0.itemids.0", "20", "20")]));
+        assert!(allowed(&[change("ds.0.itemids.1", "20", "20")]));
+        assert!(!allowed(&[]));
+        let mut detail_items = old_items.clone();
+        detail_items.push(json!({"hostid":"20"}));
+        let allowed_detail = |changes: &[CompositionReferenceChange<'_>]| {
+            composition_reference_changes_allowed(changes, &detail_items, &old_hosts, &new_hosts)
+        };
+        assert!(!allowed_detail(&transition));
+        let complete: Vec<_> = transition
+            .into_iter()
+            .chain([change("itemid.0", "20", "30")])
+            .collect();
+        assert!(allowed_detail(&complete));
+    }
+
+    #[test]
+    fn mixed_composition_host_replacement_keeps_metric_definition() {
+        let item = json!({"key_":"probe.metric","value_type":"0","units":"ms"});
+        assert_eq!(same_item_definition(&item, &item), Some(true));
+        for (key, value) in [
+            ("key_", json!("other.metric")),
+            ("value_type", json!("3")),
+            ("units", json!("s")),
+        ] {
+            let mut replacement = item.clone();
+            replacement[key] = value;
+            assert_eq!(same_item_definition(&item, &replacement), Some(false));
+        }
+    }
 
     #[test]
     fn graph_composition_uses_the_verified_page_and_widget_bounds() {
@@ -706,9 +1947,8 @@ mod tests {
         assert!(split_graph_documents(&document).is_none());
     }
 
-    #[test]
-    fn portable_graph_shape_rejects_unknown_fields_references_and_duplicates() {
-        let graph = json!({"name":"Graph","display_period":"30","auto_start":"1",
+    fn explicit_graph() -> Value {
+        json!({"name":"Graph","display_period":"30","auto_start":"1",
             "pages":[{"name":"Page","display_period":"0","widgets":[{
                 "type":"svggraph","name":"Graph","x":"0","y":"0","width":"18","height":"4","view_mode":"0",
                 "fields":[
@@ -719,7 +1959,12 @@ mod tests {
                     {"name":"ds.0.color.1","type":"1","value":"0040FF"},
                 ]
             }]}],
-        });
+        })
+    }
+
+    #[test]
+    fn portable_graph_shape_rejects_unknown_fields_references_and_duplicates() {
+        let graph = explicit_graph();
         assert!(
             matches!(GraphSources::from_document(&graph, false), Some(GraphSources::Explicit(ids)) if ids == ["11", "12"])
         );
@@ -733,6 +1978,238 @@ mod tests {
         let mut duplicate = graph;
         duplicate["pages"][0]["widgets"][0]["fields"][3]["value"] = json!("11");
         assert!(GraphSources::from_document(&duplicate, false).is_none());
+    }
+
+    #[test]
+    fn graph_and_item_shape_only_accepts_a_direct_distinct_item_on_the_same_page() {
+        let mut mixed = explicit_graph();
+        let item = json!({"type":"item","name":"Item","x":"18","y":"0","width":"12",
+            "height":"4","view_mode":"0","fields":[{"name":"itemid.0","type":"4","value":"13"}]});
+        mixed["pages"][0]["widgets"]
+            .as_array_mut()
+            .unwrap_or_else(|| unreachable!())
+            .push(item);
+        let supports_create = |doc: &Value| {
+            split_graph_documents(doc)
+                .and_then(|widgets| graph_and_item_sources(doc, &widgets, false))
+                .is_some_and(|source| source.contract() == GRAPH_AND_ITEM_CONTRACT)
+        };
+        assert!(supports_create(&mixed));
+        let mut reordered = mixed.clone();
+        reordered["pages"][0]["widgets"]
+            .as_array_mut()
+            .unwrap_or_else(|| unreachable!())
+            .reverse();
+        assert!(supports_create(&reordered));
+        let mut wrong_item = mixed.clone();
+        for (key, value) in [
+            ("name", json!("itemid.0._reference")),
+            ("type", json!("1")),
+            ("value", json!("11")),
+        ] {
+            wrong_item["pages"][0]["widgets"][1]["fields"][0][key] = value;
+            assert!(!supports_create(&wrong_item));
+            wrong_item["pages"][0]["widgets"][1]["fields"][0] =
+                mixed["pages"][0]["widgets"][1]["fields"][0].clone();
+        }
+        let mut styled = mixed.clone();
+        styled["pages"][0]["widgets"][1]["fields"]
+            .as_array_mut()
+            .unwrap_or_else(|| unreachable!())
+            .push(json!({"name":"show","type":"0","value":"1"}));
+        assert!(!supports_create(&styled));
+        let mut overlapping = mixed.clone();
+        overlapping["pages"][0]["widgets"][1]["x"] = json!("17");
+        assert!(!supports_create(&overlapping));
+        let mut extra_page = mixed.clone();
+        extra_page["pages"] = json!([mixed["pages"][0], explicit_graph()["pages"][0]]);
+        assert!(!supports_create(&extra_page));
+
+        mixed["dashboardid"] = json!("51");
+        mixed["private"] = json!("1");
+        mixed["userid"] = json!("52");
+        mixed["users"] = json!([]);
+        mixed["userGroups"] = json!([]);
+        mixed["pages"][0]["dashboard_pageid"] = json!("53");
+        mixed["pages"][0]["widgets"][0]["widgetid"] = json!("54");
+        assert_eq!(graph_and_item_readback(&mixed), Some(false));
+        mixed["pages"][0]["widgets"][1]["widgetid"] = json!("54");
+        assert_eq!(graph_and_item_readback(&mixed), Some(false));
+        mixed["pages"][0]["widgets"][1]["widgetid"] = json!("55");
+        assert_eq!(graph_and_item_readback(&mixed), Some(true));
+    }
+
+    #[test]
+    fn independent_role_update_changes_only_the_first_source_of_one_page() {
+        let ids = |values: [[&str; 2]; 2]| values.map(|page| page.map(str::to_owned));
+        let before = ids([["11", "12"], ["13", "14"]]);
+        assert_eq!(
+            replaced_independent_role(&before, &ids([["21", "12"], ["13", "14"]])),
+            Some(0)
+        );
+        assert_eq!(
+            replaced_independent_role(&before, &ids([["11", "12"], ["23", "14"]])),
+            Some(1)
+        );
+        for unsupported in [
+            [["11", "12"], ["13", "14"]],
+            [["21", "12"], ["23", "14"]],
+            [["11", "22"], ["13", "14"]],
+            [["21", "22"], ["13", "14"]],
+        ] {
+            assert_eq!(replaced_independent_role(&before, &ids(unsupported)), None);
+        }
+    }
+
+    #[test]
+    fn mixed_pair_accepts_an_lld_instance_only_in_the_direct_item() {
+        let mut inputs = Inputs {
+            roleid: "7".to_owned(),
+            items: vec![
+                json!({"itemid":"11","flags":"0"}),
+                json!({"itemid":"12","flags":"0"}),
+                json!({"itemid":"13","flags":"0"}),
+            ],
+            hosts: Vec::new(),
+            discovered_origins: Vec::new(),
+        };
+        assert!(mixed_pair_item_origin(&inputs, "13"));
+        let lineage = ("template".to_owned(), "prototype".to_owned());
+        inputs.discovered_origins.push(lineage.clone());
+        inputs.items[0]["flags"] = json!("4");
+        assert!(!mixed_pair_item_origin(&inputs, "13"));
+        inputs.items[0]["flags"] = json!("0");
+        inputs.items[2]["flags"] = json!("4");
+        assert!(mixed_pair_item_origin(&inputs, "13"));
+        inputs.discovered_origins.push(lineage);
+        inputs.items[0]["flags"] = json!("4");
+        assert!(!mixed_pair_item_origin(&inputs, "13"));
+    }
+
+    #[test]
+    fn pattern_graph_and_item_requires_two_plain_selectors_and_distinct_readback_ids() {
+        let mut dashboard = explicit_graph();
+        dashboard["pages"][0]["widgets"][0]["fields"] = json!([
+            {"name":"ds.0.dataset_type","type":"0","value":"1"},
+            {"name":"ds.0.hosts.0","type":"1","value":"Host A"},
+            {"name":"ds.0.hosts.1","type":"1","value":"Host B"},
+            {"name":"ds.0.items.0","type":"1","value":"Metric *"},
+            {"name":"ds.0.color","type":"1","value":"3366AA"},
+        ]);
+        let page = &mut dashboard["pages"][0];
+        page["widgets"] = json!([page["widgets"][0], {
+            "type":"item","name":"Item","x":"18","y":"0","width":"12","height":"4",
+            "view_mode":"0","fields":[{"name":"itemid.0","type":"4","value":"13"}],
+        }]);
+        let supported = |raw: &Value| {
+            let widgets = split_graph_documents(raw)?;
+            assert!(graph_and_item_sources(raw, &widgets, false).is_none());
+            pattern_graph_and_item_sources(raw, &widgets, false).map(|source| source.contract())
+        };
+        assert_eq!(supported(&dashboard), Some(PATTERN_GRAPH_AND_ITEM_CONTRACT));
+        for (path, replacement) in [
+            ("/pages/0/widgets/0/fields/1/value", json!("Host *")),
+            ("/pages/0/widgets/0/fields/2/value", json!("Host A")),
+            ("/pages/0/widgets/0/fields/3/value", json!("Metric")),
+            (
+                "/pages/0/widgets/1/fields/0/name",
+                json!("itemid.0._reference"),
+            ),
+            ("/pages/0/widgets/1/x", json!("17")),
+        ] {
+            let mut invalid = dashboard.clone();
+            *invalid
+                .pointer_mut(path)
+                .unwrap_or_else(|| panic!("fixture path")) = replacement;
+            assert!(supported(&invalid).is_none());
+        }
+        for (key, value) in [
+            ("dashboardid", json!("51")),
+            ("userid", json!("52")),
+            ("private", json!("1")),
+            ("users", json!([])),
+            ("userGroups", json!([])),
+        ] {
+            dashboard[key] = value;
+        }
+        dashboard["pages"][0]["dashboard_pageid"] = json!("53");
+        dashboard["pages"][0]["widgets"][0]["widgetid"] = json!("54");
+        dashboard["pages"][0]["widgets"][1]["widgetid"] = json!("55");
+        assert_eq!(pattern_graph_and_item_readback(&dashboard), Some(true));
+        dashboard["pages"][0]["widgets"][1]["widgetid"] = json!("54");
+        assert_eq!(pattern_graph_and_item_readback(&dashboard), Some(false));
+    }
+
+    #[test]
+    fn mixed_composition_rejects_invalid_shape_and_server_ids() {
+        let mut document = explicit_graph();
+        let first = json!({"type":"item","name":"Item","x":"18","y":"0","width":"12",
+            "height":"4","view_mode":"0","fields":[{"name":"itemid.0","type":"4","value":"13"}]});
+        let mut second = first.clone();
+        second["name"] = json!("Other Item");
+        second["x"] = json!("30");
+        second["fields"][0]["value"] = json!("14");
+        let mut overview = document["pages"][0].clone();
+        overview["widgets"] = json!([overview["widgets"][0], first, second]);
+        let mut details = document["pages"][0].clone();
+        details["name"] = json!("Details");
+        details["widgets"][0]["fields"][1]["value"] = json!("15");
+        details["widgets"][0]["fields"][3]["value"] = json!("16");
+        document["pages"] = json!([overview, details]);
+        let sources = |raw: &Value| {
+            split_graph_documents(raw)
+                .and_then(|widgets| graph_and_items_composition_sources(raw, &widgets, false))
+        };
+        assert_eq!(
+            sources(&document).map(|sources| sources.contract()),
+            Some(GRAPH_AND_ITEMS_COMPOSITION_CONTRACT)
+        );
+        let mut invalid = document.clone();
+        invalid["pages"][0]["widgets"][2]["x"] = json!("29");
+        assert!(sources(&invalid).is_none());
+        let mut invalid = document.clone();
+        invalid["pages"][1]["widgets"][0]["fields"][1]["value"] = json!("13");
+        assert!(sources(&invalid).is_none());
+        let mut invalid = document.clone();
+        invalid["pages"][0]["widgets"][1]["fields"][0]["name"] = json!("itemid.0._reference");
+        assert!(sources(&invalid).is_none());
+
+        document["dashboardid"] = json!("51");
+        document["userid"] = json!("52");
+        document["private"] = json!("1");
+        document["users"] = json!([]);
+        document["userGroups"] = json!([]);
+        document["pages"][0]["dashboard_pageid"] = json!("53");
+        document["pages"][1]["dashboard_pageid"] = json!("54");
+        document["pages"][0]["widgets"][0]["widgetid"] = json!("55");
+        document["pages"][0]["widgets"][1]["widgetid"] = json!("56");
+        document["pages"][0]["widgets"][2]["widgetid"] = json!("57");
+        document["pages"][1]["widgets"][0]["widgetid"] = json!("58");
+        assert_eq!(graph_and_items_composition_readback(&document), Some(true));
+        for (pointer, value) in [
+            ("/dashboardid", json!("0")),
+            ("/pages/1/dashboard_pageid", json!("53")),
+            ("/pages/1/widgets/0/widgetid", json!("55")),
+            ("/pages/0/widgets/1/widgetid", Value::Null),
+            ("/display_period", json!("120")),
+        ] {
+            let mut changed = document.clone();
+            *changed
+                .pointer_mut(pointer)
+                .unwrap_or_else(|| panic!("fixture pointer")) = value;
+            assert_eq!(graph_and_items_composition_readback(&changed), Some(false));
+        }
+        let details_item = json!({
+            "widgetid":"59","type":"item","name":"Details Item","x":"18","y":"0","width":"12",
+            "height":"4","view_mode":"0","fields":[{"name":"itemid.0","type":"4","value":"17"}],
+        });
+        document["pages"][1]["widgets"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("details widgets"))
+            .push(details_item);
+        assert_eq!(graph_and_items_composition_readback(&document), Some(true));
+        document["pages"][1]["widgets"][1]["fields"][0]["value"] = json!("13");
+        assert_eq!(graph_and_items_composition_readback(&document), Some(false));
     }
 
     #[test]
