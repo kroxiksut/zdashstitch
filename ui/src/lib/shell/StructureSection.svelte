@@ -1,14 +1,14 @@
 <script lang="ts">
   import type { I18n } from '../i18n';
-  import { Button, Checkbox, SelectField, TreeList, type DisplayText, type LocalizedText, type UserText } from '../components';
+  import { Button, TreeList, type DisplayText, type LocalizedText, type UserText } from '../components';
   import ComingLater from './ComingLater.svelte';
+  import GraphAppearance from './GraphAppearance.svelte';
   import WorkcopyStyleAction from '../library/WorkcopyStyleAction.svelte';
   import WorkcopyBlueprintAction from '../library/WorkcopyBlueprintAction.svelte';
   import { widgetCount, type DraftDetail } from './drafts';
   import { dashboardPropertiesText, displayName, numberedPageName, periodText, widgetGeometry, widgetTypeName } from './format';
   import {
     DEFAULT_SCREEN_WIDTH,
-    SCREEN_WIDTHS,
     previewAspectRatio,
     rowsUsed,
     widgetBox
@@ -80,8 +80,8 @@
           id: widgetId,
           label: { value: displayName(widget.name, widgetTypeName(i18n, widget.type)), kind: 'user' },
           level: base + 2,
-          detail: { value: widgetGeometry(i18n, widget), kind: 'user' },
-          note: widget.editable ? undefined : { id: 'common.state.edit_unsupported' }
+          detail: { value: readonly ? widgetTypeName(i18n, widget.type) : widgetGeometry(i18n, widget), kind: 'user' },
+          note: widget.editable || (readonly && widget.type === 'svggraph') ? undefined : { id: 'common.state.edit_unsupported' }
         });
         refs.set(widgetId, { kind: 'widget', page: pageIndex, widget: widgetIndex });
       });
@@ -90,8 +90,6 @@
   });
 
   let selectedNode = $state<string | undefined>(undefined);
-  let screenWidth = $state<string>(String(DEFAULT_SCREEN_WIDTH));
-  let synthetic = $state(false);
 
   const selectedRef = $derived(selectedNode === undefined ? undefined : tree.refs.get(selectedNode));
   const pageIndex = $derived(selectedRef && selectedRef.kind !== 'dashboard' ? selectedRef.page : 0);
@@ -100,16 +98,12 @@
     selectedRef?.kind === 'widget' ? draft.pages[selectedRef.page]?.widgets[selectedRef.widget] : undefined
   );
   const rows = $derived(page ? rowsUsed(page.widgets) : 0);
-  const aspectRatio = $derived(previewAspectRatio(Number(screenWidth), rows));
-  const screenOptions = SCREEN_WIDTHS.map((width) => ({
-    value: String(width),
-    label: { id: 'draft.preview.screen_width' as const, params: { width: String(width) } }
-  }));
+  const aspectRatio = $derived(previewAspectRatio(DEFAULT_SCREEN_WIDTH, rows));
 </script>
 
 <section class="workspace-section" aria-labelledby="structure-title">
   <h2 id="structure-title">{i18n.t('draft.nav.structure')}</h2>
-  <p class="muted">{i18n.t('draft.structure.grid_help')}</p>
+  {#if !readonly}<p class="muted">{i18n.t('draft.structure.grid_help')}</p>{/if}
 
   <div class="structure-layout">
     <div class="structure-tree">
@@ -128,6 +122,20 @@
         <section class="selected-widget" aria-labelledby="structure-selected-title">
           <h3 id="structure-selected-title">{displayName(selectedWidget.name, widgetTypeName(i18n, selectedWidget.type))}</h3>
           <p class="muted">{widgetGeometry(i18n, selectedWidget)}</p>
+          {#if selectedWidget.graph_appearance}
+            {#each selectedWidget.graph_appearance.datasets ?? [] as dataset}
+              {#if dataset.label}<p>{dataset.label}</p>{/if}
+              {#if dataset.host_patterns.length}<p>{i18n.t('draft.preview.graph_hosts', { patterns: dataset.host_patterns.join(', ') })}</p>{/if}
+              {#if dataset.item_patterns.length}<p>{i18n.t('draft.preview.graph_items', { patterns: dataset.item_patterns.join(', ') })}</p>{/if}
+              {#each dataset.sources ?? [] as source}
+                <p>{source.host_name ?? i18n.t('server.preview.source_host_unknown')} · {source.item_name ?? i18n.t('server.preview.source_item_unknown')}{source.units ? ` (${source.units})` : ''}</p>
+              {/each}
+              {#if dataset.unresolved_items}<p>{i18n.t('draft.preview.graph_unresolved', { count: dataset.unresolved_items })}</p>{/if}
+            {/each}
+            {#each selectedWidget.graph_appearance.references ?? [] as reference}
+              <p>{i18n.t(reference.kind === 'time' ? 'draft.preview.reference_time' : reference.kind === 'item' ? 'draft.preview.reference_item' : reference.kind === 'host' ? 'draft.preview.reference_host' : 'draft.preview.reference_other', { name: reference.source_kind === 'dashboard' ? i18n.t('draft.preview.graph_reference_dashboard') : reference.target_name ?? i18n.t('draft.preview.graph_reference_unknown') })}</p>
+            {/each}
+          {/if}
           {#if !readonly}
             <ComingLater {i18n} id="structure-widget-edit" hint={{ id: 'editor.unavailable_yet' }}>
               <Button {i18n} label={{ id: 'draft.structure.action.edit_widget' }} disabled />
@@ -154,23 +162,7 @@
 
     <section class="preview-panel" aria-labelledby="preview-title">
       <h3 id="preview-title">{i18n.t('draft.preview.title')}</h3>
-      <div class="preview-controls">
-        <SelectField
-          {i18n}
-          id="preview-screen-width"
-          label={{ id: 'draft.preview.screen_width', params: { width: screenWidth } }}
-          options={screenOptions}
-          bind:value={screenWidth}
-        />
-        <Checkbox
-          {i18n}
-          id="preview-synthetic"
-          label={{ id: 'draft.preview.synthetic.toggle' }}
-          description={{ id: 'common.state.coming_later' }}
-          bind:checked={synthetic}
-          disabled
-        />
-      </div>
+      <p class="muted">{i18n.t('server.preview.layout_only')}</p>
       {#if page}
         <div class="preview-canvas" style:aspect-ratio={aspectRatio}>
           {#each page.widgets as widget, widgetIndex (widget.id)}
@@ -179,6 +171,8 @@
             <button
               type="button"
               class="preview-widget"
+              class:graph-preview={widget.type === 'svggraph'}
+              aria-label={displayName(widget.name, widgetTypeName(i18n, widget.type))}
               aria-pressed={selectedNode === nodeId}
               style:left={`${box.left}%`}
               style:width={`${box.width}%`}
@@ -188,12 +182,24 @@
                 selectedNode = nodeId;
               }}
             >
-              <span class="widget-name">{displayName(widget.name, widgetTypeName(i18n, widget.type))}</span>
-              <span class="technical">{widget.type}</span>
+              {#if widget.graph_appearance?.show_header !== false}<span class="widget-name">{displayName(widget.name, widgetTypeName(i18n, widget.type))}</span>{/if}
+              {#if widget.type !== 'svggraph'}<span class="muted">{widgetTypeName(i18n, widget.type)}</span>{/if}
+              {#if widget.type === 'svggraph'}<GraphAppearance {i18n} appearance={widget.graph_appearance} />{/if}
             </button>
           {/each}
         </div>
-        <p class="muted">{i18n.t('draft.preview.rows_shown', { shown: rows })}</p>
+        {#if readonly}
+          {#each page.widgets.filter((widget) => widget.type === 'svggraph') as graph (graph.id)}
+            <section class="preview-sources" aria-label={i18n.t('server.preview.source_title', { name: displayName(graph.name, widgetTypeName(i18n, graph.type)) })}>
+              <h4>{i18n.t('server.preview.source_title', { name: displayName(graph.name, widgetTypeName(i18n, graph.type)) })}</h4>
+              {#if graph.sources?.length}
+                <ul>{#each graph.sources as source}<li>{source.host_name ?? i18n.t('server.preview.source_host_unknown')} · {source.item_name ?? i18n.t('server.preview.source_item_unknown')}</li>{/each}</ul>
+              {:else if graph.sources === undefined}<p class="muted">{i18n.t('server.preview.sources_unavailable')}</p>
+              {:else if !graph.sources_partial}<p class="muted">{i18n.t('server.preview.source_empty')}</p>{/if}
+              {#if graph.sources_partial}<p class="muted">{i18n.t('server.preview.sources_partial')}</p>{/if}
+            </section>
+          {/each}
+        {/if}
       {/if}
       {#if draft.compatibility}
         <p class="muted">{i18n.t('draft.compat.label', { min_version: draft.compatibility.min_version })}</p>

@@ -190,6 +190,10 @@ pub struct StoredItemMetadata {
     pub units: String,
     /// Key of [`LocalMetadata::value_maps`].
     pub valuemapid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_name: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

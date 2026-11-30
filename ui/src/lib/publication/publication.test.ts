@@ -7,9 +7,10 @@ import PublicationSection from '../bindings/PublicationSection.svelte';
 import { ReplaceHostStore } from '../bindings/store.svelte';
 import { resolveText } from '../components';
 import { catalogs, createI18n, type MessageId } from '../i18n';
+import type { PortablePageWidget } from '../library/client';
 import { createHttpPublicationClient, createMemoryPublicationClient, publicationFailure } from './client';
-import { EVIDENCE_CODES, JOURNAL_STATES, PUBLICATION_ERROR_CODES, evidenceText, publicationCodeText, resultBody, STATE_LABEL } from './messages';
-import { zabbixDashboardUrl } from './model';
+import { EVIDENCE_CODES, JOURNAL_STATES, PUBLICATION_ERROR_CODES, evidenceText, intentText, publicationCodeText, resultBody, STATE_LABEL } from './messages';
+import { portableAppendWidget, supportsPortableAppendSelection, zabbixDashboardUrl, type JournalEntry, type JournalList } from './model';
 import RecoveryBanner from './RecoveryBanner.svelte';
 import { PublicationStore, RecoveryStore } from './store.svelte';
 import WriteStep from './WriteStep.svelte';
@@ -17,6 +18,27 @@ import WriteStep from './WriteStep.svelte';
 // Fixtures are the synthetic DEMO data; no real infrastructure.
 const i18n = createI18n('ru');
 const en = createI18n('en');
+
+it('offers the verified standalone cards and the Graph with three cards for append review', () => {
+  const layout = { mode: 'fixed', x: 0, y: 0, w: 12, h: 4 } as const;
+  const graph: PortablePageWidget = { type: 'graph', id: 'graph', title: 'Graph', layout, expansion: 'series_per_host', series: [] };
+  const pattern: PortablePageWidget = { type: 'zabbix', id: 'pattern', name: 'Graph', widget_type: 'svggraph', registry_state: 'known', layout,
+    fields: [{ name: 'ds.0.items.0', value: { kind: 'dynamic_pattern', value: 'Probe*' } }] };
+  const item: PortablePageWidget = { type: 'item_value', id: 'item', title: 'Item', layout, expansion: 'single',
+    metric: { catalog: 'catalog', metric: 'probe' }, hosts: { role: 'targets', selection: 'one' } };
+  const discovered: PortablePageWidget = { type: 'zabbix', id: 'lld', name: 'Discovered', widget_type: 'item', registry_state: 'known', layout,
+    fields: [{ name: 'itemid.0', field_type: 4, registry_state: 'known', value: { kind: 'lld_instance' } }] };
+  const second = { ...item, id: 'second-item' };
+  const opaque = { ...discovered, registry_state: 'unknown' } as const;
+  const repeated = { ...item, expansion: 'widget_per_host' } as const;
+  expect([item, repeated, opaque, discovered].filter(portableAppendWidget)).toEqual([item, discovered]);
+  for (const selection of [[item], [discovered], [graph], [graph, discovered], [pattern, item, second, discovered]]) {
+    expect(supportsPortableAppendSelection(selection)).toBe(true);
+  }
+  for (const selection of [[], [item, discovered], [graph, item, second, discovered], [pattern, item, second, opaque]]) {
+    expect(supportsPortableAppendSelection(selection)).toBe(false);
+  }
+});
 
 const draft = {
   local_id: 'demo-synthetic-01',
@@ -71,6 +93,14 @@ describe('publication codes → message IDs', () => {
     expect(resolveText(i18n, STATE_LABEL.manual_check_required)).toBe('Нужна проверка вручную');
   });
 
+  it('names portable publication operations in both journal locales', () => {
+    for (const intent of ['create_dashboard', 'append_page', 'append_widgets', 'update_created']) {
+      const label = intentText(intent);
+      expect(label.id).not.toBe('intent.unknown');
+      expect(resolveText(i18n, label)).not.toBe(resolveText(en, label));
+    }
+  });
+
   it('builds «Открыть в Zabbix» only for an http(s) profile address and a numeric dashboard ID', () => {
     // Addresses are assembled here because UI sources may not contain literal remote URLs.
     const address = (scheme: string, rest: string): string => `${scheme}:${'/'.repeat(2)}${rest}`;
@@ -85,6 +115,62 @@ describe('publication codes → message IDs', () => {
 });
 
 describe('HTTP client', () => {
+  it('passes the opaque history cursor and preserves completed operation summaries', async () => {
+    const paths: string[] = [];
+    const fetcher = (async (input: RequestInfo | URL) => {
+      paths.push(String(input));
+      return new Response(JSON.stringify({ deployments: [], recovery: [], history: {
+        items: [{ operation_id: 'zds-older', intent: 'append_page', state: 'verified', confirmed_at: '2026-11-28T00:00:00Z', target: { name: 'Panel' } }],
+        next_cursor: null, damaged: false
+      } }), { headers: { 'Content-Type': 'application/json' } });
+    }) as typeof fetch;
+    const result = await createHttpPublicationClient(fetcher).deployments('pg-test', '42:zds-b');
+    expect(paths).toEqual(['/api/drafts/pg-test/deployments?cursor=42%3Azds-b']);
+    expect(result.history?.items[0].operation_id).toBe('zds-older');
+  });
+  it('reopens the last completed operation by its stored journal ID', async () => {
+    const operationId = 'zds-completed-operation';
+    const paths: string[] = [];
+    const fetcher = (async (input: RequestInfo | URL) => {
+      const path = String(input);
+      paths.push(path);
+      const body = path.endsWith('/deployments') ? {
+        deployments: [{ deployment_id: 'deployment', last_operation_id: operationId }],
+        recovery: [],
+      } : {
+        operation_id: operationId, state: 'verified', transitions: [],
+        plan_created_at: '2026-11-28T00:00:00Z', confirmed_at: '2026-11-28T00:00:00Z',
+      };
+      return new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
+    }) as typeof fetch;
+    const client = createHttpPublicationClient(fetcher);
+    const { deployments, recovery } = await client.deployments('od-test');
+    expect(recovery).toEqual([]);
+    const store = new RecoveryStore(client);
+    await store.show(deployments[0].last_operation_id);
+    expect(store.shown).toMatchObject({ operation_id: operationId, state: 'verified' });
+    expect(paths).toEqual(['/api/drafts/od-test/deployments', `/api/publication/journal/${operationId}`]);
+  });
+
+  it('sends automatic Append without invented coordinates and preserves manual coordinates', async () => {
+    const bodies: unknown[] = [];
+    const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/session') return new Response(JSON.stringify({ csrf_token: 'csrf-1' }), { status: 200 });
+      bodies.push(JSON.parse(String(init?.body)));
+      return new Response(JSON.stringify({ code: 'plan_not_found', params: {} }), { status: 404, headers: { 'Content-Type': 'application/json' } });
+    }) as typeof fetch;
+    const client = createHttpPublicationClient(fetcher);
+    const common = { connection_id: 'c1', revision: 1 };
+    const target = { dashboardid: '12', pageid: '34', source_page_id: 'page' };
+    await client.planPortableUpdate('d1', { ...common, intent: { kind: 'append_widgets', ...target,
+      auto_place: true, widgets: [{ widget_id: 'graph' }] } }).catch(() => undefined);
+    await client.planPortableUpdate('d1', { ...common, intent: { kind: 'append_widgets', ...target,
+      widgets: [{ widget_id: 'graph', x: 7, y: 3 }] } }).catch(() => undefined);
+    expect(bodies).toEqual([
+      { ...common, intent: { kind: 'append_widgets', ...target, auto_place: true, widgets: [{ widget_id: 'graph' }] } },
+      { ...common, intent: { kind: 'append_widgets', ...target, widgets: [{ widget_id: 'graph', x: 7, y: 3 }] } },
+    ]);
+  });
   it('sends only the handle, the shown plan ID and the confirmation, with the CSRF token', async () => {
     const calls: Array<{ path: string; init: RequestInit }> = [];
     const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -153,6 +239,40 @@ describe('publication flow (memory client)', () => {
     const memory = createMemoryPublicationClient({ drafts: {} });
     await expect(memory.quarantine('zds-missing')).rejects.toMatchObject({ code: 'operation_not_found' });
   });
+
+  it('keeps the refreshed journal when an older recovery read completes late', async () => {
+    const { client, recovery } = await stores();
+    const staleList = recovery.list;
+    if (staleList === null) throw new Error('missing recovery fixture');
+    let finishOldRead!: (list: JournalList) => void;
+    const oldRead = new Promise<JournalList>((resolve) => { finishOldRead = resolve; });
+    let nextRead = oldRead;
+    const store = new RecoveryStore({ ...client, journal: () => nextRead });
+    const loading = store.load();
+    nextRead = Promise.resolve({ unfinished: [], damaged: [] });
+    await store.load();
+    finishOldRead(staleList);
+    await loading;
+    expect(store.count).toBe(0);
+  });
+
+  it('keeps the opened journal entry when an older read completes late', async () => {
+    const { client, recovery } = await stores();
+    const fixture = recovery.list?.unfinished[0];
+    if (!fixture) throw new Error('missing recovery fixture');
+    let finishOldRead!: (entry: JournalEntry) => void;
+    const oldRead = new Promise<JournalEntry>((resolve) => { finishOldRead = resolve; });
+    const store = new RecoveryStore({
+      ...client, entry: (id) => id === 'old' ? oldRead : Promise.resolve({ ...fixture, operation_id: id })
+    });
+    const openingOld = store.show('old');
+    await store.show('new');
+    finishOldRead({ ...fixture, operation_id: 'old' });
+    await openingOld;
+    expect(store.shown?.operation_id).toBe('new');
+    store.dismissEntry();
+    expect(store.shown).toBeNull();
+  });
 });
 
 describe('publication screens', () => {
@@ -214,6 +334,27 @@ describe('publication screens', () => {
     expect(body).toContain('Закрыть без сверки');
     expect(body).toContain('Убрать в карантин');
     expect(body).not.toMatch(/\{[a-z_]+\}/);
+  });
+
+  it('opens a portable operation journal after it leaves the recovery list', async () => {
+    const { client, recovery } = await stores();
+    const unfinished = recovery.list?.unfinished[0];
+    if (!unfinished) throw new Error('missing recovery fixture');
+    const entry = { ...unfinished, intent: 'append_page', state: 'verified', progress: 'finished', sends: 1 } as const;
+    const journal = new RecoveryStore({
+      ...client,
+      journal: async () => ({ unfinished: [], damaged: [] }),
+      entry: async () => entry
+    });
+    await journal.load();
+    await journal.show(entry.operation_id);
+    const { body } = render(RecoveryBanner, {
+      props: { i18n, store: journal, localId: entry.source?.local_id, profileName: () => 'Тестовое подключение', draftName: () => 'Тестовая страница', activeConnectionId: null }
+    });
+    expect(body).toContain('Журнал операции');
+    expect(body).toContain(resolveText(i18n, intentText('append_page')));
+    expect(body).toContain('Тестовая страница');
+    expect(body).not.toContain('Найдена незавершённая операция');
   });
 
   it('uses only synthetic demo values', () => {

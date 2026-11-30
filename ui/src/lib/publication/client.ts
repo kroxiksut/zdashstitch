@@ -48,7 +48,9 @@ export type PortableUpdateIntent =
   | { kind: 'append_page'; dashboardid: string; after_pageid?: string; source_page_id?: string }
   | { kind: 'append_widget'; dashboardid: string; pageid: string; x: number; y: number }
   | { kind: 'append_widgets'; dashboardid: string; pageid: string; source_page_id: string;
-      widgets: Array<{ widget_id: string; x: number; y: number }> }
+      widgets: Array<{ widget_id: string; x: number; y: number }>; auto_place?: false }
+  | { kind: 'append_widgets'; dashboardid: string; pageid: string; source_page_id: string;
+      widgets: Array<{ widget_id: string } & ({ x?: never; y?: never } | { x: number; y: number })>; auto_place: true }
   | { kind: 'update_created'; deployment_id: string }
   | { kind: 'change_access'; deployment_id: string; access: AccessSelection };
 export type SharingPermission = 'read_only' | 'read_write';
@@ -78,7 +80,7 @@ export interface PortablePublicationClient {
   }>;
   planPortableUpdate(localId: string, input: { connection_id: string; revision: number; intent: PortableUpdateIntent }): Promise<{
     handle: string;
-    plan: { action: 'append_page' | 'append_widgets' | 'update_created'; plan_id: string; target_name: string; write_requests: number;
+    plan: { action: 'append_page' | 'append_widgets' | 'update_created'; plan_id: string; target_name: string; dashboardid: string; write_requests: number;
       source_name: string; changes: PortableUpdateChange[]; removes_content: boolean; repeats_append: boolean;
       access_change?: { before: AccessState; after: AccessState } | null };
   }>;
@@ -86,9 +88,10 @@ export interface PortablePublicationClient {
     state: PortableLinkStatus;
     remote: import('./model').RemoteDiff | null;
   }>;
-  deployments(localId: string): Promise<{
-    deployments: Array<{ deployment_id: string; connection_id: string; dashboard_name: string; source_revision: number; dashboard: { dashboardid: string } }>;
+  deployments(localId: string, cursor?: string): Promise<{
+    deployments: Array<{ deployment_id: string; connection_id: string; dashboard_name: string; source_revision: number; last_operation_id: string; dashboard: { dashboardid: string } }>;
     recovery: JournalEntry[];
+    history?: { items: Array<{ operation_id: string; intent: string; state: string; confirmed_at: string | null; target: { name: string | null } }>; next_cursor: string | null; damaged: boolean };
   }>;
 }
 
@@ -223,10 +226,11 @@ export function createHttpPublicationClient(fetcher: typeof fetch = (...args) =>
     checkDeployment(localId, deploymentId) {
       return send('GET', `/api/drafts/${encodeURIComponent(localId)}/deployments/${encodeURIComponent(deploymentId)}/check`);
     },
-    async deployments(localId) {
+    async deployments(localId, cursor) {
       type WireDeployments = Omit<Awaited<ReturnType<PortablePublicationClient['deployments']>>, 'recovery'> & { recovery: WireEntry[] };
-      const wire = await send<WireDeployments>('GET', `/api/drafts/${encodeURIComponent(localId)}/deployments`);
-      return { deployments: wire.deployments, recovery: wire.recovery.map(entryFromWire) };
+      const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+      const wire = await send<WireDeployments>('GET', `/api/drafts/${encodeURIComponent(localId)}/deployments${query}`);
+      return { deployments: wire.deployments, recovery: wire.recovery.map(entryFromWire), history: wire.history };
     },
     async check(localId) {
       return checkFromWire(await send<WireCheck>('POST', draft(localId, 'check')));

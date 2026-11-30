@@ -43,7 +43,7 @@ use std::{collections::BTreeMap, future::Future, sync::Arc};
 use axum::{
     Extension, Json, Router,
     body::Bytes,
-    extract::State,
+    extract::{Query, State},
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -1595,12 +1595,21 @@ async fn portable_deployments(
     Extension(connections): Extension<ConnectionsHandle>,
     Extension(drafts): Extension<DraftsHandle>,
     PathParams(local_id): PathParams<String>,
+    Query(page): Query<HistoryQuery>,
 ) -> Response {
     #[derive(Serialize)]
     struct DeploymentsBody {
         deployments: Vec<zdashstitch_core::formats::DeploymentStateV2>,
         recovery: Vec<EntryBody>,
+        history: HistoryPage,
     }
+    let Ok(limit) = history_limit(page.limit) else {
+        return code(StatusCode::BAD_REQUEST, "history_limit_invalid").into_response();
+    };
+    let cursor = match page.cursor.as_deref().map(parse_history_cursor).transpose() {
+        Ok(value) => value,
+        Err(()) => return code(StatusCode::BAD_REQUEST, "history_cursor_invalid").into_response(),
+    };
     respond(
         run(
             connections,
@@ -1609,10 +1618,8 @@ async fn portable_deployments(
                 let deployments = workcopies
                     .portable_deployments(&local_id)
                     .map_err(workcopy_failure)?;
-                let entries = journal
-                    .list()
-                    .map_err(|error| journal_failure(&error))?
-                    .entries;
+                let listing = journal.list().map_err(|error| journal_failure(&error))?;
+                let entries = listing.entries;
                 let recovery = entries
                     .iter()
                     .filter(|entry| {
@@ -1638,11 +1645,302 @@ async fn portable_deployments(
                 Ok(DeploymentsBody {
                     deployments,
                     recovery,
+                    history: history_page(
+                        &entries,
+                        &local_id,
+                        cursor.as_ref(),
+                        limit,
+                        listing
+                            .damaged
+                            .iter()
+                            .any(|entry| entry.may_belong_to_source(&local_id)),
+                    ),
                 })
             },
         )
         .await,
     )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HistoryQuery {
+    limit: Option<usize>,
+    cursor: Option<String>,
+}
+
+#[derive(Serialize)]
+struct HistoryItem {
+    operation_id: String,
+    intent: String,
+    state: &'static str,
+    confirmed_at: Option<String>,
+    target: TargetBody,
+}
+
+#[derive(Serialize)]
+struct HistoryPage {
+    items: Vec<HistoryItem>,
+    next_cursor: Option<String>,
+    damaged: bool,
+}
+
+fn history_limit(limit: Option<usize>) -> Result<usize, ()> {
+    let limit = limit.unwrap_or(50);
+    if (1..=100).contains(&limit) {
+        Ok(limit)
+    } else {
+        Err(())
+    }
+}
+
+fn parse_history_cursor(value: &str) -> Result<(u64, String), ()> {
+    let (time, id) = value.split_once(':').ok_or(())?;
+    let time = time.parse::<u64>().map_err(|_| ())?;
+    if !zdashstitch_application::publish_journal::is_operation_id(id) {
+        return Err(());
+    }
+    Ok((time, id.to_owned()))
+}
+
+fn history_before(time: u64, id: &str, cursor: Option<&(u64, String)>) -> bool {
+    cursor.is_none_or(|(cursor_time, cursor_id)| (time, id) < (*cursor_time, cursor_id.as_str()))
+}
+
+fn history_page(
+    entries: &[JournalEntry],
+    local_id: &str,
+    cursor: Option<&(u64, String)>,
+    limit: usize,
+    damaged: bool,
+) -> HistoryPage {
+    let mut selected: Vec<_> = entries
+        .iter()
+        .filter(|entry| {
+            (entry.intent == "create_dashboard" || entry.is_portable_update())
+                && entry
+                    .source
+                    .as_ref()
+                    .is_some_and(|source| source.local_id == local_id)
+                && entry.progress.as_str() == "finished"
+                && history_before(entry.confirmed_at_ms, &entry.operation_id, cursor)
+        })
+        .collect();
+    selected.sort_unstable_by(|a, b| {
+        (b.confirmed_at_ms, b.operation_id.as_str())
+            .cmp(&(a.confirmed_at_ms, a.operation_id.as_str()))
+    });
+    let more = selected.len() > limit;
+    selected.truncate(limit);
+    let next_cursor = if more {
+        selected
+            .last()
+            .map(|entry| format!("{}:{}", entry.confirmed_at_ms, entry.operation_id))
+    } else {
+        None
+    };
+    HistoryPage {
+        items: selected
+            .into_iter()
+            .map(|entry| HistoryItem {
+                operation_id: entry.operation_id.clone(),
+                intent: entry.intent.clone(),
+                state: entry.state.as_str(),
+                confirmed_at: rfc3339_utc_ms(entry.confirmed_at_ms),
+                target: TargetBody::from(&entry.target),
+            })
+            .collect(),
+        next_cursor,
+        damaged,
+    }
+}
+
+#[cfg(test)]
+pub(super) mod history_pagination_tests {
+    use super::{history_before, history_limit, history_page, parse_history_cursor};
+    use std::{fs, path::Path, time::Instant};
+
+    pub(in crate::drafts) fn write_history_entry(
+        journal: &Path,
+        index: usize,
+        draft: &str,
+        at_ms: u64,
+    ) -> String {
+        let id = format!("zds-{index:05}");
+        let header = serde_json::json!({
+            "format": "zdashstitch.journal/v0",
+            "storage_scope": "local_only",
+            "operation_id": id,
+            "seq": 0,
+            "state": "confirmed",
+            "at_ms": at_ms,
+            "operation": {
+                "kind": "create",
+                "intent": "create_dashboard",
+                "connection_id": "test",
+                "server_version": "8.0.0",
+                "endpoint_fingerprint": "a".repeat(64),
+                "server_identity": "b".repeat(64),
+                "target": {"kind": "new_dashboard", "name": "Test"},
+                "source": {"local_id": draft, "revision": 1},
+                "source_fingerprint": "c".repeat(64),
+                "expected_fingerprint": "d".repeat(64),
+                "owner_userid": "1",
+                "plan_created_at_ms": at_ms - 1,
+                "confirmed_at_ms": at_ms,
+            },
+        });
+        let end = serde_json::json!({
+            "format": "zdashstitch.journal/v0",
+            "storage_scope": "local_only",
+            "operation_id": id,
+            "seq": 1,
+            "state": "failed_before_send",
+            "at_ms": at_ms + 1,
+        });
+        assert!(
+            fs::write(
+                journal.join(format!("{id}.jsonl")),
+                format!("{header}\n{end}\n")
+            )
+            .is_ok()
+        );
+        id
+    }
+
+    pub(in crate::drafts) fn corrupt_history_tail(journal: &Path, id: &str) {
+        let path = journal.join(format!("{id}.jsonl"));
+        let Ok(raw) = fs::read_to_string(&path) else {
+            panic!("read entry")
+        };
+        let Some((header, _)) = raw.split_once('\n') else {
+            panic!("entry header")
+        };
+        assert!(fs::write(path, format!("{header}\ninvalid\n")).is_ok());
+    }
+
+    #[test]
+    fn cursor_keeps_equal_timestamps_and_ignores_newer_insertions() {
+        assert_eq!(history_limit(None), Ok(50));
+        assert_eq!(history_limit(Some(100)), Ok(100));
+        assert!(history_limit(Some(0)).is_err());
+        assert!(history_limit(Some(101)).is_err());
+        let Ok(cursor) = parse_history_cursor("42:zds-b") else {
+            panic!("valid cursor")
+        };
+        assert!(history_before(42, "zds-a", Some(&cursor)));
+        assert!(history_before(41, "zds-z", Some(&cursor)));
+        assert!(!history_before(42, "zds-b", Some(&cursor)));
+        assert!(!history_before(42, "zds-c", Some(&cursor)));
+        assert!(!history_before(43, "zds-a", Some(&cursor)));
+        assert!(parse_history_cursor("42:../bad").is_err());
+        assert!(parse_history_cursor("bad:zds-a").is_err());
+    }
+
+    #[test]
+    fn history_pages_only_finished_entries_of_the_selected_draft() {
+        let Ok(directory) = tempfile::tempdir() else {
+            panic!("temporary directory")
+        };
+        let journal_path = directory.path().join("journal");
+        assert!(std::fs::create_dir(&journal_path).is_ok());
+        let draft = "db-00112233445566778899aabbccddeeff";
+        for n in 0..103 {
+            write_history_entry(&journal_path, n, draft, 42);
+        }
+        let journal = zdashstitch_application::PublishJournal::new(directory.path().to_path_buf());
+        let Ok(listing) = journal.list() else {
+            panic!("read journal")
+        };
+        assert!(listing.damaged.is_empty());
+        let first = history_page(&listing.entries, draft, None, 50, false);
+        assert_eq!(first.items.len(), 50);
+        let Some(cursor) = first.next_cursor.as_deref() else {
+            panic!("next cursor")
+        };
+        let Ok(cursor) = parse_history_cursor(cursor) else {
+            panic!("valid cursor")
+        };
+        let second = history_page(&listing.entries, draft, Some(&cursor), 100, false);
+        assert_eq!(second.items.len(), 53);
+        assert!(second.next_cursor.is_none());
+        assert_ne!(first.items[49].operation_id, second.items[0].operation_id);
+        assert!(
+            history_page(&listing.entries, "other", None, 50, false)
+                .items
+                .is_empty()
+        );
+    }
+
+    #[test]
+    #[ignore = "exercises the 10,000-file journal limit on local disk"]
+    fn history_pages_across_a_large_changing_journal() {
+        let Ok(directory) = tempfile::tempdir() else {
+            panic!("temporary directory")
+        };
+        let journal_path = directory.path().join("journal");
+        assert!(fs::create_dir(&journal_path).is_ok());
+        let draft = "db-00112233445566778899aabbccddeeff";
+        let other = "db-00112233445566778899aabbccddee00";
+        for index in 0..10_000 {
+            write_history_entry(
+                &journal_path,
+                index,
+                if index % 2 == 0 { draft } else { other },
+                42,
+            );
+        }
+        let journal = zdashstitch_application::PublishJournal::new(directory.path().to_path_buf());
+        let scan = |cursor: Option<&(u64, String)>| {
+            let started = Instant::now();
+            let Ok(listing) = journal.list() else {
+                panic!("read journal")
+            };
+            let scanned = started.elapsed();
+            let page = history_page(
+                &listing.entries,
+                draft,
+                cursor,
+                100,
+                !listing.damaged.is_empty(),
+            );
+            eprintln!(
+                "replayed={} damaged={} scan={scanned:?} total={:?}",
+                listing.entries.len(),
+                listing.damaged.len(),
+                started.elapsed()
+            );
+            page
+        };
+        let first = scan(None);
+        assert_eq!(first.items.len(), 100);
+        assert!(!first.damaged);
+        assert_eq!(first.items[0].operation_id, "zds-09998");
+        let Some(Ok(cursor)) = first.next_cursor.as_deref().map(parse_history_cursor) else {
+            panic!("valid cursor")
+        };
+        assert_eq!(cursor, (42, "zds-09800".into()));
+        for id in [cursor.1.as_str(), "zds-09798"] {
+            assert!(fs::remove_file(journal_path.join(format!("{id}.jsonl"))).is_ok());
+        }
+        corrupt_history_tail(&journal_path, "zds-09796");
+        let second = scan(Some(&cursor));
+        assert!(second.damaged);
+        let expected: Vec<_> = (9_596..=9_794)
+            .rev()
+            .step_by(2)
+            .map(|index| format!("zds-{index:05}"))
+            .collect();
+        assert_eq!(
+            second
+                .items
+                .iter()
+                .map(|item| &item.operation_id)
+                .collect::<Vec<_>>(),
+            expected.iter().collect::<Vec<_>>()
+        );
+        assert_eq!(second.next_cursor.as_deref(), Some("42:zds-09596"));
+    }
 }
 
 async fn plan_portable_update(

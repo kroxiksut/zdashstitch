@@ -172,6 +172,48 @@ pub(crate) fn only_blueprint(log: &[Operation]) -> Option<&AddWidgetEntry> {
 }
 
 impl AddWidgetEntry {
+    pub(super) fn preview_item_ids(&self) -> impl Iterator<Item = &str> {
+        self.fields.iter().filter_map(|field| match &field.value {
+            Some(ResolvedValue::Item(id))
+                if field.name.starts_with("ds.") && field.name.contains(".itemids.") =>
+            {
+                Some(id.as_str())
+            }
+            _ => None,
+        })
+    }
+
+    fn widget_with_metadata(&self, metadata: &super::formats::LocalMetadata) -> DraftWidget {
+        let widget = self.widget();
+        if widget.graph_appearance.is_none() {
+            return widget;
+        }
+        let fields: Vec<_> = self
+            .fields
+            .iter()
+            .filter_map(|field| match &field.value {
+                Some(ResolvedValue::Item(value)) if field.field_type == 4 => {
+                    Some(json!({"name":field.name,"type":4,"value":value}))
+                }
+                Some(ResolvedValue::Integer(value)) if field.field_type == 0 => {
+                    Some(json!({"name":field.name,"type":0,"value":value}))
+                }
+                Some(ResolvedValue::Text(value)) if field.field_type == 1 => {
+                    Some(json!({"name":field.name,"type":1,"value":value}))
+                }
+                _ => None,
+            })
+            .collect();
+        let raw = json!({"widgets":[{"fields":fields}]});
+        let mut page = DraftPage {
+            id: String::new(),
+            name: String::new(),
+            display_period: None,
+            widgets: vec![widget],
+        };
+        super::view::attach_graph_names(&raw, &mut page, metadata);
+        page.widgets.remove(0)
+    }
     pub fn well_formed(&self, base: &str) -> bool {
         let mut names = BTreeSet::new();
         self.op == ADD_WIDGET
@@ -278,6 +320,22 @@ impl AddWidgetEntry {
     }
 
     fn widget(&self) -> DraftWidget {
+        // Presentation does not depend on whether a metric binding is resolved.
+        // Do not include host/item IDs or reference fields in the preview input.
+        let display_fields: Vec<_> = self
+            .fields
+            .iter()
+            .filter_map(|field| {
+                let value = match &field.value {
+                    Some(ResolvedValue::Integer(value)) if field.field_type == 0 => json!(value),
+                    Some(ResolvedValue::Text(value)) if field.field_type == 1 => json!(value),
+                    _ if field.field_type == 4 && field.name.starts_with("ds.") => Value::Null,
+                    _ => return None,
+                };
+                Some(json!({"name": field.name, "type": field.field_type, "value": value}))
+            })
+            .collect();
+        let display = json!({"type": self.widget_type, "view_mode": self.view_mode, "fields": display_fields});
         DraftWidget {
             id: format!("local-widget-{}", self.seq),
             name: self.name.clone(),
@@ -293,6 +351,7 @@ impl AddWidgetEntry {
                 .filter(|field| field.value.is_none())
                 .count() as u32,
             blueprint_id: Some(self.blueprint_id.clone()),
+            graph_appearance: super::view::graph_appearance(&display),
         }
     }
 
@@ -377,6 +436,7 @@ impl AddWidgetEntry {
 pub(crate) fn apply_to_view(
     draft: &mut DraftDetail,
     operations: &[Operation],
+    metadata: &super::formats::LocalMetadata,
 ) -> Result<(), WorkcopyError> {
     for entry in operations.iter().filter_map(|op| match op {
         Operation::AddWidget(entry) => Some(entry),
@@ -387,7 +447,7 @@ pub(crate) fn apply_to_view(
             .iter_mut()
             .find(|page| page.id == entry.page_id)
             .ok_or_else(corrupt)?;
-        let widget = entry.widget();
+        let widget = entry.widget_with_metadata(metadata);
         check_location(page, &widget).map_err(|_| corrupt())?;
         page.widgets.push(widget);
     }
@@ -598,7 +658,7 @@ impl WorkcopyService {
         };
         let widget = entry.widget();
         let mut view = super::view::materialize(&file, base.raw_api_document(), &registry)?;
-        apply_to_view(&mut view, &log)?;
+        apply_to_view(&mut view, &log, &file.local_metadata)?;
         let page = view
             .pages
             .iter()
@@ -1157,6 +1217,67 @@ fn connect_error(error: zdashstitch_zabbix::ZabbixError) -> WorkcopyError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn graph_blueprint_keeps_display_fields_when_metric_is_unresolved() {
+        let record = json!({
+            "seq":1,"op":"add_widget","op_version":1,"recorded_at_ms":1,
+            "base_fingerprint":"f".repeat(64),
+            "blueprint_id":"91c0d2e4-6a1b-4f3c-8e5d-7b9a0c1d2e3f",
+            "blueprint_version":1,"page_id":"10","widget_type":"svggraph",
+            "name":"Graph","x":0,"y":0,"width":12,"height":6,"view_mode":0,
+            "fields":[
+                {"name":"ds.0.itemids.0","field_type":4,"value":null},
+                {"name":"ds.0.color.0","field_type":1,"value":{"kind":"text","value":"AABBCC"}},
+                {"name":"ds.0.type","field_type":0,"value":{"kind":"integer","value":3}},
+                {"name":"lefty_units","field_type":0,"value":{"kind":"integer","value":1}},
+                {"name":"lefty_static_units","field_type":1,"value":{"kind":"text","value":"%"}}
+            ]
+        });
+        let entry: AddWidgetEntry =
+            serde_json::from_value(record).unwrap_or_else(|_| panic!("valid local record"));
+        let reopened: AddWidgetEntry = serde_json::from_value(
+            serde_json::to_value(&entry).unwrap_or_else(|_| panic!("serialize")),
+        )
+        .unwrap_or_else(|_| panic!("reopen"));
+        let widget = reopened.widget();
+        let appearance = widget
+            .graph_appearance
+            .unwrap_or_else(|| panic!("appearance"));
+        assert_eq!(appearance.colors, ["AABBCC"]);
+        assert_eq!(appearance.left_units.as_deref(), Some("%"));
+        assert_eq!(appearance.datasets[0].draw_type, Some(3));
+        assert_eq!(appearance.datasets[0].unresolved_items, 1);
+        assert_eq!(widget.unbound_sources, 1);
+        let mut bound = entry;
+        bound.fields[0].value = Some(ResolvedValue::Item("12345".to_owned()));
+        let mut metadata = super::super::formats::LocalMetadata {
+            items_state: super::super::formats::ItemMetadataState::Complete,
+            items: Default::default(),
+            value_maps: Default::default(),
+            missing_items: 0,
+        };
+        metadata.items.insert(
+            "12345".to_owned(),
+            super::super::formats::StoredItemMetadata {
+                value_type: 3,
+                units: "B".to_owned(),
+                valuemapid: None,
+                display_name: Some("Memory".to_owned()),
+                owner_name: Some("Node".to_owned()),
+            },
+        );
+        let visual = bound.widget_with_metadata(&metadata);
+        let dataset = &visual
+            .graph_appearance
+            .as_ref()
+            .unwrap_or_else(|| panic!("appearance"))
+            .datasets[0];
+        assert_eq!(dataset.sources[0].item_name.as_deref(), Some("Memory"));
+        assert_eq!(dataset.sources[0].host_name.as_deref(), Some("Node"));
+        assert_eq!(dataset.unresolved_items, 0);
+        assert!(!format!("{visual:?}").contains("12345"));
+    }
 
     #[test]
     fn legacy_insert_is_readable_and_needs_explicit_rebinding_to_publish() {

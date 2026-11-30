@@ -35,6 +35,7 @@ const TRUST_REASONS = {
 
 /** Codes without parameters that map to one message each. */
 const SIMPLE_CODES = {
+  profile_order_changed: 'connection.order.changed',
   dns_unresolvable: 'errors.connection.dns_unresolvable',
   connection_refused: 'errors.connection.refused',
   host_unreachable_or_timeout: 'errors.connection.unreachable_or_timeout',

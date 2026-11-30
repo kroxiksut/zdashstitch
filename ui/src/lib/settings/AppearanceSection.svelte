@@ -42,13 +42,6 @@
       <h1 id="appearance-title">{i18n.t('settings.appearance.title')}</h1>
       <p class="hint">{i18n.t('settings.appearance.subtitle')}</p>
     </div>
-    <input
-      class="settings-search"
-      type="search"
-      aria-label={i18n.t('settings.search.placeholder')}
-      placeholder={i18n.t('settings.search.placeholder')}
-      disabled
-    />
   </header>
 
   {#if store.sessionOnly === 'changed'}

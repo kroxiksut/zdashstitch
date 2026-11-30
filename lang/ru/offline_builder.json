@@ -722,6 +722,18 @@
     "message": "Повторяемые виджеты: автоматическое размещение после привязки узлов сети",
     "placeholders": {}
   },
+  "offline_editor.pattern_expression": {
+    "message": "Выражение маски ({field})",
+    "placeholders": {"field":"text"}
+  },
+  "offline_editor.pattern_help": {
+    "message": "После изменения выражения просмотрите и подтвердите совпадения на целевом сервере перед публикацией.",
+    "placeholders": {}
+  },
+  "offline_editor.pattern_invalid": {
+    "message": "Введите маску длиной до 255 символов без управляющих символов.",
+    "placeholders": {}
+  },
   "offline_editor.opaque": {
     "message": "Поля доступны только для просмотра. Можно изменить положение и размер виджета или удалить его целиком.",
     "placeholders": {}

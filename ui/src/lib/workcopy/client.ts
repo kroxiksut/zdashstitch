@@ -19,6 +19,7 @@ import type {
   DraftsClient,
   DraftSummary
 } from '../shell/drafts';
+import type { GraphAppearance } from '../shell/drafts';
 import { parseTimestamp } from '../timestamp';
 
 // ---------------------------------------------------------------- wire types
@@ -83,6 +84,7 @@ interface WireDetail extends WireSummary {
       readonly editable: boolean;
       readonly unbound_sources?: number;
       readonly blueprint_id?: string;
+      readonly graph_appearance?: GraphAppearance;
     }>;
   }>;
   readonly properties: { readonly display_period: number; readonly auto_start: boolean } | null;
@@ -163,6 +165,8 @@ export interface PreviewWidget {
   readonly width: number;
   readonly height: number;
   readonly editable: boolean;
+  readonly sources?: ReadonlyArray<{ readonly host_name: string | null; readonly item_name: string | null }>;
+  readonly sources_partial?: boolean;
 }
 
 export interface PreviewPage {
@@ -356,6 +360,7 @@ export function createHttpWorkcopyClients(fetcher: typeof fetch = (...args) => f
   drafts: DraftsClient;
   server: ServerClient;
   portable: PortableClient;
+  refreshGraphNames: (connectionId: string, localId: string) => Promise<void>;
 } {
   let csrf: Promise<string> | null = null;
 
@@ -495,5 +500,7 @@ export function createHttpWorkcopyClients(fetcher: typeof fetch = (...args) => f
     }
   };
 
-  return { drafts, server, portable };
+  return { drafts, server, portable, refreshGraphNames: async (connectionId, localId) => {
+    await send('POST', `/api/server/${encodeURIComponent(connectionId)}/drafts/${encodeURIComponent(localId)}/refresh-graph-names`);
+  } };
 }

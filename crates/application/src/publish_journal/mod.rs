@@ -283,6 +283,14 @@ pub struct DamagedJournal {
 }
 
 impl DamagedJournal {
+    /// With no trusted source header, the operation could belong to any draft.
+    #[must_use]
+    pub fn may_belong_to_source(&self, local_id: &str) -> bool {
+        self.source_local_id
+            .as_deref()
+            .is_none_or(|source| source == local_id)
+    }
+
     /// A damaged file blocks its target, or every target when its target
     /// cannot be read.
     fn blocks(&self, key: &TargetKey) -> bool {
@@ -692,12 +700,7 @@ impl PublishJournal {
             damaged: report
                 .damaged
                 .into_iter()
-                .filter(|damaged| {
-                    damaged
-                        .source_local_id
-                        .as_deref()
-                        .is_none_or(|source| source == local_id)
-                })
+                .filter(|damaged| damaged.may_belong_to_source(local_id))
                 .collect(),
         })
     }
@@ -755,29 +758,31 @@ impl PublishJournal {
     pub(crate) fn check_portable_create(
         &self,
         key: &TargetKey,
-        mapping: &crate::portable_deployment::PlannedDeployment,
+        root_id: &str,
+        create_another: bool,
     ) -> Result<(), JournalError> {
         let listing = self.list()?;
         check_listing(&listing, key)?;
-        self.check_previous_portable_create(&listing, key, mapping)
+        self.check_previous_portable_create(&listing, key, root_id, create_another)
     }
 
     fn check_previous_portable_create(
         &self,
         listing: &JournalListing,
         key: &TargetKey,
-        mapping: &crate::portable_deployment::PlannedDeployment,
+        root_id: &str,
+        create_another: bool,
     ) -> Result<(), JournalError> {
         let deployments = crate::portable_deployment::load(&self.store)
             .map_err(|error| JournalError::new(error.code()))?;
-        if mapping.create_another {
+        if create_another {
             return Ok(());
         }
         let same_server = |connection: &str, endpoint: &str| {
             connection == key.connection_id || key.endpoint_fingerprint.as_deref() == Some(endpoint)
         };
         if let Some(previous) = deployments.iter().find(|entry| {
-            entry.state.root_id == mapping.root_id
+            entry.state.root_id == root_id
                 && same_server(&entry.state.connection_id, &entry.endpoint_fingerprint)
         }) {
             return Err(JournalError::new("portable_already_deployed")
@@ -796,7 +801,7 @@ impl PublishJournal {
                 && entry
                     .source
                     .as_ref()
-                    .is_some_and(|source| source.local_id == mapping.root_id)
+                    .is_some_and(|source| source.local_id == root_id)
         }) {
             return Err(JournalError::new("portable_already_deployed")
                 .with("operation_id", &previous.operation_id));
@@ -839,7 +844,12 @@ impl PublishJournal {
         check_listing(&listing, &key)?;
         self.check_pending_portable_update(&listing, &key)?;
         if let Some(mapping) = &record.planned_deployment {
-            self.check_previous_portable_create(&listing, &key, mapping)?;
+            self.check_previous_portable_create(
+                &listing,
+                &key,
+                &mapping.root_id,
+                mapping.create_another,
+            )?;
         }
         let mut line = LineFile::transition(
             operation_id,

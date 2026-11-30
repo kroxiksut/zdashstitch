@@ -1,7 +1,7 @@
 {
   "publication.portable.source_page": {"message":"Исходная страница","placeholders":{}},
-  "publication.portable.source_widgets": {"message":"Графики для добавления","placeholders":{}},
-  "publication.portable.append_selected": {"message":"Добавить выбранные графики","placeholders":{}},
+  "publication.portable.source_widgets": {"message":"Виджеты для добавления","placeholders":{}},
+  "publication.portable.append_selected": {"message":"Добавить выбранные виджеты","placeholders":{}},
   "publication.portable.check_link": {"message":"Проверить на сервере","placeholders":{}},
   "publication.portable.current": {"message":"Панель совпадает с сохранённой версией.","placeholders":{}},
   "publication.portable.changed": {"message":"Панель изменилась на сервере. Импортируйте текущую версию для проверки или явно создайте ещё одну панель.","placeholders":{}},
@@ -30,6 +30,7 @@
   "publication.portable.choose_target": {"message":"Выбрать личную панель","placeholders":{}},
   "publication.portable.select": {"message":"Выбрать","placeholders":{}},
   "publication.portable.target_page": {"message":"Целевая страница","placeholders":{}},
+  "publication.portable.append_auto": {"message":"Подобрать место и проверить план","placeholders":{}},
   "publication.portable.location_x": {"message":"Столбец X","placeholders":{}},
   "publication.portable.location_y": {"message":"Строка Y","placeholders":{}},
   "publication.portable.append_page": {"message":"Добавить страницу в панель","placeholders":{}},
@@ -39,6 +40,7 @@
   "publication.portable.created": {"message":"Создано из этого черновика","placeholders":{}},
   "publication.portable.create_item_unverified": {"message":"С такой настройкой виджета «Значение элемента данных» создать панель в Zabbix 8.0.0 нельзя.","placeholders":{}},
   "publication.portable.materialization_unsupported": {"message":"Публикация выбранной конфигурации виджетов недоступна.","placeholders":{}},
+  "publication.portable.no_layout_space": {"message":"На странице не хватает места для автоматического размещения виджетов.","placeholders":{}},
   "publication.portable.rotation_create_unverified": {"message":"Создание панели с такими настройками слайд-шоу не проверено для этой версии или этого содержимого панели.","placeholders":{}},
   "publication.portable.rotation_update_unverified": {"message":"Настройки слайд-шоу в черновике отличаются от настроек панели на сервере. Изменение этих настроек через приложение недоступно.","placeholders":{}},
   "publication.portable.require_connection": {"message":"Чтобы опубликовать панель, подключитесь к Zabbix 8.0.0 и разрешите запись.","placeholders":{}},
@@ -1716,6 +1718,11 @@
     "message": "Чтение сервера…",
     "placeholders": {}
   },
+  "publication.history.title": { "message": "История публикаций", "placeholders": {} },
+  "publication.history.retention": { "message": "Завершённые операции старше 90 дней могут удаляться при запуске приложения.", "placeholders": {} },
+  "publication.history.damaged": { "message": "Некоторые записи журнала повреждены или недоступны; история может быть неполной.", "placeholders": {} },
+  "publication.history.empty": { "message": "Завершённых операций нет.", "placeholders": {} },
+  "publication.history.more": { "message": "Показать ещё", "placeholders": {} },
   "publication.step.unavailable_reason": {
     "message": "Доступно после успешных проверок",
     "placeholders": {}

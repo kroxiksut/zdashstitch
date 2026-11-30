@@ -214,6 +214,40 @@ describe('offline page source choices', () => {
     expect(page.bundle.project.root.widgets.at(-1)).toHaveProperty('fields');
   });
 
+  it('addresses a known Graph mask by field while retaining its role in the saved bundle', async () => {
+    const page = structuredClone(savedPage);
+    const mask = { name: 'ds.0.items.0', field_type: 1, registry_state: 'known', value: { kind: 'dynamic_pattern', role: 'workers', value: 'Probe old*' } };
+    const layout = { mode: 'fixed', x: 40, y: 20, w: 12, h: 5 } as const;
+    page.bundle.project.root.widgets.push({
+      id: 'masked-graph', type: 'zabbix', name: 'Masked Graph', widget_type: 'svggraph', registry_state: 'known',
+      fields: [mask, { ...mask, name: 'ds.0.items.1', registry_state: 'unknown' }, { ...mask, name: 'ds.0.color' }], layout
+    });
+    const content = pageRequestFromSaved(page);
+    const graph = content.widgets.at(-1);
+    expect(graph).toEqual({ kind: 'preserved', widget_id: 'masked-graph', layout, patterns: { 'ds.0.items.0': 'Probe old*' } });
+    if (graph?.kind !== 'preserved' || !graph.patterns) throw new Error('expected editable Graph mask');
+    graph.patterns['ds.0.items.0'] = 'Probe new*';
+    const latest = structuredClone(page);
+    latest.revision++;
+    const savedGraph = latest.bundle.project.root.widgets.at(-1);
+    if (savedGraph?.type !== 'zabbix') throw new Error('expected saved Graph');
+    (savedGraph.fields[0] as typeof mask).value.value = 'Probe new*';
+    const writes: NewOfflinePage[] = [];
+    const client = {
+      updatePage: async (_id: string, revision: number, request: NewOfflinePage) => {
+        expect(revision).toBe(page.revision);
+        writes.push(request);
+        throw new TypeError('response lost after commit');
+      },
+      page: async () => latest
+    };
+    expect(await saveKnownPage(client, page, content)).toEqual(latest);
+    expect(writes).toHaveLength(1);
+    expect(mask.value).toEqual({ kind: 'dynamic_pattern', role: 'workers', value: 'Probe old*' });
+    const i18n = createI18n('ru');
+    expect(i18n.t('offline_editor.pattern_expression', { field: 'ds.0.items.0' })).toContain('ds.0.items.0');
+  });
+
   it('shows persisted registry findings and rejects a JSON metric in either logical widget', () => {
     const page = structuredClone(savedPage);
     page.widget_evaluation = {

@@ -19,15 +19,20 @@ fn required(name: &str) -> String {
 
 #[tokio::test]
 async fn changed_external_match_or_incomplete_inventory_blocks_pattern_write() {
-    pattern_drift_blocks_write(2).await;
+    pattern_drift_blocks_write(2, 3).await;
 }
 
 #[tokio::test]
 async fn four_host_pattern_drift_blocks_write() {
-    pattern_drift_blocks_write(4).await;
+    pattern_drift_blocks_write(4, 5).await;
 }
 
-async fn pattern_drift_blocks_write(host_count: usize) {
+#[tokio::test]
+async fn complete_pattern_inventory_at_five_thousand_hosts() {
+    pattern_drift_blocks_write(2, 5_000).await;
+}
+
+async fn pattern_drift_blocks_write(host_count: usize, visible_count: usize) {
     use axum::{Json, Router, extract::State, routing::post};
     use std::sync::{Arc, Mutex};
 
@@ -35,6 +40,8 @@ async fn pattern_drift_blocks_write(host_count: usize) {
         fault: u8,
         sends: usize,
         host_count: usize,
+        visible_count: usize,
+        read_outside_batch: bool,
     }
     async fn rpc(
         State(state): State<Arc<Mutex<StateData>>>,
@@ -43,14 +50,11 @@ async fn pattern_drift_blocks_write(host_count: usize) {
         let mut state = state.lock().expect("state");
         let params = &body["params"];
         let method = body["method"].as_str().expect("method");
-        let hosts: Vec<_> = (0..=state.host_count).map(|index| json!({
-            "hostid":(101+index).to_string(),"host":if index==0 {"first".to_owned()} else if index==1 {"second".to_owned()} else {format!("host-{index}")},
-            "name":format!("Synthetic {}", char::from(b'A' + index as u8)),"status":"0"
-        })).collect();
         let result = match method {
             "apiinfo.version" => json!("8.0.0"),
             "user.checkAuthentication" => {
-                json!({"userid":"3","roleid":"9","type":3,"username":"synthetic"})
+                let role_type = if state.fault == 3 { 2 } else { 3 };
+                json!({"userid":"3","roleid":"9","type":role_type,"username":"synthetic"})
             }
             "role.get" => {
                 json!([{"roleid":"9","type":"3","rules":{"api.access":"1","api.mode":"0","api":[],"actions":[{"name":"edit_dashboards","status":"1"}]}}])
@@ -60,28 +64,62 @@ async fn pattern_drift_blocks_write(host_count: usize) {
                 json!([{"dashboardid":"4","name":"Synthetic target","private":"1","userid":"3","display_period":"30","auto_start":"1","users":[],"userGroups":[],"pages":[{"dashboard_pageid":"5","name":"Page","display_period":"0","widgets":[{"widgetid":"20","type":"clock","name":"Clock","view_mode":"0","x":"0","y":"0","width":"12","height":"3","fields":[]}]}]}])
             }
             "host.get" => {
-                let rows: Vec<_> = hosts
-                    .iter()
-                    .filter(|host| {
-                        params["hostids"]
-                            .as_array()
-                            .is_none_or(|ids| ids.contains(&host["hostid"]))
-                            && params["search"]["name"]
-                                .as_array()
-                                .is_none_or(|names| names.contains(&host["name"]))
+                let size = state.visible_count + usize::from(state.fault == 5);
+                let limit = params["limit"]
+                    .as_u64()
+                    .map_or(size, |value| value as usize);
+                let scope = params["hostids"].as_array();
+                let names = params["search"]["name"].as_array();
+                let all_hosts = scope.is_none() && names.is_none();
+                let mut rows: Vec<_> = (0..size)
+                    .map(|index| {
+                        let replaced = (state.fault == 4
+                            || (state.fault == 8 && state.read_outside_batch))
+                            && index == state.visible_count - 2;
+                        json!({
+                            "hostid":(101 + if replaced { size } else { index }).to_string(),
+                            "host": match index {
+                                0 => "first".to_owned(),
+                                1 => "second".to_owned(),
+                                _ => format!("host-{index}"),
+                            },
+                            "name": if index <= state.host_count {
+                                format!("Synthetic {}", char::from(b'A' + index as u8))
+                            } else if replaced {
+                                "Replacement non-matching host".to_owned()
+                            } else {
+                                format!("Background {index}")
+                            },
+                            "status":"0"
+                        })
                     })
-                    .cloned()
+                    .filter(|host| {
+                        scope.is_none_or(|ids| ids.contains(&host["hostid"]))
+                            && names.is_none_or(|names| names.contains(&host["name"]))
+                    })
+                    .take(limit)
                     .collect();
                 if params["countOutput"] == true {
                     json!(rows.len().to_string())
                 } else {
+                    if all_hosts && limit == 5_001 && state.fault == 6 {
+                        rows.pop();
+                    }
                     json!(rows)
                 }
             }
             "item.get" => {
-                let rows: Vec<_> = (0..=state.host_count).map(|index| json!({
-                    "itemid":(201+index).to_string(),"hostid":(101+index).to_string(),
-                    "name_resolved":if index == state.host_count && state.fault == 1 { "Synthetic changed" } else { "Synthetic metric" },
+                let outside = state.visible_count - 1;
+                if params["hostids"]
+                    .as_array()
+                    .is_some_and(|ids| ids.contains(&json!((101 + outside).to_string())))
+                {
+                    state.read_outside_batch = true;
+                }
+                let rows: Vec<_> = (0..state.host_count).chain([outside]).map(|index| json!({
+                    "itemid":if index == outside && state.fault == 7 { "201".into() } else { (201+index).to_string() },
+                    "hostid":(101+index).to_string(),
+                    "name_resolved":if index == outside && state.fault == 1 { "Synthetic changed" } else { "Synthetic metric" },
                     "value_type":"3","status":"0","flags":"0"
                 })).filter(|item| {
                     params["hostids"].as_array().is_none_or(|ids| ids.contains(&item["hostid"]))
@@ -105,6 +143,8 @@ async fn pattern_drift_blocks_write(host_count: usize) {
         fault: 0,
         sends: 0,
         host_count,
+        visible_count,
+        read_outside_batch: false,
     }));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -300,7 +340,12 @@ async fn pattern_drift_blocks_write(host_count: usize) {
         assert_eq!(state.lock().expect("state").sends, 0);
     }
     let session = LocalSession::new();
-    for fault in [1, 2] {
+    let faults: &[u8] = if visible_count == 5_000 {
+        &[1, 2, 3, 4, 5, 6, 7, 8]
+    } else {
+        &[1, 2]
+    };
+    for &fault in faults {
         state.lock().expect("state").fault = 0;
         let local = service
             .workcopy_blueprint_state(&draft.local_id)
@@ -325,7 +370,11 @@ async fn pattern_drift_blocks_write(host_count: usize) {
         .expect("verified plan");
         let plan_id = plan.preview().plan_id;
         let confirmed = plan.confirm(&plan_id).expect("confirm");
-        state.lock().expect("state").fault = fault;
+        {
+            let mut state = state.lock().expect("state");
+            state.fault = fault;
+            state.read_outside_batch = false;
+        }
         let stage = session.begin_write(confirmed.session()).expect("stage");
         let report =
             publish_replace_host_plan(&service, &gateway, &journal, confirmed, &stage).await;
@@ -340,22 +389,34 @@ async fn pattern_drift_blocks_write(host_count: usize) {
 #[tokio::test]
 #[ignore = "requires an authorized private 8.0.0 dynamic pattern fixture via a loopback tunnel"]
 async fn lab_z80_blueprint_dynamic_pattern() {
-    dynamic_pattern_lab(2).await;
+    dynamic_pattern_lab(2, None).await;
 }
 
 #[tokio::test]
 #[ignore = "requires an authorized private 8.0.0 three-host dynamic pattern fixture"]
 async fn lab_z80_blueprint_dynamic_pattern_three_hosts() {
-    dynamic_pattern_lab(3).await;
+    dynamic_pattern_lab(3, None).await;
 }
 
 #[tokio::test]
 #[ignore = "requires an authorized private 8.0.0 four-host dynamic pattern fixture"]
 async fn lab_z80_blueprint_dynamic_pattern_four_hosts() {
-    dynamic_pattern_lab(4).await;
+    dynamic_pattern_lab(4, None).await;
 }
 
-async fn dynamic_pattern_lab(host_count: usize) {
+#[tokio::test]
+#[ignore = "requires the authorized private 8.0.0 laboratory with exactly 5,000 visible hosts"]
+async fn lab_z80_blueprint_dynamic_pattern_at_exact_inventory_limit() {
+    assert_eq!(
+        required("ZDASHSTITCH_LAB_MASK_5000_ACK"),
+        "isolated-5000-host-fixture-8.0.0"
+    );
+    dynamic_pattern_lab(2, Some(5_000)).await;
+}
+
+async fn dynamic_pattern_lab(host_count: usize, exact_visible_hosts: Option<usize>) {
+    use std::time::Instant;
+
     let fixture: Value = serde_json::from_slice(
         &fs::read(required("ZDASHSTITCH_LAB_MASK_FIXTURE")).expect("fixture"),
     )
@@ -376,6 +437,20 @@ async fn dynamic_pattern_lab(host_count: usize) {
         .enable_writes();
     assert_eq!(gateway.capabilities().version.to_string(), "8.0.0");
     let reader = gateway.reader();
+    let inventory_count = async || {
+        let inventory = reader
+            .clone_svggraph_host_matches("*")
+            .await
+            .expect("complete inventory");
+        assert!(!inventory.truncated);
+        inventory.objects.len()
+    };
+    if let Some(exact) = exact_visible_hosts {
+        assert_eq!(inventory_count().await, exact);
+    } else if let Some(minimum) = fixture["min_visible_hosts"].as_u64() {
+        assert!(inventory_count().await as u64 >= minimum);
+    }
+    let item_pattern = fixture["item_pattern"].as_str().unwrap_or("ZDS pattern *");
     let id = fixture["dashboardid"].as_str().expect("dashboard");
     assert!(
         fixture["name"]
@@ -443,7 +518,7 @@ async fn dynamic_pattern_lab(host_count: usize) {
         .revision;
     let mut request_json = json!({"expected_revision":revision,"blueprint_id":asset.asset.id(),"blueprint_revision":asset.revision,"page_id":fixture["pageid"],
         "roles":{"first":{"host":fixture["hosts"][0]["hostid"],"slots":{}},"second":{"host":fixture["hosts"][1]["hostid"],"slots":{}}},
-        "metrics":{"metric":null},"patterns":{"ds.0.hosts.0":fixture["hosts"][0]["name"],"ds.0.hosts.1":fixture["hosts"][1]["name"],"ds.0.items.0":"ZDS pattern *"},"x":0,"y":4});
+        "metrics":{"metric":null},"patterns":{"ds.0.hosts.0":fixture["hosts"][0]["name"],"ds.0.hosts.1":fixture["hosts"][1]["name"],"ds.0.items.0":item_pattern},"x":0,"y":4});
     if host_count >= 3 {
         request_json["roles"]["third"] = json!({"host":fixture["hosts"][2]["hostid"],"slots":{}});
         request_json["patterns"]["ds.0.hosts.2"] = fixture["hosts"][2]["name"].clone();
@@ -454,10 +529,12 @@ async fn dynamic_pattern_lab(host_count: usize) {
     }
     let request: CopyBlueprintRequest =
         serde_json::from_value(request_json.clone()).expect("request");
+    let start = Instant::now();
     let preview = service
         .insert_workcopy_blueprint(&draft.local_id, &request, Some(reader), None, false)
         .await
         .expect("preview");
+    let preview_elapsed = start.elapsed();
     let matches = serde_json::to_value(&preview.pattern_matches).expect("matches");
     let matches = matches.as_array().expect("matches array");
     assert!(matches.iter().any(
@@ -494,6 +571,7 @@ async fn dynamic_pattern_lab(host_count: usize) {
         .expect("state");
     let publish = state.publication.expect("supported");
     let session = LocalSession::new();
+    let start = Instant::now();
     let plan = plan_workcopy_blueprint(
         &service,
         &journal,
@@ -511,10 +589,13 @@ async fn dynamic_pattern_lab(host_count: usize) {
     )
     .await
     .expect("verified plan");
+    let plan_elapsed = start.elapsed();
     let plan_id = plan.preview().plan_id;
     let confirmed = plan.confirm(&plan_id).expect("confirm");
     let stage = session.begin_write(confirmed.session()).expect("stage");
+    let start = Instant::now();
     let report = publish_replace_host_plan(&service, &gateway, &journal, confirmed, &stage).await;
+    let publish_elapsed = start.elapsed();
     assert_eq!(
         report.states.last(),
         Some(&JournalState::Verified),
@@ -549,7 +630,7 @@ async fn dynamic_pattern_lab(host_count: usize) {
             .iter()
             .find(|field| field["name"] == "ds.0.items.0")
             .expect("item mask")["value"],
-        "ZDS pattern *"
+        item_pattern
     );
     for index in 0..host_count {
         let name = format!("ds.0.hosts.{index}");
@@ -572,4 +653,10 @@ async fn dynamic_pattern_lab(host_count: usize) {
         before.raw_api_document(),
         "original pages and access unchanged"
     );
+    if let Some(exact) = exact_visible_hosts {
+        assert_eq!(inventory_count().await, exact);
+        println!(
+            "Visible hosts: {exact}; preview: {preview_elapsed:?}; verified plan: {plan_elapsed:?}; publish and read-back: {publish_elapsed:?}; journal sends: 1"
+        );
+    }
 }

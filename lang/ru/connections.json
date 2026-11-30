@@ -1,4 +1,10 @@
 {
+  "connection.order.drag": {"message":"Перетащить", "placeholders":{}},
+  "connection.order.up": {"message":"Выше", "placeholders":{}},
+  "connection.order.down": {"message":"Ниже", "placeholders":{}},
+  "connection.order.changed": {"message":"Список подключений изменился. Он обновлён; повторите перестановку.", "placeholders":{}},
+  "connection.list.search": {"message":"Поиск по имени или адресу", "placeholders":{}},
+  "connection.list.search_empty": {"message":"Подключения не найдены.", "placeholders":{}},
   "connection.list.subtitle": {
     "message": "Профили серверов Zabbix. Локальные черновики работают без подключения.",
     "placeholders": {}

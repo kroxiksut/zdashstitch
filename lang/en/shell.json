@@ -1,4 +1,26 @@
 {
+  "draft.preview.reference_time": {"message":"Time period: {name}", "placeholders":{"name":"text"}},
+  "draft.preview.reference_item": {"message":"Item: {name}", "placeholders":{"name":"text"}},
+  "draft.preview.reference_host": {"message":"Host: {name}", "placeholders":{"name":"text"}},
+  "draft.preview.reference_other": {"message":"Reference: {name}", "placeholders":{"name":"text"}},
+  "draft.preview.graph_fill": {"message":"Fill: {value}", "placeholders":{"value":"number"}},
+  "draft.preview.graph_stacked": {"message":"Stacked", "placeholders":{}},
+  "draft.preview.graph_stats_empty": {"message":"Min/avg/max: no data", "placeholders":{}},
+  "draft.preview.graph_reference": {"message":"Linked widget: {name}", "placeholders":{"name":"text"}},
+  "draft.preview.graph_reference_unknown": {"message":"Linked source not identified", "placeholders":{}},
+  "draft.preview.graph_reference_dashboard": {"message":"Dashboard selector", "placeholders":{}},
+  "draft.preview.refresh_names": {"message":"Load host and metric names", "placeholders":{}},
+  "draft.preview.refresh_names_failed": {"message":"Could not load names. Check the connection to the source server and your access rights.", "placeholders":{}},
+  "draft.preview.graph_hosts": {"message":"Hosts: {patterns}", "placeholders":{"patterns":"text"}},
+  "draft.preview.graph_items": {"message":"Metrics: {patterns}", "placeholders":{"patterns":"text"}},
+  "draft.preview.graph_unresolved": {"message":"Items without names: {count}", "placeholders":{"count":"number"}},
+  "draft.preview.draw.line": {"message":"Line", "placeholders":{}},
+  "draft.preview.draw.points": {"message":"Points", "placeholders":{}},
+  "draft.preview.draw.steps": {"message":"Staircase", "placeholders":{}},
+  "draft.preview.draw.bars": {"message":"Bars", "placeholders":{}},
+  "draft.preview.graph_colors": {"message":"Graph series colors", "placeholders":{}},
+  "draft.overview.preview_page": {"message":"Dashboard page", "placeholders":{}},
+  "draft.overview.open_structure": {"message":"Open dashboard structure", "placeholders":{}},
   "shell.demo.marker": {
     "message": "Demo data",
     "placeholders": {}
@@ -31,6 +53,15 @@
     "message": "Main navigation",
     "placeholders": {}
   },
+  "search.placeholder": {"message":"Search and navigate…", "placeholders":{}},
+  "search.empty": {"message":"No results found.", "placeholders":{}},
+  "search.shortcut": {"message":"Ctrl+K", "placeholders":{}},
+  "search.unavailable": {"message":"Unavailable in this context", "placeholders":{}},
+  "search.category.navigation": {"message":"Application sections", "placeholders":{}},
+  "search.alias.language": {"message":"language translation Russian English", "placeholders":{}},
+  "search.alias.theme": {"message":"theme color light dark contrast", "placeholders":{}},
+  "search.alias.autosave": {"message":"autosave save draft", "placeholders":{}},
+  "search.alias.clone": {"message":"clone copy dashboard duplicate", "placeholders":{}},
   "shell.a11y.breadcrumbs": {
     "message": "Breadcrumbs",
     "placeholders": {}

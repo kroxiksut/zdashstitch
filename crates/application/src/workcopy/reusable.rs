@@ -536,6 +536,11 @@ mod tests {
         let mut expected = raw.clone();
         expected["pages"][0]["widgets"][0]["fields"][4]["value"] = json!("FFFFFF");
         assert_eq!(local.raw_api_document(), &expected);
+        let appearance = super::super::view::graph_appearance(
+            &local.raw_api_document()["pages"][0]["widgets"][0],
+        )
+        .unwrap_or_else(|| panic!("graph appearance"));
+        assert_eq!(appearance.colors, ["123ABC", "FFFFFF"]);
         assert_eq!(base.raw_api_document(), &raw);
 
         entry.fields[0].before = "FFFFFF".to_owned();

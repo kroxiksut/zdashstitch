@@ -301,7 +301,7 @@ fn by_id<'a>(rows: &'a [Value], key: &str) -> Option<BTreeMap<&'a str, &'a Value
 pub(super) fn rename_pattern_companion(
     target: &VersionedDashboardSnapshot,
     graph: &VerifiedDashboardCreate,
-    links: Vec<LinkedGraphPage>,
+    links: &[LinkedGraphPage],
 ) -> Option<(Value, Value, PortableUpdateReadback)> {
     if !graph.scoped_graph.as_ref()?.is_pattern_graph_and_item() {
         return None;
@@ -318,7 +318,7 @@ pub(super) fn rename_pattern_companion(
     let [wanted] = graph.create_params["pages"].as_array()?.as_slice() else {
         return None;
     };
-    let [link] = links.as_slice() else {
+    let [link] = links else {
         return None;
     };
     if page["dashboard_pageid"] != link.pageid
@@ -349,6 +349,92 @@ pub(super) fn rename_pattern_companion(
         ]}),
         expected,
         PortableUpdateReadback::UpdatedPatternItemName,
+    ))
+}
+
+pub(super) fn expand_independent_role(
+    target: &VersionedDashboardSnapshot,
+    graph: &VerifiedDashboardCreate,
+    links: Vec<LinkedGraphPage>,
+) -> Option<(Value, Value, PortableUpdateReadback)> {
+    if !graph.scoped_graph.as_ref()?.is_independent_role_expansion() {
+        return None;
+    }
+    let mut expected = target.raw_api_document().clone();
+    if expected["name"] != graph.name
+        || (graph_8_0::independent_role_pairs_readback(&expected) != Some(true)
+            && graph_8_0::independent_role_expansion_readback(&expected) != Some(true))
+    {
+        return None;
+    }
+    let pages = expected["pages"].as_array_mut()?;
+    let desired = graph.create_params["pages"].as_array()?;
+    if pages.len() != 2 || desired.len() != 2 || links.len() != 2 {
+        return None;
+    }
+    let mut payload = Vec::with_capacity(2);
+    let mut changed_page = None;
+    for (index, ((page, wanted), link)) in pages.iter_mut().zip(desired).zip(links).enumerate() {
+        if page["dashboard_pageid"] != link.pageid
+            || page["name"] != wanted["name"]
+            || page["display_period"] != wanted["display_period"]
+            || link.widgetids.len() != 2
+        {
+            return None;
+        }
+        let mut patches = Vec::with_capacity(2);
+        let mut page_changed = false;
+        for widget in page["widgets"].as_array_mut()? {
+            let id = widget["widgetid"].as_str()?.to_owned();
+            let position = link
+                .widgetids
+                .iter()
+                .position(|candidate| *candidate == id)?;
+            let proposed = wanted["widgets"].as_array()?.get(position)?;
+            let mut previous = widget.clone();
+            previous.as_object_mut()?.remove("widgetid")?;
+            let mut comparison = proposed.clone();
+            if previous["type"] == "svggraph"
+                && previous["fields"].as_array()?.len() == 5
+                && comparison["fields"].as_array()?.len() == 7
+            {
+                if !allowed_graph_fields(
+                    &previous["fields"],
+                    &comparison["fields"],
+                    PortableUpdateSources::ThreeOrdinary,
+                )? || changed_page.replace(index).is_some()
+                {
+                    return None;
+                }
+                previous["fields"] = comparison["fields"].clone();
+                widget["fields"] = comparison["fields"].clone();
+                patches.push(json!({"widgetid":id,"fields":comparison["fields"]}));
+                page_changed = true;
+            } else {
+                patches.push(json!({"widgetid":id}));
+            }
+            previous["fields"]
+                .as_array_mut()?
+                .sort_by_cached_key(Value::to_string);
+            comparison["fields"]
+                .as_array_mut()?
+                .sort_by_cached_key(Value::to_string);
+            if previous != comparison {
+                return None;
+            }
+        }
+        let mut page_wire = json!({"dashboard_pageid":link.pageid});
+        if page_changed {
+            page_wire["widgets"] = json!(patches);
+        }
+        payload.push(page_wire);
+    }
+    Some((
+        json!({"dashboardid":target.dashboard_id(),"pages":payload}),
+        expected,
+        PortableUpdateReadback::ExpandedIndependentRole {
+            page: changed_page?,
+        },
     ))
 }
 

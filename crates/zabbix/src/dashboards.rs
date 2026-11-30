@@ -71,6 +71,8 @@ pub struct ItemMetadata {
     pub value_type: u8,
     pub units: String,
     pub value_map: Option<ValueMap>,
+    pub name: Option<String>,
+    pub owner_name: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -238,7 +240,8 @@ impl ReadOnlyGateway {
                 .read_inventory_rows(
                     ReadMethod::ItemGet,
                     json!({
-                        "output": ["itemid", "value_type", "units", "valuemapid"],
+                        "output": ["itemid", "hostid", "name", "value_type", "units", "valuemapid"],
+                        "selectHosts": ["hostid", "name"],
                         "selectValueMap": ["valuemapid", "name", "mappings"],
                         "itemids": batch,
                         "webitems": true
@@ -341,6 +344,34 @@ fn parse_item_metadata(item: &Value, profile: AdapterProfile) -> Result<ItemMeta
     };
     Ok(ItemMetadata {
         itemid: itemid.to_owned(),
+        name: item
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|s| {
+                !s.trim().is_empty() && s.chars().count() <= 255 && !s.chars().any(char::is_control)
+            })
+            .map(str::to_owned),
+        owner_name: item
+            .get("hostid")
+            .and_then(Value::as_str)
+            .filter(|hostid| is_zabbix_id(hostid))
+            .and_then(|hostid| {
+                let hosts = item.get("hosts")?.as_array()?;
+                let [host] = hosts.as_slice() else {
+                    return None;
+                };
+                if host.get("hostid")?.as_str()? != hostid {
+                    return None;
+                }
+                host.get("name")?
+                    .as_str()
+                    .filter(|s| {
+                        !s.trim().is_empty()
+                            && s.chars().count() <= 255
+                            && !s.chars().any(char::is_control)
+                    })
+                    .map(str::to_owned)
+            }),
         value_type,
         units: item
             .get("units")
@@ -437,6 +468,21 @@ mod tests {
         assert_eq!(
             mapped.value_map.map(|map| map.mappings[0].newvalue.clone()),
             Some("Up".to_owned())
+        );
+    }
+
+    #[test]
+    fn item_metadata_owner_name_requires_exact_owner_match() {
+        let profile = AdapterProfile::V8_0;
+        let mut raw = json!({"itemid":"6", "hostid":"9", "name":"Memory", "value_type":"3", "units":"B", "hosts":[{"hostid":"9","name":"Node"}]});
+        let item = parse_versioned_item_metadata(&raw, profile).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(item.owner_name.as_deref(), Some("Node"));
+        raw["hosts"][0]["hostid"] = json!("10");
+        assert!(
+            parse_versioned_item_metadata(&raw, profile)
+                .unwrap_or_else(|e| panic!("{e}"))
+                .owner_name
+                .is_none()
         );
     }
 }

@@ -110,6 +110,9 @@ function fakeClient(
     async list() {
       return list;
     },
+    async reorder(_expectedIds, orderedIds) {
+      list = { ...list, profiles: orderedIds.map((id) => list.profiles.find((p) => p.local_id === id)!) };
+    },
     async profile(localId) {
       const found = list.profiles.find((candidate) => candidate.local_id === localId);
       if (!found) throw new Error('missing');

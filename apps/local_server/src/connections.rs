@@ -77,6 +77,7 @@ impl fmt::Debug for ConnectionsHandle {
 pub(crate) fn routes(handle: ConnectionsHandle) -> Router<LocalSecurity> {
     Router::new()
         .route("/connections", get(list).post(create))
+        .route("/connections/reorder", post(reorder))
         .route("/connections/address-preview", post(preview_address))
         .route("/connections/trusted-ca", post(import_trusted_ca))
         .route(
@@ -119,7 +120,8 @@ fn error_response(status: StatusCode, code: &'static str) -> Response {
 fn connection_error(error: &ConnectionError) -> Response {
     let status = match error.code() {
         "profile_not_found" => StatusCode::NOT_FOUND,
-        "not_connected"
+        "profile_order_changed"
+        | "not_connected"
         | "profile_limit_reached"
         | "credential_missing"
         | "credential_locked"
@@ -303,6 +305,13 @@ struct ConfirmRequest {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct EmptyRequest {}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReorderRequest {
+    expected_ids: Vec<String>,
+    ordered_ids: Vec<String>,
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -526,6 +535,22 @@ fn fresh_profile(service: &ConnectionService, id: &str) -> Option<ProfileBody> {
 }
 
 // ---------------------------------------------------------------- handlers
+
+async fn reorder(Extension(handle): Extension<ConnectionsHandle>, body: Bytes) -> Response {
+    let request: ReorderRequest = match parse(&body) {
+        Ok(request) => request,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let service = match service_of(&handle) {
+        Ok(service) => service,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let service = service.lock().await;
+    match service.reorder_profiles(&request.expected_ids, &request.ordered_ids) {
+        Ok(()) => Json(DoneBody { done: true }).into_response(),
+        Err(error) => connection_error(&error),
+    }
+}
 
 async fn list(Extension(handle): Extension<ConnectionsHandle>) -> Response {
     let service = match service_of(&handle) {

@@ -3,6 +3,7 @@
   import type { I18n } from '../i18n';
   import type { ActiveConnection, ConnectionProfile } from '../connections/client';
   import PortablePublication from '../publication/PortablePublication.svelte';
+  import type { RecoveryStore } from '../publication/store.svelte';
   import { createCatalogClient, type OfflineDashboard, type OfflinePageSummary, type LibraryPageSummary } from './client';
   import { dashboardPagePath, draftPath, internalLinkPath } from '../shell/router';
   import { durationText } from '../shell/format';
@@ -13,12 +14,14 @@
   import RedactionPreview from './RedactionPreview.svelte';
   import SaveAsButton from './SaveAsButton.svelte';
 
-  let { i18n, initialDashboard = null, active = null, profile = null, onchanged }: {
+  let { i18n, initialDashboard = null, active = null, profile = null, recovery, onchanged, onpreviewlinked }: {
     i18n: I18n;
     initialDashboard?: OfflineDashboard | null;
     active?: ActiveConnection | null;
     profile?: ConnectionProfile | null;
+    recovery?: RecoveryStore;
     onchanged?: (dashboard: OfflineDashboard) => void;
+    onpreviewlinked?: (connectionId: string, dashboardid: string) => void;
   } = $props();
   const client = createCatalogClient();
   let opened = $state<OfflineDashboard | null>(untrack(() => initialDashboard));
@@ -182,7 +185,7 @@
   <p class="muted">{i18n.t('offline_dashboard.help')}</p>
   {#if opened}<PortablePatternReview {i18n} draft={opened} enabled={!dirty && !busy} />{/if}
   {#if opened}<PortableLldReview {i18n} draft={opened} enabled={!dirty && !busy} />{/if}
-  {#if opened}<PortablePublication {i18n} draft={opened} enabled={!dirty && !busy} {active} {profile} />{/if}
+  {#if opened}<PortablePublication {i18n} draft={opened} enabled={!dirty && !busy} {active} {profile} {recovery} {onpreviewlinked} />{/if}
   <label for="offline-dashboard-name">{i18n.t('offline_dashboard.name')}</label>
   <input id="offline-dashboard-name" maxlength="120" bind:value={name} oninput={() => { dirty = true; saved = false; }} disabled={busy || conflict} />
 

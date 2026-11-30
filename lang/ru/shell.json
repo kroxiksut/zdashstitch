@@ -1,4 +1,26 @@
 {
+  "draft.preview.reference_time": {"message":"Период: {name}", "placeholders":{"name":"text"}},
+  "draft.preview.reference_item": {"message":"Элемент данных: {name}", "placeholders":{"name":"text"}},
+  "draft.preview.reference_host": {"message":"Узел сети: {name}", "placeholders":{"name":"text"}},
+  "draft.preview.reference_other": {"message":"Связь: {name}", "placeholders":{"name":"text"}},
+  "draft.preview.graph_fill": {"message":"Заливка: {value}", "placeholders":{"value":"number"}},
+  "draft.preview.graph_stacked": {"message":"С накоплением", "placeholders":{}},
+  "draft.preview.graph_stats_empty": {"message":"Мин./сред./макс.: нет данных", "placeholders":{}},
+  "draft.preview.graph_reference": {"message":"Связь с виджетом: {name}", "placeholders":{"name":"text"}},
+  "draft.preview.graph_reference_unknown": {"message":"Источник связи не определён", "placeholders":{}},
+  "draft.preview.graph_reference_dashboard": {"message":"Выбор на панели", "placeholders":{}},
+  "draft.preview.refresh_names": {"message":"Загрузить названия узлов и метрик", "placeholders":{}},
+  "draft.preview.refresh_names_failed": {"message":"Не удалось загрузить названия. Проверьте подключение к исходному серверу и права доступа.", "placeholders":{}},
+  "draft.preview.graph_hosts": {"message":"Узлы: {patterns}", "placeholders":{"patterns":"text"}},
+  "draft.preview.graph_items": {"message":"Метрики: {patterns}", "placeholders":{"patterns":"text"}},
+  "draft.preview.graph_unresolved": {"message":"Элементов без подписей: {count}", "placeholders":{"count":"number"}},
+  "draft.preview.draw.line": {"message":"Линия", "placeholders":{}},
+  "draft.preview.draw.points": {"message":"Точки", "placeholders":{}},
+  "draft.preview.draw.steps": {"message":"Ступени", "placeholders":{}},
+  "draft.preview.draw.bars": {"message":"Столбцы", "placeholders":{}},
+  "draft.preview.graph_colors": {"message":"Цвета рядов графика", "placeholders":{}},
+  "draft.overview.preview_page": {"message":"Страница панели", "placeholders":{}},
+  "draft.overview.open_structure": {"message":"Открыть структуру панели", "placeholders":{}},
   "shell.demo.marker": {
     "message": "Демонстрационные данные",
     "placeholders": {}
@@ -31,6 +53,15 @@
     "message": "Основная навигация",
     "placeholders": {}
   },
+  "search.placeholder": {"message":"Поиск и навигация…", "placeholders":{}},
+  "search.empty": {"message":"Ничего не найдено.", "placeholders":{}},
+  "search.shortcut": {"message":"Ctrl+K", "placeholders":{}},
+  "search.unavailable": {"message":"Недоступно в текущем контексте", "placeholders":{}},
+  "search.category.navigation": {"message":"Разделы приложения", "placeholders":{}},
+  "search.alias.language": {"message":"язык перевод русский английский", "placeholders":{}},
+  "search.alias.theme": {"message":"тема цвет светлая тёмная контраст", "placeholders":{}},
+  "search.alias.autosave": {"message":"автосохранение сохранение черновик", "placeholders":{}},
+  "search.alias.clone": {"message":"клон копирование дашборд клонировать размножить панель", "placeholders":{}},
   "shell.a11y.breadcrumbs": {
     "message": "Навигационная цепочка",
     "placeholders": {}

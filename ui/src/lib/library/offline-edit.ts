@@ -1,4 +1,4 @@
-import type { NewOfflinePage, OfflinePage, CatalogSummary } from './client';
+import type { NewOfflinePage, OfflinePage, CatalogSummary, PortablePageWidget } from './client';
 import { ApiFailure } from '../api';
 
 /** Reconcile a lost local HTTP response by reading, never by a blind second write. */
@@ -21,7 +21,23 @@ export function canonicalEditorState(value: unknown): string {
     ? Object.fromEntries(Object.entries(item).sort(([left], [right]) => left.localeCompare(right))) : item);
 }
 
-/** Opaque fields stay on the server; an explicit geometry edit never rewrites them. */
+function editableGraphPatterns(widget: Extract<PortablePageWidget, { type: 'zabbix' }>): Record<string, string> {
+  if (widget.widget_type !== 'svggraph' || widget.registry_state !== 'known') return {};
+  const patterns: Array<[string, string]> = [];
+  for (const field of widget.fields) {
+    if (!field || typeof field !== 'object' || !('name' in field) || typeof field.name !== 'string'
+      || !/^(?:(?:ds|or)\.\d+\.(?:hosts|items)\.\d+|problemhosts\.\d+)$/.test(field.name)
+      || !('field_type' in field) || field.field_type !== 1
+      || !('registry_state' in field) || field.registry_state !== 'known'
+      || !('value' in field) || !field.value || typeof field.value !== 'object'
+      || !('kind' in field.value) || field.value.kind !== 'dynamic_pattern'
+      || !('value' in field.value) || typeof field.value.value !== 'string') continue;
+    patterns.push([field.name, field.value.value]);
+  }
+  return Object.fromEntries(patterns);
+}
+
+/** Address only existing editable expressions. The other fields stay in the saved bundle. */
 export function pageRequestFromSaved(page: OfflinePage): NewOfflinePage {
   return {
     name: page.bundle.project.root.name,
@@ -40,7 +56,8 @@ export function pageRequestFromSaved(page: OfflinePage): NewOfflinePage {
         metric: { catalog_id: widget.metric.catalog, metric_id: widget.metric.metric },
         hosts: { ...widget.hosts }, expansion: widget.expansion
       };
-      return { kind: 'preserved', widget_id: widget.id, layout: { ...widget.layout } };
+      const patterns = editableGraphPatterns(widget);
+      return { kind: 'preserved', widget_id: widget.id, layout: { ...widget.layout }, ...(Object.keys(patterns).length ? { patterns } : {}) };
     })
   };
 }

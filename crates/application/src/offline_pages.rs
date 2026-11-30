@@ -15,11 +15,11 @@ use zdashstitch_core::formats::{
     Cardinality, CatalogReference, GraphExpansion, GraphSeries, HostSelection, ItemExpansion,
     Layout, MetricCatalog, MetricReference, Page, ProjectKind, ProjectProvenance, ProjectRoot,
     RegistryState, Role, Selection, TypedPortableBundle, TypedProject, TypedProjectFormat, Widget,
-    validate_typed_project,
+    ZabbixWidgetFieldValue, validate_typed_project,
 };
 use zdashstitch_zabbix::{AdapterProfile, WidgetFieldType};
 
-use crate::compatibility::project_evaluation_profile;
+use crate::compatibility::{is_svggraph_pattern_field, project_evaluation_profile};
 
 use crate::{
     catalog_library::CatalogLibrary,
@@ -73,11 +73,13 @@ pub enum WidgetChoice {
         hosts: HostSelection,
         expansion: ItemExpansion,
     },
-    /// Retain opaque fields from the current saved bundle. Only geometry is editable.
+    /// Retain the saved fields, with optional edits to existing Graph expressions.
     Preserved {
         widget_id: String,
         #[serde(default)]
         layout: Option<Layout>,
+        #[serde(default)]
+        patterns: BTreeMap<String, String>,
     },
 }
 
@@ -1116,11 +1118,17 @@ fn compose_with_removed(
                     }),
                 }
             }
-            WidgetChoice::Preserved { layout, .. } => {
+            WidgetChoice::Preserved {
+                layout, patterns, ..
+            } => {
                 let Some(widget @ Widget::Zabbix { .. }) = previous else {
                     return Err(invalid());
                 };
                 let mut retained = widget.clone();
+                if !patterns.is_empty() {
+                    let old_roles = &existing.ok_or_else(invalid)?.bundle.project.roles;
+                    edit_graph_patterns(&mut retained, patterns, old_roles, &request.roles)?;
+                }
                 if let Some(layout) = layout
                     && let Widget::Zabbix { layout: target, .. } = &mut retained
                 {
@@ -1163,6 +1171,50 @@ fn compose_with_removed(
     }
     validate_typed_project(&project, &catalogs).map_err(|_| invalid())?;
     Ok(TypedPortableBundle { project, catalogs })
+}
+
+fn edit_graph_patterns(
+    widget: &mut Widget,
+    patterns: BTreeMap<String, String>,
+    old_roles: &BTreeMap<String, Role>,
+    roles: &BTreeMap<String, Role>,
+) -> Result<(), WorkcopyError> {
+    let Widget::Zabbix {
+        widget_type,
+        registry_state: RegistryState::Known,
+        fields,
+        ..
+    } = widget
+    else {
+        return Err(invalid());
+    };
+    if widget_type != "svggraph" {
+        return Err(invalid());
+    }
+    for (name, expression) in patterns {
+        let mut matches = fields.iter_mut().filter(|field| field.name == name);
+        let field = matches.next().ok_or_else(invalid)?;
+        if matches.next().is_some()
+            || !is_svggraph_pattern_field(&name)
+            || field.field_type != 1
+            || field.registry_state != RegistryState::Known
+        {
+            return Err(invalid());
+        }
+        let ZabbixWidgetFieldValue::DynamicPattern { value, role } = &mut field.value else {
+            return Err(invalid());
+        };
+        if expression != *value {
+            if expression.trim().is_empty()
+                || expression.chars().any(char::is_control)
+                || old_roles.get(role) != roles.get(role)
+            {
+                return Err(invalid());
+            }
+            *value = expression;
+        }
+    }
+    Ok(())
 }
 
 fn new_widget_id() -> Result<String, WorkcopyError> {
@@ -1855,6 +1907,7 @@ mod tests {
                     Widget::Zabbix { id, layout, .. } => WidgetChoice::Preserved {
                         widget_id: id.clone(),
                         layout: Some(layout.clone()),
+                        patterns: BTreeMap::new(),
                     },
                 })
                 .collect(),

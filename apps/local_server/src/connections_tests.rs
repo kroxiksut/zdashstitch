@@ -268,6 +268,68 @@ fn id_of(profile: &Value) -> String {
         .to_owned()
 }
 
+#[tokio::test]
+async fn connection_order_is_persisted_and_rejects_stale_or_invalid_requests() {
+    let app = app().await;
+    let (_, first) = app
+        .call(
+            "POST",
+            "/api/connections",
+            Some(token_profile("https://first.example.invalid/", false)),
+        )
+        .await;
+    let (_, second) = app
+        .call(
+            "POST",
+            "/api/connections",
+            Some(token_profile("https://second.example.invalid/", false)),
+        )
+        .await;
+    let a = id_of(&first);
+    let b = id_of(&second);
+    let (status, _) = app
+        .call(
+            "POST",
+            "/api/connections/reorder",
+            Some(json!({"expected_ids": [&a, &b], "ordered_ids": [&b, &a]})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let reopened = ConnectionService::new(
+        app._dir.path().join("config"),
+        Box::new(MemoryCredentialStore::default()),
+    );
+    let profiles = reopened
+        .list_profiles()
+        .unwrap_or_else(|error| panic!("profiles: {error:?}"));
+    assert_eq!(
+        profiles
+            .iter()
+            .map(|p| p.local_id.as_str())
+            .collect::<Vec<_>>(),
+        vec![b.as_str(), a.as_str()]
+    );
+    let (status, _) = app
+        .call(
+            "POST",
+            "/api/connections/reorder",
+            Some(json!({"expected_ids": [&a, &b], "ordered_ids": [&a, &b]})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, _) = app
+        .call(
+            "POST",
+            "/api/connections/reorder",
+            Some(json!({"expected_ids": [&b, &a], "ordered_ids": [&a, &a]})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (_, current) = app.call("GET", "/api/connections", None).await;
+    assert_eq!(current["profiles"][0]["local_id"], b);
+    assert_eq!(current["profiles"][1]["local_id"], a);
+}
+
 fn assert_rfc3339_utc(value: &Value) {
     let text = value.as_str().unwrap_or_default();
     assert!(text.ends_with('Z'), "not a UTC timestamp: {value}");

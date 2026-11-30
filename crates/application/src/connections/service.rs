@@ -247,6 +247,35 @@ impl ConnectionService {
             .collect()
     }
 
+    /// Atomically reorder the existing profiles only if the caller's view is current.
+    pub fn reorder_profiles(
+        &self,
+        expected: &[String],
+        ordered: &[String],
+    ) -> Result<(), ConnectionError> {
+        let profiles = self.profiles.load()?;
+        if profiles
+            .iter()
+            .map(|p| p.connection_id.as_str())
+            .ne(expected.iter().map(String::as_str))
+        {
+            return Err(ConnectionError::new("profile_order_changed"));
+        }
+        let mut by_id: std::collections::HashMap<_, _> = profiles
+            .into_iter()
+            .map(|p| (p.connection_id.clone(), p))
+            .collect();
+        if ordered.len() != by_id.len() {
+            return Err(ConnectionError::new("profile_order_invalid"));
+        }
+        let reordered = ordered
+            .iter()
+            .map(|id| by_id.remove(id))
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| ConnectionError::new("profile_order_invalid"))?;
+        self.profiles.save(&reordered)
+    }
+
     pub fn profile(&self, connection_id: &str) -> Result<ProfileView, ConnectionError> {
         let profiles = self.profiles.load()?;
         self.view(find(&profiles, connection_id)?)

@@ -1,30 +1,39 @@
 <script lang="ts">
-  import { Button, Dialog, resolveText } from '../components';
+  import { untrack } from 'svelte';
+  import { Button, Dialog, Pagination, resolveText } from '../components';
   import type { ActiveConnection, ConnectionProfile } from '../connections/client';
   import type { I18n } from '../i18n';
   import type { OfflineDashboard, OfflinePage, PortablePageWidget } from '../library/client';
   import { dashboardPropertiesText } from '../shell/format';
-  import { createHttpWorkcopyClients, type ImportPreview, type ServerDashboardRow } from '../workcopy/client';
+  import { createHttpWorkcopyClients } from '../workcopy/client';
+  import { workcopyCodeText } from '../workcopy/messages';
+  import { MAX_SEARCH_CHARS, searchProblem } from '../workcopy/server';
   import { createHttpPublicationClient, publicationFailure, type AccessChoices, type AccessSelection, type AccessState, type PortablePublicationClient, type PortableUpdateIntent } from './client';
   import DashboardAccessEditor from './DashboardAccessEditor.svelte';
   import DashboardAccessSummary from './DashboardAccessSummary.svelte';
-  import { publicationCodeText, REMOTE_CHANGE_LABEL, stateLabel } from './messages';
-  import { zabbixDashboardUrl, type Outcome, type PublicationFailure } from './model';
+  import { intentText, publicationCodeText, REMOTE_CHANGE_LABEL, stateLabel } from './messages';
+  import { portableAppendWidget, supportsPortableAppendSelection, zabbixDashboardUrl, type Outcome, type PublicationFailure } from './model';
+  import type { RecoveryStore } from './store.svelte';
+  import { TargetPicker } from './target-picker.svelte';
 
-  let { i18n, draft, enabled, active, profile }: {
+  let { i18n, draft, enabled, active, profile, recovery, onpreviewlinked }: {
     i18n: I18n;
     draft: OfflineDashboard | OfflinePage;
     enabled: boolean;
     active: ActiveConnection | null;
     profile: ConnectionProfile | null;
+    recovery?: RecoveryStore;
+    onpreviewlinked?: (connectionId: string, dashboardid: string) => void;
   } = $props();
 
   const client = createHttpPublicationClient();
   const maxPageWidgets = 256;
   const { server } = createHttpWorkcopyClients();
+  const targets = new TargetPicker(server);
   type Links = Awaited<ReturnType<PortablePublicationClient['deployments']>>;
   type Plan = Awaited<ReturnType<PortablePublicationClient['planPortable'] | PortablePublicationClient['planPortableUpdate']>>;
   let links = $state<Links | null>(null);
+  let historyLoading = $state(false);
   let plan = $state<Plan | null>(null);
   let acknowledgeDeletions = $state(false);
   let acknowledgeRepeatAppend = $state(false);
@@ -45,9 +54,9 @@
   let name = $state('');
   let createAnother = $state(false);
   let choosing = $state(false);
-  let targets = $state<ReadonlyArray<ServerDashboardRow>>([]);
-  let dashboardid = $state('');
-  let destination = $state<ImportPreview | null>(null);
+  let invalidTargetSearch = $state(false);
+  const dashboardid = $derived(targets.selectedId);
+  const destination = $derived(targets.preview);
   let pageid = $state('');
   let afterPage = $state('');
   let statuses = $state<Record<string, Awaited<ReturnType<PortablePublicationClient['checkDeployment']>>>>({});
@@ -57,23 +66,35 @@
   const ready = $derived(enabled && active?.mode === 'read_write' && profile?.last_check?.server_version === '8.0.0');
   const existing = $derived(links?.deployments.some((link) => link.connection_id === active?.local_id) ?? false);
   const recoverable = $derived(links?.recovery.filter((entry) => entry.connection_local_id === active?.local_id) ?? []);
+  const localRecovery = $derived(recoverable.filter((entry) => !recovery?.list?.unfinished.some((pending) => pending.operation_id === entry.operation_id)));
   const localPage = $derived(draft.local_id.startsWith('pg-'));
   const project = $derived(draft.bundle.project);
   const sourcePages = $derived(project.kind === 'page' ? [project.root] : project.root.pages);
   const sourcePage = $derived(sourcePages.find((page) => page.id === sourcePageId) ?? (sourcePages.length === 1 ? sourcePages[0] : undefined));
-  const graphWidget = (widget: PortablePageWidget) =>
-    widget.type === 'graph' || (widget.type === 'zabbix' && widget.widget_type === 'svggraph' && widget.registry_state === 'known')
-  const itemWidget = (widget: PortablePageWidget) => widget.layout.mode === 'fixed' &&
-    (widget.type === 'item_value' ? widget.expansion === 'single' :
-      widget.type === 'zabbix' && widget.widget_type === 'item' && widget.registry_state === 'known' && widget.fields.length === 1);
-  const appendWidgets = $derived(sourcePage?.widgets.filter((widget, _, widgets) =>
-    graphWidget(widget) || (itemWidget(widget) && widgets.some((other) => graphWidget(other) && other.layout.mode === 'fixed'))
-  ) ?? []);
+  const appendWidgets = $derived(sourcePage?.widgets.filter(portableAppendWidget) ?? []);
   const selected = $derived(appendWidgets.filter((widget) => placements[widget.id] !== undefined));
-  const validWidgetSelection = $derived(selected.some(itemWidget)
-    ? selected.length === 2 && selected.some((widget) => graphWidget(widget) && widget.layout.mode === 'fixed')
-    : selected.length > 0);
+  const validWidgetSelection = $derived(supportsPortableAppendSelection(selected));
   const targetPage = $derived(destination?.pages.find((page) => page.dashboard_pageid === pageid));
+
+  let lastReconciliation = untrack(() => recovery?.reconciled);
+  let lastClosure = untrack(() => recovery?.lastClosed);
+  let linksRequest = 0;
+
+  $effect(() => {
+    const reconciled = recovery?.reconciled;
+    const closed = recovery?.lastClosed;
+    const result = reconciled !== lastReconciliation ? reconciled : undefined;
+    const entry = result?.entry ?? (closed !== lastClosure ? closed : undefined);
+    lastReconciliation = reconciled;
+    lastClosure = closed;
+    untrack(() => {
+      const id = draft.local_id;
+      if (entry?.source?.local_id !== id) return;
+      if (result && entry.connection_local_id === active?.local_id) outcome = result;
+      else if (entry.operation_id === outcome?.operation_id) outcome = null;
+      void refresh(id, context);
+    });
+  });
 
   $effect(() => {
     const key = context;
@@ -92,9 +113,7 @@
     outcome = null;
     failure = null;
     choosing = false;
-    targets = [];
-    dashboardid = '';
-    destination = null;
+    invalidTargetSearch = false;
     pageid = '';
     afterPage = '';
     statuses = {};
@@ -102,6 +121,7 @@
     placements = {};
     void refresh(id, key);
     if (ready) void refreshAccessChoices(key);
+    return () => targets.reset();
   });
 
   async function refreshAccessChoices(key: string) {
@@ -137,48 +157,59 @@
   }
 
   async function refresh(id = draft.local_id, key = context) {
+    if (key !== context) return;
+    const request = ++linksRequest;
     try {
       const result = await client.deployments(id);
-      if (key === context) links = result;
+      if (request === linksRequest && key === context) links = result;
     } catch (error) {
-      if (key === context) failure = publicationFailure(error);
+      if (request === linksRequest && key === context) failure = publicationFailure(error);
     }
   }
 
-  async function chooseTargets() {
-    if (!active || !ready || busy) return;
+  async function moreHistory() {
+    const cursor = links?.history?.next_cursor;
+    if (!cursor || historyLoading) return;
     const key = context;
-    busy = true;
+    const request = ++linksRequest;
+    historyLoading = true;
     try {
-      const listed = await server.list(active.local_id, {search: '', access: 'mine', offset: 0, limit: 50});
-      if (context === key) {
-        targets = listed.rows.filter((row) => row.owner === 'me' && row.access === 'private');
-        choosing = true;
+      const result = await client.deployments(draft.local_id, cursor);
+      if (request === linksRequest && key === context && links?.history && result.history) {
+        links = { ...links, history: { ...result.history, items: [...links.history.items, ...result.history.items] } };
       }
     } catch (error) {
-      if (context === key) failure = publicationFailure(error);
-    } finally {
-      busy = false;
-    }
+      if (request === linksRequest && key === context) failure = publicationFailure(error);
+    } finally { historyLoading = false; }
   }
 
-  async function selectDashboard() {
-    destination = null;
+  function resetDestinationPage() {
+    failure = null;
     pageid = '';
     afterPage = '';
     placements = {};
-    if (!active || !dashboardid) return;
-    const key = context;
-    const target = dashboardid;
-    busy = true;
-    try {
-      const preview = await server.preview(active.local_id, target);
-      if (key === context && target === dashboardid) destination = preview;
-    } catch (error) {
-      if (key === context) failure = publicationFailure(error);
-    } finally {
-      busy = false;
-    }
+  }
+
+  function chooseTargets(page?: number) {
+    if (!active || !ready || busy) return;
+    choosing = true;
+    resetDestinationPage();
+    void targets.load(active.local_id, page);
+  }
+
+  function searchTargets(event: SubmitEvent) {
+    event.preventDefault();
+    if (!active || !ready || busy) return;
+    invalidTargetSearch = searchProblem(targets.searchInput) !== null;
+    if (invalidTargetSearch) return;
+    resetDestinationPage();
+    void targets.applySearch(active.local_id);
+  }
+
+  function selectDashboard(id: string) {
+    if (!active || !ready || busy) return;
+    resetDestinationPage();
+    void targets.select(active.local_id, id);
   }
 
   function chooseWidget(widget: PortablePageWidget, checked: boolean) {
@@ -208,8 +239,13 @@
     placements[widget.id] = { x: undefined, y: undefined };
   }
 
-  function prepareSelected() {
+  function prepareSelected(autoPlace = false) {
     if (!sourcePage || !validWidgetSelection) return;
+    if (autoPlace) {
+      void prepareUpdate({ kind: 'append_widgets', dashboardid, pageid, source_page_id: sourcePage.id,
+        auto_place: true, widgets: selected.map((widget) => ({ widget_id: widget.id })) });
+      return;
+    }
     const widgets = [];
     for (const widget of selected) {
       const { x, y } = placements[widget.id];
@@ -219,14 +255,18 @@
     void prepareUpdate({ kind: 'append_widgets', dashboardid, pageid, source_page_id: sourcePage.id, widgets });
   }
 
+  async function readDeploymentStatus(id: string, deploymentId: string, key: string) {
+    const result = await client.checkDeployment(id, deploymentId);
+    if (key === context) statuses[deploymentId] = result;
+  }
+
   async function checkDeployment(deploymentId: string) {
     if (!active || busy) return;
     const key = context;
     busy = true;
     failure = null;
     try {
-      const result = await client.checkDeployment(draft.local_id, deploymentId);
-      if (key === context) statuses[deploymentId] = result;
+      await readDeploymentStatus(draft.local_id, deploymentId, key);
     } catch (error) {
       if (key === context) failure = publicationFailure(error);
     } finally {
@@ -238,15 +278,28 @@
     if (!ready || !active || busy || plan) return;
     const id = draft.local_id;
     const key = context;
+    const connectionId = active.local_id;
     busy = true;
     failure = null;
     outcome = null;
     try {
-      const result = await client.planPortableUpdate(id, {connection_id: active.local_id, revision: draft.revision, intent});
+      const result = await client.planPortableUpdate(id, {connection_id: connectionId, revision: draft.revision, intent});
       if (key === context && result.plan.write_requests === 1) plan = result;
       else await client.discard(id, result.handle);
     } catch (error) {
-      if (key === context) failure = publicationFailure(error);
+      if (key === context) {
+        const rejection = publicationFailure(error);
+        failure = rejection;
+        if (rejection.code === 'plan_invalidated' && rejection.params.reason === 'target_changed') {
+          if (intent.kind === 'update_created' || intent.kind === 'change_access') {
+            await readDeploymentStatus(id, intent.deployment_id, key).catch(() => {});
+          } else {
+            resetDestinationPage();
+            failure = rejection;
+            await targets.load(connectionId);
+          }
+        }
+      }
     } finally {
       busy = false;
     }
@@ -290,6 +343,10 @@
     const publicAcknowledged = publicAccess && acknowledgePublicAccess;
     const id = draft.local_id;
     const key = context;
+    const connectionId = active?.local_id;
+    const dashboardid = current.plan.action === 'update_created' ? current.plan.dashboardid : null;
+    const deployment = dashboardid === null ? undefined : links?.deployments.find((link) =>
+      link.dashboard.dashboardid === dashboardid && link.connection_id === active?.local_id);
     plan = null;
     acknowledgeDeletions = false;
     acknowledgeRepeatAppend = false;
@@ -307,11 +364,18 @@
         statuses = {};
         outcome = result;
         accessTarget = null;
+        if (result.state === 'conflict' && deployment) {
+          await readDeploymentStatus(id, deployment.deployment_id, key).catch(() => {});
+        } else if (result.state === 'conflict' && connectionId &&
+                   (current.plan.action === 'append_page' || current.plan.action === 'append_widgets')) {
+          resetDestinationPage();
+          await targets.load(connectionId);
+        }
       }
     } catch (error) {
       if (key === context) failure = publicationFailure(error);
     } finally {
-      await refresh(id, key);
+      await Promise.all([refresh(id, key), recovery?.load()]);
       busy = false;
     }
   }
@@ -328,14 +392,38 @@
     } catch (error) {
       if (key === context) failure = publicationFailure(error);
     } finally {
-      await refresh(id, key);
+      await Promise.all([refresh(id, key), recovery?.load()]);
       busy = false;
     }
   }
 </script>
 
+{#snippet journalAction(operationId: string)}
+  {#if recovery}
+    <Button {i18n} label={{id:'publication.action.open_journal'}} onclick={() => void recovery.show(operationId)} />
+    {#if recovery.commandFailure?.operationId === operationId}
+      <p role="alert">{resolveText(i18n, publicationCodeText(i18n, recovery.commandFailure.failure))}</p>
+    {/if}
+  {/if}
+{/snippet}
+
 <section aria-labelledby="portable-publication-title">
   <h3 id="portable-publication-title">{i18n.t('publication.title')}</h3>
+  {#if links?.history}
+    <h4>{i18n.t('publication.history.title')}</h4>
+    <p>{i18n.t('publication.history.retention')}</p>
+    {#if links.history.damaged}<p role="alert">{i18n.t('publication.history.damaged')}</p>{/if}
+    {#if links.history.items.length}
+      <ul>
+        {#each links.history.items as entry (entry.operation_id)}
+          <li>{entry.confirmed_at ?? '—'} · {resolveText(i18n, intentText(entry.intent))} · {entry.target.name ?? '—'} · {resolveText(i18n, stateLabel(entry.state))}
+            {@render journalAction(entry.operation_id)}
+          </li>
+        {/each}
+      </ul>
+    {:else}<p>{i18n.t('publication.history.empty')}</p>{/if}
+    {#if links.history.next_cursor}<Button {i18n} label={{id:'publication.history.more'}} disabled={historyLoading} onclick={() => void moreHistory()} />{/if}
+  {/if}
   {#if links?.deployments.length}
     <h4>{i18n.t('publication.portable.created')}</h4>
     <ul>
@@ -345,12 +433,17 @@
         {@const status = checked?.state}
         <li>
           {#if url}<a href={url} target="_blank" rel="noreferrer">{link.dashboard_name}</a>{:else}{link.dashboard_name}{/if}
+          {@render journalAction(link.last_operation_id)}
           {#if active}
             <Button {i18n} label={{id:'publication.portable.check_link'}} disabled={busy} onclick={() => void checkDeployment(link.deployment_id)} />
           {/if}
           {#if status}
             <span role="status">{i18n.t(status === 'current' ? 'publication.portable.current' : status === 'changed' ? 'publication.portable.changed'
               : status === 'other_server' ? 'publication.portable.other_server' : 'publication.portable.missing')}</span>
+          {/if}
+          {#if status === 'changed' && link.connection_id === active?.local_id && onpreviewlinked}
+            <Button {i18n} label={{id:'server.action.preview'}} disabled={!enabled || busy}
+              onclick={() => onpreviewlinked?.(link.connection_id, link.dashboard.dashboardid)} />
           {/if}
           {#if checked?.remote?.changes.length}
             <ul>
@@ -381,9 +474,10 @@
       {/each}
     </ul>
   {/if}
-  {#each recoverable as entry (entry.operation_id)}
+  {#each localRecovery as entry (entry.operation_id)}
     <p>{entry.target.name} · {resolveText(i18n, stateLabel(entry.state))}</p>
     <Button {i18n} label={{id:'publication.action.reconcile'}} disabled={busy || entry.progress === 'running'} onclick={() => void reconcile(entry.operation_id)} />
+    {@render journalAction(entry.operation_id)}
   {/each}
   {#if !ready}
     <p>{i18n.t('publication.portable.require_connection')}</p>
@@ -402,12 +496,37 @@
     {/if}
     <Button {i18n} label={{id:'publication.action.confirm_dialog'}} disabled={busy || !links || !name.trim() || (existing && !createAnother) || recoverable.length > 0} onclick={() => void prepare()} />
     {/if}
-    <Button {i18n} label={{id:'publication.portable.choose_target'}} disabled={busy || recoverable.length > 0} onclick={() => void chooseTargets()} />
+    <Button {i18n} label={{id:'publication.portable.choose_target'}} disabled={busy || recoverable.length > 0} onclick={() => chooseTargets()} />
     {#if choosing}
+      <form role="search" aria-label={i18n.t('server.search.placeholder')} onsubmit={searchTargets}>
+        <label>{i18n.t('server.search.placeholder')}
+          <input type="search" autocomplete="off" bind:value={targets.searchInput} disabled={busy}
+            aria-invalid={invalidTargetSearch ? 'true' : undefined} oninput={() => { invalidTargetSearch = false; }} />
+        </label>
+        <Button {i18n} type="submit" label={{id:'server.search.action'}} disabled={busy} />
+        {#if invalidTargetSearch}
+          <p role="alert">{i18n.t('errors.workcopy.search_invalid', {max: MAX_SEARCH_CHARS})}</p>
+        {/if}
+      </form>
+      {#if targets.pages > 1}
+        <Pagination {i18n} label={{id:'server.pagination.label'}} previousLabel={{id:'server.pagination.previous'}}
+          nextLabel={{id:'server.pagination.next'}} page={targets.page} pages={targets.pages} onchange={chooseTargets} />
+      {/if}
+      {#if targets.list?.truncated}
+        <p>{i18n.t('server.list.truncated', {count: targets.list.counts.all})}</p>
+      {/if}
+      {#if targets.loading}
+        <p role="status">{i18n.t('common.state.loading')}</p>
+      {:else if targets.failure}
+        <p role="alert">{resolveText(i18n, workcopyCodeText(targets.failure.code, targets.failure.params))}</p>
+      {:else if targets.list && targets.rows.length === 0}
+        <p role="status">{i18n.t('dashboards.permission.not_visible_or_denied')}</p>
+      {/if}
       <label>{i18n.t('publication.portable.choose_target')}
-        <select bind:value={dashboardid} onchange={() => void selectDashboard()} disabled={busy}>
+        <select value={dashboardid} onchange={(event) => selectDashboard(event.currentTarget.value)}
+          disabled={busy || targets.rows.length === 0}>
           <option value="">{i18n.t('publication.portable.select')}</option>
-          {#each targets as target (target.dashboardid)}<option value={target.dashboardid}>{target.name}</option>{/each}
+          {#each targets.rows as target (target.dashboardid)}<option value={target.dashboardid}>{target.name}</option>{/each}
         </select>
       </label>
       {#if destination}
@@ -471,7 +590,9 @@
           </div>
           <Button {i18n} label={{id:'publication.portable.append_selected'}} disabled={busy || !validWidgetSelection ||
             selected.some((widget) => !Number.isInteger(placements[widget.id].x) || !Number.isInteger(placements[widget.id].y))}
-            onclick={prepareSelected} />
+            onclick={() => prepareSelected()} />
+          <Button {i18n} label={{id:'publication.portable.append_auto'}} disabled={busy || !validWidgetSelection}
+            onclick={() => prepareSelected(true)} />
         {/if}
       {/if}
     {/if}
@@ -479,7 +600,12 @@
   {#if failure}<p role="alert">{resolveText(i18n, publicationCodeText(i18n, failure))}</p>{/if}
   {#if outcome}
     <p role="status">{resolveText(i18n, stateLabel(outcome.state))}</p>
+    {#if outcome.journal_error}<p role="alert">{i18n.t('publication.result.journal_error', { code: outcome.journal_error.code })}</p>{/if}
     {#if outcome.record_error}<p role="alert">{i18n.t('publication.portable.link_pending')}</p>{/if}
+    {#if outcome.entry && !recoverable.some((entry) => entry.operation_id === outcome?.entry?.operation_id) &&
+        !links?.deployments.some((link) => link.last_operation_id === outcome?.entry?.operation_id)}
+      {@render journalAction(outcome.entry.operation_id)}
+    {/if}
   {/if}
 </section>
 

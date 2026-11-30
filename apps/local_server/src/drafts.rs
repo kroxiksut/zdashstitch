@@ -132,6 +132,10 @@ pub(crate) fn routes(
         )
         .route("/drafts", get(list_drafts))
         .route("/drafts/{local_id}", get(draft))
+        .route(
+            "/server/{connection}/drafts/{local_id}/refresh-graph-names",
+            post(refresh_graph_names),
+        )
         .route("/drafts/{local_id}/portable-preview", get(portable_preview))
         .route(
             "/drafts/{local_id}/pages/{page_id}/portable-preview",
@@ -185,7 +189,8 @@ fn workcopy_status(code: &str) -> StatusCode {
         "reusable_conflict"
         | "reusable_builtin_read_only"
         | "reusable_workcopy_publish_unsupported"
-        | "workcopy_changed_concurrently" => StatusCode::CONFLICT,
+        | "workcopy_changed_concurrently"
+        | "source_identity_changed" => StatusCode::CONFLICT,
         "source_binding_required" | "catalog_missing" => StatusCode::UNPROCESSABLE_ENTITY,
         "reusable_storage_invalid" => StatusCode::INTERNAL_SERVER_ERROR,
         "format_newer" | "reusable_one_file" => StatusCode::UNPROCESSABLE_ENTITY,
@@ -247,6 +252,7 @@ fn workcopy_status(code: &str) -> StatusCode {
         | "portable_dashboard_rotation_create_unverified"
         | "portable_dashboard_rotation_update_unverified"
         | "portable_create_item_unverified"
+        | "no_layout_space"
         | "portable_materialization_unsupported"
         | "portable_conversion_unsupported_data"
         | "portable_conversion_scope_unsupported" => StatusCode::CONFLICT,
@@ -579,6 +585,14 @@ struct PreviewWidgetBody {
     width: u32,
     height: u32,
     editable: bool,
+    sources: Vec<PreviewGraphSourceBody>,
+    sources_partial: bool,
+}
+
+#[derive(Serialize)]
+struct PreviewGraphSourceBody {
+    host_name: Option<String>,
+    item_name: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -646,6 +660,15 @@ impl From<ImportPreview> for PreviewBody {
                             width: widget.width,
                             height: widget.height,
                             editable: widget.editable,
+                            sources: widget
+                                .sources
+                                .into_iter()
+                                .map(|source| PreviewGraphSourceBody {
+                                    host_name: source.host_name,
+                                    item_name: source.item_name,
+                                })
+                                .collect(),
+                            sources_partial: widget.sources_partial,
                         })
                         .collect(),
                 })
@@ -887,6 +910,57 @@ struct DraftWidgetBody {
     unbound_sources: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     blueprint_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    graph_appearance: Option<GraphAppearanceBody>,
+}
+
+#[derive(Serialize)]
+struct GraphAppearanceBody {
+    show_header: Option<bool>,
+    colors: Vec<String>,
+    legend: Option<bool>,
+    legend_columns: Option<u8>,
+    legend_statistic: Option<bool>,
+    left_axis: Option<bool>,
+    right_axis: Option<bool>,
+    time_axis: Option<bool>,
+    left_min: Option<String>,
+    left_max: Option<String>,
+    right_min: Option<String>,
+    right_max: Option<String>,
+    left_units: Option<String>,
+    right_units: Option<String>,
+    datasets: Vec<GraphDatasetBody>,
+    references: Vec<GraphReferenceBody>,
+}
+
+#[derive(Serialize)]
+struct GraphReferenceBody {
+    kind: &'static str,
+    target_name: Option<String>,
+    source_kind: &'static str,
+}
+
+#[derive(Serialize)]
+struct GraphDatasetBody {
+    label: Option<String>,
+    colors: Vec<String>,
+    host_patterns: Vec<String>,
+    item_patterns: Vec<String>,
+    draw_type: Option<u8>,
+    width: Option<u8>,
+    fill: Option<u8>,
+    stacked: Option<bool>,
+    unresolved_items: u32,
+    sources: Vec<GraphSourceBody>,
+}
+
+#[derive(Serialize)]
+struct GraphSourceBody {
+    host_name: Option<String>,
+    item_name: Option<String>,
+    units: String,
+    color: Option<String>,
 }
 
 fn is_zero(count: &u32) -> bool {
@@ -942,6 +1016,58 @@ impl From<&DraftDetail> for DraftDetailBody {
                             editable: widget.editable,
                             unbound_sources: widget.unbound_sources,
                             blueprint_id: widget.blueprint_id.clone(),
+                            graph_appearance: widget.graph_appearance.as_ref().map(|style| {
+                                GraphAppearanceBody {
+                                    show_header: style.show_header,
+                                    colors: style.colors.clone(),
+                                    legend: style.legend,
+                                    legend_columns: style.legend_columns,
+                                    legend_statistic: style.legend_statistic,
+                                    left_axis: style.left_axis,
+                                    right_axis: style.right_axis,
+                                    time_axis: style.time_axis,
+                                    left_min: style.left_min.clone(),
+                                    left_max: style.left_max.clone(),
+                                    right_min: style.right_min.clone(),
+                                    right_max: style.right_max.clone(),
+                                    left_units: style.left_units.clone(),
+                                    right_units: style.right_units.clone(),
+                                    datasets: style
+                                        .datasets
+                                        .iter()
+                                        .map(|ds| GraphDatasetBody {
+                                            label: ds.label.clone(),
+                                            colors: ds.colors.clone(),
+                                            host_patterns: ds.host_patterns.clone(),
+                                            item_patterns: ds.item_patterns.clone(),
+                                            draw_type: ds.draw_type,
+                                            width: ds.width,
+                                            fill: ds.fill,
+                                            stacked: ds.stacked,
+                                            unresolved_items: ds.unresolved_items,
+                                            sources: ds
+                                                .sources
+                                                .iter()
+                                                .map(|source| GraphSourceBody {
+                                                    host_name: source.host_name.clone(),
+                                                    item_name: source.item_name.clone(),
+                                                    units: source.units.clone(),
+                                                    color: source.color.clone(),
+                                                })
+                                                .collect(),
+                                        })
+                                        .collect(),
+                                    references: style
+                                        .references
+                                        .iter()
+                                        .map(|reference| GraphReferenceBody {
+                                            kind: reference.kind,
+                                            target_name: reference.target_name.clone(),
+                                            source_kind: reference.source_kind,
+                                        })
+                                        .collect(),
+                                }
+                            }),
                         })
                         .collect(),
                 })
@@ -962,6 +1088,34 @@ fn respond<T: Serialize>(status: StatusCode, result: Result<T, Failure>) -> Resp
 }
 
 // ---------------------------------------------------------------- handlers
+
+#[derive(Serialize)]
+struct RefreshGraphNamesBody {
+    updated: u32,
+}
+
+async fn refresh_graph_names(
+    Extension(connections): Extension<ConnectionsHandle>,
+    Extension(drafts): Extension<DraftsHandle>,
+    PathParams((connection_id, local_id)): PathParams<(String, String)>,
+) -> Response {
+    let result = with_reader(
+        connections,
+        drafts,
+        connection_id,
+        |workcopies, service, connection_id| async move {
+            let guard = service.lock().await;
+            ensure_active(&guard, &connection_id)?;
+            let reader = guard.reader().ok_or_else(not_connected)?;
+            let updated = workcopies
+                .refresh_graph_names(reader, &connection_id, &local_id)
+                .await?;
+            Ok(RefreshGraphNamesBody { updated })
+        },
+    )
+    .await;
+    respond(StatusCode::OK, result)
+}
 
 /// `server.dashboards.list` (P1-03H): visible dashboards of the active
 /// connection with owner, access, counts and local copies.

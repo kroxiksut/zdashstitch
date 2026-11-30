@@ -156,6 +156,13 @@ export class ServerDashboardsStore {
     await this.loadPreview();
   }
 
+  /** Inspect a linked destination even when the current list does not contain it. */
+  previewLinkedDashboard(dashboardid: string): Promise<void> {
+    this.clearSelection();
+    this.selectedId = dashboardid;
+    return this.loadPreview();
+  }
+
   async loadPreview(): Promise<void> {
     const connectionLocalId = this.connectionLocalId;
     const dashboardid = this.selectedId;

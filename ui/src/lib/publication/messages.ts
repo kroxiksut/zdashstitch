@@ -118,6 +118,14 @@ export const REMOTE_CHANGE_LABEL: Readonly<Record<RemoteChangeKind, LocalizedTex
 
 export function intentText(intent: string): LocalizedText {
   switch (intent) {
+    case 'create_dashboard':
+      return { id: 'startup.action.new_dashboard' };
+    case 'append_page':
+      return { id: 'intent.append_page' };
+    case 'append_widgets':
+      return { id: 'publication.portable.append_selected' };
+    case 'update_created':
+      return { id: 'publication.portable.update_created' };
     case 'replace_host':
       return { id: 'intent.replace_host' };
     case 'save_as_copy':
@@ -149,6 +157,7 @@ const ERRORS = {
   portable_already_deployed: 'publication.portable.already_deployed',
   portable_create_item_unverified: 'publication.portable.create_item_unverified',
   portable_materialization_unsupported: 'publication.portable.materialization_unsupported',
+  no_layout_space: 'publication.portable.no_layout_space',
   portable_dashboard_rotation_create_unverified: 'publication.portable.rotation_create_unverified',
   portable_dashboard_rotation_update_unverified: 'publication.portable.rotation_update_unverified',
   portable_diff_item_not_visible: 'publication.portable.diff_unavailable'

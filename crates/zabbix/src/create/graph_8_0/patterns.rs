@@ -19,6 +19,10 @@ pub(crate) struct PatternSpec {
 }
 
 impl PatternSpec {
+    pub(super) fn has_exact_hosts(&self, count: usize) -> bool {
+        self.hosts.len() == count && self.hosts.iter().all(|mask| !mask.contains('*'))
+    }
+
     pub(crate) fn from_fields(fields: &[Value], dataset_index: u32) -> Option<Self> {
         Self::parse(fields, dataset_index, false)
     }
@@ -28,10 +32,7 @@ impl PatternSpec {
             return None;
         }
         let spec = Self::from_fields(fields, 0)?;
-        (spec.hosts.len() == 2
-            && spec.hosts.iter().all(|mask| !mask.contains('*'))
-            && spec.item.contains('*'))
-        .then_some(spec)
+        spec.has_exact_hosts(2).then_some(spec)
     }
 
     /// Blueprint append may use the separately lab-proven four-host shape.
@@ -203,9 +204,19 @@ impl PatternInputs {
         &self.roleid
     }
 
+    pub(super) fn has_same_hosts(&self, other: &Self) -> bool {
+        self.roleid == other.roleid
+            && self.visible_hosts == other.visible_hosts
+            && self.hosts == other.hosts
+            && self.host_mask_hits == other.host_mask_hits
+    }
+
     pub(super) fn accepts_explicit(&self, explicit: &super::Inputs) -> bool {
+        explicit.discovered_origins.is_empty() && self.accepts_selected_items(explicit)
+    }
+
+    fn accepts_selected_items(&self, explicit: &super::Inputs) -> bool {
         self.roleid == explicit.roleid
-            && explicit.discovered_origins.is_empty()
             && explicit.hosts.iter().all(|host| {
                 self.host_mask_hits
                     .iter()
@@ -229,6 +240,31 @@ impl PatternInputs {
                 .visible_items
                 .iter()
                 .all(|matched| item["itemid"] != matched.itemid.as_str())
+    }
+
+    pub(super) fn accepts_three_cards(&self, explicit: &super::Inputs) -> bool {
+        // Exactly one rendered series and one separate card for each selected host.
+        self.renderer_items.len() == 3
+            && self
+                .renderer_items
+                .iter()
+                .map(|item| item["hostid"].as_str())
+                .collect::<BTreeSet<_>>()
+                .len()
+                == 3
+            && explicit.hosts == self.hosts
+            && self.accepts_selected_items(explicit)
+            && explicit.items.iter().all(|item| {
+                self.visible_items
+                    .iter()
+                    .all(|matched| item["itemid"] != matched.itemid.as_str())
+            })
+    }
+
+    pub(super) fn is_third_host(&self, hostid: &str) -> bool {
+        self.host_mask_hits
+            .get(2)
+            .is_some_and(|host| host.hostid == hostid)
     }
 
     pub(super) fn accepts_companion(&self, other: &Self) -> bool {
@@ -284,7 +320,6 @@ pub(in crate::create) async fn read_inputs(
     // a complete, batched inventory. Keep the earlier scope for other forms.
     let complete_inventory = spec.hosts.len() == 2
         && spec.hosts.iter().all(|pattern| !pattern.contains('*'))
-        && spec.item.contains('*')
         && !spec.overlays
         && spec.tags == SvgGraphItemTagFilter::default();
     read_inputs_in_scope(reader, spec, complete_inventory).await
@@ -353,6 +388,13 @@ async fn read_inputs_in_scope(
             .portable_svggraph_item_matches(&all_ids, &spec.item, &spec.tags)
             .await?
     };
+    if complete_inventory && all_ids.len() > crate::lookups::MAX_HOST_SEARCH && !visible.truncated {
+        let mut after = reader.clone_svggraph_host_matches("*").await?;
+        after.objects.sort_by(|a, b| a.hostid.cmp(&b.hostid));
+        if after.truncated || after.objects != visible_hosts {
+            return Ok(None);
+        }
+    }
     let selected = reader
         .portable_svggraph_item_matches(&hostids, &spec.item, &spec.tags)
         .await?;
@@ -416,6 +458,25 @@ async fn read_inputs_in_scope(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn graph_and_item_accept_exact_metric_name_but_keep_host_masks_exact() {
+        let field =
+            |name: &str, kind: &str, value: &str| json!({"name":name,"type":kind,"value":value});
+        let mut fields = vec![
+            field("ds.0.dataset_type", "0", "1"),
+            field("ds.0.items.0", "1", "Memory used"),
+            field("ds.0.color", "1", "FF0000"),
+            field("ds.0.hosts.0", "1", "Host A"),
+            field("ds.0.hosts.1", "1", "Host B"),
+        ];
+        assert!(PatternSpec::plain_two_hosts(&fields).is_some());
+        fields[3]["value"] = json!("Host*");
+        assert!(PatternSpec::plain_two_hosts(&fields).is_none());
+        fields[3]["value"] = json!("Host A");
+        fields[1]["value"] = json!("");
+        assert!(PatternSpec::plain_two_hosts(&fields).is_none());
+    }
 
     #[test]
     fn two_and_three_host_patterns_accept_only_the_proven_options() {

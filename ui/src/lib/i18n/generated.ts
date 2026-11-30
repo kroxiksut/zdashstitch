@@ -531,6 +531,8 @@ export const catalogs = {
     "connection.list.empty_help": "Local drafts do not need a server. Add a connection to copy dashboards from Zabbix or to publish them.",
     "connection.list.load_failed": "The connection list could not be loaded.",
     "connection.list.no_secrets": "Passwords and tokens are not shown on this screen and are not written to files, logs or reports.",
+    "connection.list.search": "Search by name or address",
+    "connection.list.search_empty": "No connections found.",
     "connection.list.subtitle": "Zabbix server profiles. Local drafts work without a connection.",
     "connection.list.title": "Connections",
     "connection.logout_failed": "Sign-out on the server could not be confirmed; the session was closed in the application anyway.",
@@ -538,6 +540,10 @@ export const catalogs = {
     "connection.mode.read_only_help": "Server data can be read; Zabbix objects will not be changed.",
     "connection.mode.read_write": "read-write",
     "connection.mode.read_write_help": "Only verified global-dashboard operations can be written after preview and confirmation.",
+    "connection.order.changed": "The connection list changed. It has been refreshed; please try again.",
+    "connection.order.down": "Move down",
+    "connection.order.drag": "Drag",
+    "connection.order.up": "Move up",
     "connection.read_only_restored": "Read-only mode restored; publication plans of this connection are no longer valid.",
     "connection.result.version": "Zabbix {version}",
     "connection.saved": "Connection {profile} saved.",
@@ -690,7 +696,9 @@ export const catalogs = {
     "draft.overview.local_changes_note": "Local changes do not change the dashboard on the server.",
     "draft.overview.needs_connection": "needs a connection",
     "draft.overview.next_steps": "Next steps",
+    "draft.overview.open_structure": "Open dashboard structure",
     "draft.overview.origin": "Origin",
+    "draft.overview.preview_page": "Dashboard page",
     "draft.overview.publish_unavailable": "Unavailable: no target selected, no checks run.",
     "draft.overview.selection_note": "Selected widgets define the scope, for example “Add widgets to page”.",
     "draft.overview.snapshot": "Snapshot",
@@ -709,6 +717,26 @@ export const catalogs = {
     "draft.overview.target.none": "No target dashboard selected",
     "draft.overview.widget_host": "host: {host}",
     "draft.overview.widget_size": "{type} · {width} × {height}",
+    "draft.preview.draw.bars": "Bars",
+    "draft.preview.draw.line": "Line",
+    "draft.preview.draw.points": "Points",
+    "draft.preview.draw.steps": "Staircase",
+    "draft.preview.graph_colors": "Graph series colors",
+    "draft.preview.graph_fill": "Fill: {value}",
+    "draft.preview.graph_hosts": "Hosts: {patterns}",
+    "draft.preview.graph_items": "Metrics: {patterns}",
+    "draft.preview.graph_reference": "Linked widget: {name}",
+    "draft.preview.graph_reference_dashboard": "Dashboard selector",
+    "draft.preview.graph_reference_unknown": "Linked source not identified",
+    "draft.preview.graph_stacked": "Stacked",
+    "draft.preview.graph_stats_empty": "Min/avg/max: no data",
+    "draft.preview.graph_unresolved": "Items without names: {count}",
+    "draft.preview.reference_host": "Host: {name}",
+    "draft.preview.reference_item": "Item: {name}",
+    "draft.preview.reference_other": "Reference: {name}",
+    "draft.preview.reference_time": "Time period: {name}",
+    "draft.preview.refresh_names": "Load host and metric names",
+    "draft.preview.refresh_names_failed": "Could not load names. Check the connection to the source server and your access rights.",
     "draft.preview.rows_shown": "Showing {shown} of 64 rows",
     "draft.preview.screen_width": "Screen width: {width} px",
     "draft.preview.synthetic.toggle": "Show synthetic data",
@@ -1152,6 +1180,9 @@ export const catalogs = {
     "offline_editor.opaque": "Fields are read-only. You can change the layout or remove the entire widget.",
     "offline_editor.open_elsewhere": "Open for editing in another tab. This tab is read-only; unsaved input remains available for copying.",
     "offline_editor.owner_unavailable": "Editor ownership could not be confirmed. Saving is stopped until ownership is confirmed.",
+    "offline_editor.pattern_expression": "Pattern expression ({field})",
+    "offline_editor.pattern_help": "After changing an expression, review and confirm its matches on the target server before publishing.",
+    "offline_editor.pattern_invalid": "Enter a pattern of up to 255 characters without control characters.",
     "offline_editor.place": "Place in first free space",
     "offline_editor.recovery": "Recent changes may not have been saved. The last successful version from {time} was loaded.",
     "offline_editor.removal_dependency": "The draft could not be saved because a remaining widget may depend on a removed widget. Undo the removal or remove its dependents together.",
@@ -1515,6 +1546,11 @@ export const catalogs = {
     "publication.finding.unknown": "Finding code: {code}",
     "publication.finding.write_contract_unverified": "Not verified by a laboratory contract: {contract}",
     "publication.finding.write_mode_required": "The connection is read-only: publication needs read-write mode.",
+    "publication.history.damaged": "Some journal entries are damaged or unavailable; the history may be incomplete.",
+    "publication.history.empty": "No completed operations are available.",
+    "publication.history.more": "Show more",
+    "publication.history.retention": "Completed operations older than 90 days may be removed when the application starts.",
+    "publication.history.title": "Publication history",
     "publication.journal.close": "Close",
     "publication.journal.description": "Local record of the operation. It holds no request content, secrets or server answers.",
     "publication.journal.disk_note": "The journal record was written to disk before sending. After a restart the operation is shown before any new write.",
@@ -1559,8 +1595,9 @@ export const catalogs = {
     "publication.portable.acknowledge_deletions": "Remove the listed pages and widgets from the Zabbix dashboard",
     "publication.portable.already_deployed": "A dashboard was already created from this draft on this server.",
     "publication.portable.append_again": "Add the page again",
+    "publication.portable.append_auto": "Find space and review plan",
     "publication.portable.append_page": "Append the page to the dashboard",
-    "publication.portable.append_selected": "Add selected graphs",
+    "publication.portable.append_selected": "Add selected widgets",
     "publication.portable.append_widget": "Add the graph to the page",
     "publication.portable.changed": "The dashboard changed on the server. Import the current version to review it or explicitly create another dashboard.",
     "publication.portable.check_link": "Check on the server",
@@ -1587,6 +1624,7 @@ export const catalogs = {
     "publication.portable.location_y": "Row Y",
     "publication.portable.materialization_unsupported": "Publication of the selected widget configuration is unavailable.",
     "publication.portable.missing": "The dashboard is missing or inaccessible.",
+    "publication.portable.no_layout_space": "There is insufficient space on the page to place the widgets automatically.",
     "publication.portable.other_server": "The link belongs to another server or connection identity.",
     "publication.portable.page_position": "Position of the added page",
     "publication.portable.position_after": "After “{name}”",
@@ -1598,7 +1636,7 @@ export const catalogs = {
     "publication.portable.rotation_update_unverified": "The draft’s slideshow settings differ from the server dashboard. Updating these settings through this tool is unavailable.",
     "publication.portable.select": "Select",
     "publication.portable.source_page": "Source page",
-    "publication.portable.source_widgets": "Graph widgets to add",
+    "publication.portable.source_widgets": "Widgets to add",
     "publication.portable.summary": "Create a dashboard on {profile} with {pages} pages and {widgets} widgets.",
     "publication.portable.target_page": "Target page",
     "publication.portable.update_created": "Update the created dashboard",
@@ -1873,6 +1911,15 @@ export const catalogs = {
     "reusable.unverified": "Unverified adapter",
     "reusable.unverified_blueprint_publish": "Publication has not been verified for this widget and target configuration.",
     "reusable.update_profile": "Update from profile",
+    "search.alias.autosave": "autosave save draft",
+    "search.alias.clone": "clone copy dashboard duplicate",
+    "search.alias.language": "language translation Russian English",
+    "search.alias.theme": "theme color light dark contrast",
+    "search.category.navigation": "Application sections",
+    "search.empty": "No results found.",
+    "search.placeholder": "Search and navigate…",
+    "search.shortcut": "Ctrl+K",
+    "search.unavailable": "Unavailable in this context",
     "server.action.clone": "Clone",
     "server.action.copy": "Copy from server",
     "server.action.open_copy": "Open copy",
@@ -1881,6 +1928,7 @@ export const catalogs = {
     "server.actions_start_with_copy": "Every action starts with a copy: the server changes only from Publication by a verified plan.",
     "server.column.access": "Access",
     "server.column.editable": "Editing",
+    "server.column.editable_8": "Full field editing",
     "server.column.mine": "On this computer",
     "server.column.name": "Name",
     "server.column.owner": "Owner",
@@ -1888,6 +1936,7 @@ export const catalogs = {
     "server.column.widgets": "Widgets",
     "server.dashboards.title": "Dashboards in Zabbix",
     "server.details.copied_as_is": "copied as is",
+    "server.details.edit_scope_8": "Full field editing is not confirmed: {count}",
     "server.details.editable": "Editing supported: {count}",
     "server.details.existing_copy": "There is a copy from {time}.",
     "server.details.not_editable": "Editing not supported: {count}",
@@ -1914,9 +1963,25 @@ export const catalogs = {
     "server.pagination.previous": "Previous",
     "server.preview.badge": "View only",
     "server.preview.breadcrumb": "Preview",
+    "server.preview.clone": "Clone dashboard",
+    "server.preview.clone_action": "Go to cloning",
+    "server.preview.clone_help": "To clone, first save a working copy, then open its bindings.",
+    "server.preview.clone_in_bindings": "In Bindings, choose Set up clone; replacing a host in the working copy is a separate action below.",
+    "server.preview.copy_or_clone": "Copy or clone",
+    "server.preview.edit_scope_8": "This label concerns full editing of widget fields. Specific operations, including cloning, are checked separately and may be available for supported shapes.",
+    "server.preview.layout_only": "Widget layout and some styling. Values and graph lines are not shown.",
     "server.preview.load_failed": "Could not read the dashboard",
     "server.preview.note": "Read from the server for viewing only: nothing is saved on this computer. To change the dashboard, copy it first.",
     "server.preview.page_to_take": "Page to take",
+    "server.preview.source_empty": "No direct metrics specified.",
+    "server.preview.source_host_unknown": "Host unavailable",
+    "server.preview.source_item_unknown": "Metric unavailable",
+    "server.preview.source_title": "Sources: {name}",
+    "server.preview.sources": "Direct data items: {items}; item patterns: {patterns}. Host names are available when configuring bindings.",
+    "server.preview.sources_loading": "Checking widget hosts…",
+    "server.preview.sources_partial": "Not all sources could be associated with hosts.",
+    "server.preview.sources_unavailable": "Could not determine widget hosts.",
+    "server.preview.widget_hosts": "Hosts: {hosts}",
     "server.search.action": "Search",
     "server.search.placeholder": "Search by dashboard name",
     "server.subtitle": "{profile} · Zabbix {version} · {mode}. The server is not changed on this screen.",
@@ -1978,6 +2043,10 @@ export const catalogs = {
     "settings.formats.datetime": "Date and time",
     "settings.formats.number": "Number",
     "settings.formats.title": "Format preview",
+    "settings.general.about_help": "Application version and licenses.",
+    "settings.general.appearance_help": "Language, theme and application appearance.",
+    "settings.general.editor_help": "Autosave and editor display.",
+    "settings.general.help": "Choose what you want to configure.",
     "settings.general.title": "General",
     "settings.language.after_restart": "A change of the system language applies after restarting the browser or the application.",
     "settings.language.current": "now: {language}",
@@ -1995,6 +2064,7 @@ export const catalogs = {
     "settings.motion.system_state": "As in the system: {state}.",
     "settings.motion.title": "Motion and contrast",
     "settings.nav.no_secrets": "Passwords and tokens are not stored or shown here.",
+    "settings.nav.planned": "Planned",
     "settings.reset.section": "Reset section",
     "settings.search.placeholder": "Search settings",
     "settings.security.title": "Security and export",
@@ -2684,6 +2754,8 @@ export const catalogs = {
     "connection.list.empty_help": "Для локальных черновиков сервер не нужен. Добавьте подключение, чтобы копировать панели из Zabbix или публиковать их.",
     "connection.list.load_failed": "Не удалось загрузить список подключений.",
     "connection.list.no_secrets": "Пароли и токены не показываются на этом экране и не попадают в файлы, журналы и отчёты.",
+    "connection.list.search": "Поиск по имени или адресу",
+    "connection.list.search_empty": "Подключения не найдены.",
     "connection.list.subtitle": "Профили серверов Zabbix. Локальные черновики работают без подключения.",
     "connection.list.title": "Подключения",
     "connection.logout_failed": "Выход на сервере не подтверждён; сессия в приложении всё равно закрыта.",
@@ -2691,6 +2763,10 @@ export const catalogs = {
     "connection.mode.read_only_help": "Данные сервера можно читать; объекты Zabbix изменяться не будут.",
     "connection.mode.read_write": "чтение-запись",
     "connection.mode.read_write_help": "После предпросмотра и подтверждения можно записывать только проверенные операции с глобальными панелями.",
+    "connection.order.changed": "Список подключений изменился. Он обновлён; повторите перестановку.",
+    "connection.order.down": "Ниже",
+    "connection.order.drag": "Перетащить",
+    "connection.order.up": "Выше",
     "connection.read_only_restored": "Режим «Только чтение» восстановлен; планы публикации этого подключения больше недействительны.",
     "connection.result.version": "Zabbix {version}",
     "connection.saved": "Подключение «{profile}» сохранено.",
@@ -2843,7 +2919,9 @@ export const catalogs = {
     "draft.overview.local_changes_note": "Локальные изменения не меняют панель на сервере.",
     "draft.overview.needs_connection": "нужно подключение",
     "draft.overview.next_steps": "Следующие шаги",
+    "draft.overview.open_structure": "Открыть структуру панели",
     "draft.overview.origin": "Происхождение",
+    "draft.overview.preview_page": "Страница панели",
     "draft.overview.publish_unavailable": "Недоступно: не выбрана цель, нет проверки.",
     "draft.overview.selection_note": "Выбранные виджеты задают область действия, например «Добавить виджеты на страницу».",
     "draft.overview.snapshot": "Снимок",
@@ -2862,6 +2940,26 @@ export const catalogs = {
     "draft.overview.target.none": "Целевая панель не выбрана",
     "draft.overview.widget_host": "узел сети: {host}",
     "draft.overview.widget_size": "{type} · {width} × {height}",
+    "draft.preview.draw.bars": "Столбцы",
+    "draft.preview.draw.line": "Линия",
+    "draft.preview.draw.points": "Точки",
+    "draft.preview.draw.steps": "Ступени",
+    "draft.preview.graph_colors": "Цвета рядов графика",
+    "draft.preview.graph_fill": "Заливка: {value}",
+    "draft.preview.graph_hosts": "Узлы: {patterns}",
+    "draft.preview.graph_items": "Метрики: {patterns}",
+    "draft.preview.graph_reference": "Связь с виджетом: {name}",
+    "draft.preview.graph_reference_dashboard": "Выбор на панели",
+    "draft.preview.graph_reference_unknown": "Источник связи не определён",
+    "draft.preview.graph_stacked": "С накоплением",
+    "draft.preview.graph_stats_empty": "Мин./сред./макс.: нет данных",
+    "draft.preview.graph_unresolved": "Элементов без подписей: {count}",
+    "draft.preview.reference_host": "Узел сети: {name}",
+    "draft.preview.reference_item": "Элемент данных: {name}",
+    "draft.preview.reference_other": "Связь: {name}",
+    "draft.preview.reference_time": "Период: {name}",
+    "draft.preview.refresh_names": "Загрузить названия узлов и метрик",
+    "draft.preview.refresh_names_failed": "Не удалось загрузить названия. Проверьте подключение к исходному серверу и права доступа.",
     "draft.preview.rows_shown": "Показано строк: {shown} из 64",
     "draft.preview.screen_width": "Ширина экрана: {width} px",
     "draft.preview.synthetic.toggle": "Показать синтетические данные",
@@ -3305,6 +3403,9 @@ export const catalogs = {
     "offline_editor.opaque": "Поля доступны только для просмотра. Можно изменить положение и размер виджета или удалить его целиком.",
     "offline_editor.open_elsewhere": "Открыт для правки в другой вкладке. Эта вкладка доступна только для чтения; несохранённый ввод можно скопировать.",
     "offline_editor.owner_unavailable": "Не удалось подтвердить владение редактором. Сохранение остановлено до подтверждения владения.",
+    "offline_editor.pattern_expression": "Выражение маски ({field})",
+    "offline_editor.pattern_help": "После изменения выражения просмотрите и подтвердите совпадения на целевом сервере перед публикацией.",
+    "offline_editor.pattern_invalid": "Введите маску длиной до 255 символов без управляющих символов.",
     "offline_editor.place": "Разместить на первом свободном месте",
     "offline_editor.recovery": "Последние изменения могли не сохраниться. Загружена последняя успешная версия от {time}.",
     "offline_editor.removal_dependency": "Черновик не сохранён: оставшийся виджет может зависеть от удалённого. Отмените удаление или удалите зависимые виджеты вместе с ним.",
@@ -3668,6 +3769,11 @@ export const catalogs = {
     "publication.finding.unknown": "Код замечания: {code}",
     "publication.finding.write_contract_unverified": "Не подтверждено лабораторным контрактом: {contract}",
     "publication.finding.write_mode_required": "Подключение в режиме «Только чтение»: для публикации нужен режим «Чтение-запись».",
+    "publication.history.damaged": "Некоторые записи журнала повреждены или недоступны; история может быть неполной.",
+    "publication.history.empty": "Завершённых операций нет.",
+    "publication.history.more": "Показать ещё",
+    "publication.history.retention": "Завершённые операции старше 90 дней могут удаляться при запуске приложения.",
+    "publication.history.title": "История публикаций",
     "publication.journal.close": "Закрыть",
     "publication.journal.description": "Локальная запись операции. В ней нет содержимого запроса, секретов и ответов сервера.",
     "publication.journal.disk_note": "Запись журнала сделана на диск до отправки. После перезапуска операция покажется до любых новых записей.",
@@ -3712,8 +3818,9 @@ export const catalogs = {
     "publication.portable.acknowledge_deletions": "Удалить перечисленные страницы и виджеты из панели Zabbix",
     "publication.portable.already_deployed": "Из этого черновика уже создана панель на этом сервере.",
     "publication.portable.append_again": "Добавить страницу ещё раз",
+    "publication.portable.append_auto": "Подобрать место и проверить план",
     "publication.portable.append_page": "Добавить страницу в панель",
-    "publication.portable.append_selected": "Добавить выбранные графики",
+    "publication.portable.append_selected": "Добавить выбранные виджеты",
     "publication.portable.append_widget": "Добавить график на страницу",
     "publication.portable.changed": "Панель изменилась на сервере. Импортируйте текущую версию для проверки или явно создайте ещё одну панель.",
     "publication.portable.check_link": "Проверить на сервере",
@@ -3740,6 +3847,7 @@ export const catalogs = {
     "publication.portable.location_y": "Строка Y",
     "publication.portable.materialization_unsupported": "Публикация выбранной конфигурации виджетов недоступна.",
     "publication.portable.missing": "Панель отсутствует или недоступна.",
+    "publication.portable.no_layout_space": "На странице не хватает места для автоматического размещения виджетов.",
     "publication.portable.other_server": "Связь относится к другому серверу или учётной записи подключения.",
     "publication.portable.page_position": "Позиция добавляемой страницы",
     "publication.portable.position_after": "После «{name}»",
@@ -3751,7 +3859,7 @@ export const catalogs = {
     "publication.portable.rotation_update_unverified": "Настройки слайд-шоу в черновике отличаются от настроек панели на сервере. Изменение этих настроек через приложение недоступно.",
     "publication.portable.select": "Выбрать",
     "publication.portable.source_page": "Исходная страница",
-    "publication.portable.source_widgets": "Графики для добавления",
+    "publication.portable.source_widgets": "Виджеты для добавления",
     "publication.portable.summary": "Будет создана панель в подключении «{profile}». Страниц: {pages}. Виджетов: {widgets}.",
     "publication.portable.target_page": "Целевая страница",
     "publication.portable.update_created": "Обновить созданную панель",
@@ -4026,6 +4134,15 @@ export const catalogs = {
     "reusable.unverified": "Непроверенный адаптер",
     "reusable.unverified_blueprint_publish": "Публикация для такой конфигурации виджета и панели не подтверждена.",
     "reusable.update_profile": "Обновить из профиля",
+    "search.alias.autosave": "автосохранение сохранение черновик",
+    "search.alias.clone": "клон копирование дашборд клонировать размножить панель",
+    "search.alias.language": "язык перевод русский английский",
+    "search.alias.theme": "тема цвет светлая тёмная контраст",
+    "search.category.navigation": "Разделы приложения",
+    "search.empty": "Ничего не найдено.",
+    "search.placeholder": "Поиск и навигация…",
+    "search.shortcut": "Ctrl+K",
+    "search.unavailable": "Недоступно в текущем контексте",
     "server.action.clone": "Клонировать",
     "server.action.copy": "Скопировать с сервера",
     "server.action.open_copy": "Открыть копию",
@@ -4034,6 +4151,7 @@ export const catalogs = {
     "server.actions_start_with_copy": "Каждое действие начинается с копии: сервер меняется только из раздела «Публикация» по проверенному плану.",
     "server.column.access": "Доступ",
     "server.column.editable": "Изменение",
+    "server.column.editable_8": "Полное редактирование полей",
     "server.column.mine": "У меня",
     "server.column.name": "Имя",
     "server.column.owner": "Владелец",
@@ -4041,6 +4159,7 @@ export const catalogs = {
     "server.column.widgets": "Виджетов",
     "server.dashboards.title": "Панели в Zabbix",
     "server.details.copied_as_is": "копируются как есть",
+    "server.details.edit_scope_8": "Полное редактирование полей не подтверждено: {count}",
     "server.details.editable": "Изменение поддерживается: {count}",
     "server.details.existing_copy": "Есть копия от {time}.",
     "server.details.not_editable": "Изменение не поддерживается: {count}",
@@ -4067,9 +4186,25 @@ export const catalogs = {
     "server.pagination.previous": "Назад",
     "server.preview.badge": "Только просмотр",
     "server.preview.breadcrumb": "Предпросмотр",
+    "server.preview.clone": "Клонировать панель",
+    "server.preview.clone_action": "Перейти к клонированию",
+    "server.preview.clone_help": "Для клонирования сначала сохраните рабочую копию, затем откройте её привязки.",
+    "server.preview.clone_in_bindings": "В разделе «Привязки» выберите «Настроить клон»; отдельно ниже находится замена узла в рабочей копии.",
+    "server.preview.copy_or_clone": "Скопировать или клонировать",
+    "server.preview.edit_scope_8": "Метка относится к полному редактированию полей виджета. Отдельные операции, включая клонирование, проверяются независимо и могут быть доступны для определённых форм.",
+    "server.preview.layout_only": "Расположение и часть оформления виджетов. Значения и линии графиков не показаны.",
     "server.preview.load_failed": "Не удалось прочитать панель",
     "server.preview.note": "Панель прочитана с сервера только для просмотра: на этом компьютере ничего не сохраняется. Чтобы изменить панель, сначала скопируйте её.",
     "server.preview.page_to_take": "Страница, которую взять",
+    "server.preview.source_empty": "Прямые метрики не указаны.",
+    "server.preview.source_host_unknown": "Узел недоступен",
+    "server.preview.source_item_unknown": "Метрика недоступна",
+    "server.preview.source_title": "Источники: {name}",
+    "server.preview.sources": "Прямых элементов данных: {items}; масок элементов: {patterns}. Имена узлов будут доступны при настройке привязок.",
+    "server.preview.sources_loading": "Проверяем узлы сети виджетов…",
+    "server.preview.sources_partial": "Не все источники удалось связать с узлами.",
+    "server.preview.sources_unavailable": "Не удалось определить узлы сети виджетов.",
+    "server.preview.widget_hosts": "Узлы сети: {hosts}",
     "server.search.action": "Найти",
     "server.search.placeholder": "Поиск по имени панели",
     "server.subtitle": "{profile} · Zabbix {version} · {mode}. Сервер не изменяется на этом экране.",
@@ -4131,6 +4266,10 @@ export const catalogs = {
     "settings.formats.datetime": "Дата и время",
     "settings.formats.number": "Число",
     "settings.formats.title": "Предпросмотр форматов",
+    "settings.general.about_help": "Версия приложения и лицензии.",
+    "settings.general.appearance_help": "Язык, тема и оформление приложения.",
+    "settings.general.editor_help": "Автосохранение и вид редактора.",
+    "settings.general.help": "Выберите, что хотите настроить.",
     "settings.general.title": "Общие",
     "settings.language.after_restart": "Смена языка системы применится после перезапуска браузера или приложения.",
     "settings.language.current": "сейчас: {language}",
@@ -4148,6 +4287,7 @@ export const catalogs = {
     "settings.motion.system_state": "Как в системе: {state}.",
     "settings.motion.title": "Движение и контраст",
     "settings.nav.no_secrets": "Пароли и токены здесь не хранятся и не показываются.",
+    "settings.nav.planned": "Планируется",
     "settings.reset.section": "Сбросить раздел",
     "settings.search.placeholder": "Поиск настроек",
     "settings.security.title": "Безопасность и экспорт",
@@ -5063,6 +5203,8 @@ export const placeholderTypes = {
   "connection.list.empty_help": {},
   "connection.list.load_failed": {},
   "connection.list.no_secrets": {},
+  "connection.list.search": {},
+  "connection.list.search_empty": {},
   "connection.list.subtitle": {},
   "connection.list.title": {},
   "connection.logout_failed": {},
@@ -5070,6 +5212,10 @@ export const placeholderTypes = {
   "connection.mode.read_only_help": {},
   "connection.mode.read_write": {},
   "connection.mode.read_write_help": {},
+  "connection.order.changed": {},
+  "connection.order.down": {},
+  "connection.order.drag": {},
+  "connection.order.up": {},
   "connection.read_only_restored": {},
   "connection.result.version": {
     "version": "technical"
@@ -5296,7 +5442,9 @@ export const placeholderTypes = {
   "draft.overview.local_changes_note": {},
   "draft.overview.needs_connection": {},
   "draft.overview.next_steps": {},
+  "draft.overview.open_structure": {},
   "draft.overview.origin": {},
+  "draft.overview.preview_page": {},
   "draft.overview.publish_unavailable": {},
   "draft.overview.selection_note": {},
   "draft.overview.snapshot": {},
@@ -5328,6 +5476,44 @@ export const placeholderTypes = {
     "width": "number",
     "height": "number"
   },
+  "draft.preview.draw.bars": {},
+  "draft.preview.draw.line": {},
+  "draft.preview.draw.points": {},
+  "draft.preview.draw.steps": {},
+  "draft.preview.graph_colors": {},
+  "draft.preview.graph_fill": {
+    "value": "number"
+  },
+  "draft.preview.graph_hosts": {
+    "patterns": "text"
+  },
+  "draft.preview.graph_items": {
+    "patterns": "text"
+  },
+  "draft.preview.graph_reference": {
+    "name": "text"
+  },
+  "draft.preview.graph_reference_dashboard": {},
+  "draft.preview.graph_reference_unknown": {},
+  "draft.preview.graph_stacked": {},
+  "draft.preview.graph_stats_empty": {},
+  "draft.preview.graph_unresolved": {
+    "count": "number"
+  },
+  "draft.preview.reference_host": {
+    "name": "text"
+  },
+  "draft.preview.reference_item": {
+    "name": "text"
+  },
+  "draft.preview.reference_other": {
+    "name": "text"
+  },
+  "draft.preview.reference_time": {
+    "name": "text"
+  },
+  "draft.preview.refresh_names": {},
+  "draft.preview.refresh_names_failed": {},
   "draft.preview.rows_shown": {
     "shown": "number"
   },
@@ -5920,6 +6106,11 @@ export const placeholderTypes = {
   "offline_editor.opaque": {},
   "offline_editor.open_elsewhere": {},
   "offline_editor.owner_unavailable": {},
+  "offline_editor.pattern_expression": {
+    "field": "text"
+  },
+  "offline_editor.pattern_help": {},
+  "offline_editor.pattern_invalid": {},
   "offline_editor.place": {},
   "offline_editor.recovery": {
     "time": "datetime"
@@ -6446,6 +6637,11 @@ export const placeholderTypes = {
     "contract": "text"
   },
   "publication.finding.write_mode_required": {},
+  "publication.history.damaged": {},
+  "publication.history.empty": {},
+  "publication.history.more": {},
+  "publication.history.retention": {},
+  "publication.history.title": {},
   "publication.journal.close": {},
   "publication.journal.description": {},
   "publication.journal.disk_note": {},
@@ -6504,6 +6700,7 @@ export const placeholderTypes = {
   "publication.portable.acknowledge_deletions": {},
   "publication.portable.already_deployed": {},
   "publication.portable.append_again": {},
+  "publication.portable.append_auto": {},
   "publication.portable.append_page": {},
   "publication.portable.append_selected": {},
   "publication.portable.append_widget": {},
@@ -6583,6 +6780,7 @@ export const placeholderTypes = {
   "publication.portable.location_y": {},
   "publication.portable.materialization_unsupported": {},
   "publication.portable.missing": {},
+  "publication.portable.no_layout_space": {},
   "publication.portable.other_server": {},
   "publication.portable.page_position": {},
   "publication.portable.position_after": {
@@ -6991,6 +7189,15 @@ export const placeholderTypes = {
   "reusable.unverified": {},
   "reusable.unverified_blueprint_publish": {},
   "reusable.update_profile": {},
+  "search.alias.autosave": {},
+  "search.alias.clone": {},
+  "search.alias.language": {},
+  "search.alias.theme": {},
+  "search.category.navigation": {},
+  "search.empty": {},
+  "search.placeholder": {},
+  "search.shortcut": {},
+  "search.unavailable": {},
   "server.action.clone": {},
   "server.action.copy": {},
   "server.action.open_copy": {},
@@ -6999,6 +7206,7 @@ export const placeholderTypes = {
   "server.actions_start_with_copy": {},
   "server.column.access": {},
   "server.column.editable": {},
+  "server.column.editable_8": {},
   "server.column.mine": {},
   "server.column.name": {},
   "server.column.owner": {},
@@ -7006,6 +7214,9 @@ export const placeholderTypes = {
   "server.column.widgets": {},
   "server.dashboards.title": {},
   "server.details.copied_as_is": {},
+  "server.details.edit_scope_8": {
+    "count": "number"
+  },
   "server.details.editable": {
     "count": "number"
   },
@@ -7050,9 +7261,32 @@ export const placeholderTypes = {
   "server.pagination.previous": {},
   "server.preview.badge": {},
   "server.preview.breadcrumb": {},
+  "server.preview.clone": {},
+  "server.preview.clone_action": {},
+  "server.preview.clone_help": {},
+  "server.preview.clone_in_bindings": {},
+  "server.preview.copy_or_clone": {},
+  "server.preview.edit_scope_8": {},
+  "server.preview.layout_only": {},
   "server.preview.load_failed": {},
   "server.preview.note": {},
   "server.preview.page_to_take": {},
+  "server.preview.source_empty": {},
+  "server.preview.source_host_unknown": {},
+  "server.preview.source_item_unknown": {},
+  "server.preview.source_title": {
+    "name": "text"
+  },
+  "server.preview.sources": {
+    "items": "number",
+    "patterns": "number"
+  },
+  "server.preview.sources_loading": {},
+  "server.preview.sources_partial": {},
+  "server.preview.sources_unavailable": {},
+  "server.preview.widget_hosts": {
+    "hosts": "text"
+  },
   "server.search.action": {},
   "server.search.placeholder": {},
   "server.subtitle": {
@@ -7127,6 +7361,10 @@ export const placeholderTypes = {
   "settings.formats.datetime": {},
   "settings.formats.number": {},
   "settings.formats.title": {},
+  "settings.general.about_help": {},
+  "settings.general.appearance_help": {},
+  "settings.general.editor_help": {},
+  "settings.general.help": {},
   "settings.general.title": {},
   "settings.language.after_restart": {},
   "settings.language.current": {
@@ -7150,6 +7388,7 @@ export const placeholderTypes = {
   },
   "settings.motion.title": {},
   "settings.nav.no_secrets": {},
+  "settings.nav.planned": {},
   "settings.reset.section": {},
   "settings.search.placeholder": {},
   "settings.security.title": {},
@@ -9008,6 +9247,12 @@ export interface MessageParamsById {
   "connection.list.no_secrets": {
 
   };
+  "connection.list.search": {
+
+  };
+  "connection.list.search_empty": {
+
+  };
   "connection.list.subtitle": {
 
   };
@@ -9027,6 +9272,18 @@ export interface MessageParamsById {
 
   };
   "connection.mode.read_write_help": {
+
+  };
+  "connection.order.changed": {
+
+  };
+  "connection.order.down": {
+
+  };
+  "connection.order.drag": {
+
+  };
+  "connection.order.up": {
 
   };
   "connection.read_only_restored": {
@@ -9491,7 +9748,13 @@ export interface MessageParamsById {
   "draft.overview.next_steps": {
 
   };
+  "draft.overview.open_structure": {
+
+  };
   "draft.overview.origin": {
+
+  };
+  "draft.overview.preview_page": {
 
   };
   "draft.overview.publish_unavailable": {
@@ -9550,6 +9813,66 @@ export interface MessageParamsById {
     "type": string;
     "width": number;
     "height": number;
+  };
+  "draft.preview.draw.bars": {
+
+  };
+  "draft.preview.draw.line": {
+
+  };
+  "draft.preview.draw.points": {
+
+  };
+  "draft.preview.draw.steps": {
+
+  };
+  "draft.preview.graph_colors": {
+
+  };
+  "draft.preview.graph_fill": {
+    "value": number;
+  };
+  "draft.preview.graph_hosts": {
+    "patterns": string;
+  };
+  "draft.preview.graph_items": {
+    "patterns": string;
+  };
+  "draft.preview.graph_reference": {
+    "name": string;
+  };
+  "draft.preview.graph_reference_dashboard": {
+
+  };
+  "draft.preview.graph_reference_unknown": {
+
+  };
+  "draft.preview.graph_stacked": {
+
+  };
+  "draft.preview.graph_stats_empty": {
+
+  };
+  "draft.preview.graph_unresolved": {
+    "count": number;
+  };
+  "draft.preview.reference_host": {
+    "name": string;
+  };
+  "draft.preview.reference_item": {
+    "name": string;
+  };
+  "draft.preview.reference_other": {
+    "name": string;
+  };
+  "draft.preview.reference_time": {
+    "name": string;
+  };
+  "draft.preview.refresh_names": {
+
+  };
+  "draft.preview.refresh_names_failed": {
+
   };
   "draft.preview.rows_shown": {
     "shown": number;
@@ -10899,6 +11222,15 @@ export interface MessageParamsById {
   "offline_editor.owner_unavailable": {
 
   };
+  "offline_editor.pattern_expression": {
+    "field": string;
+  };
+  "offline_editor.pattern_help": {
+
+  };
+  "offline_editor.pattern_invalid": {
+
+  };
   "offline_editor.place": {
 
   };
@@ -12011,6 +12343,21 @@ export interface MessageParamsById {
   "publication.finding.write_mode_required": {
 
   };
+  "publication.history.damaged": {
+
+  };
+  "publication.history.empty": {
+
+  };
+  "publication.history.more": {
+
+  };
+  "publication.history.retention": {
+
+  };
+  "publication.history.title": {
+
+  };
   "publication.journal.close": {
 
   };
@@ -12145,6 +12492,9 @@ export interface MessageParamsById {
   "publication.portable.append_again": {
 
   };
+  "publication.portable.append_auto": {
+
+  };
   "publication.portable.append_page": {
 
   };
@@ -12256,6 +12606,9 @@ export interface MessageParamsById {
 
   };
   "publication.portable.missing": {
+
+  };
+  "publication.portable.no_layout_space": {
 
   };
   "publication.portable.other_server": {
@@ -13140,6 +13493,33 @@ export interface MessageParamsById {
   "reusable.update_profile": {
 
   };
+  "search.alias.autosave": {
+
+  };
+  "search.alias.clone": {
+
+  };
+  "search.alias.language": {
+
+  };
+  "search.alias.theme": {
+
+  };
+  "search.category.navigation": {
+
+  };
+  "search.empty": {
+
+  };
+  "search.placeholder": {
+
+  };
+  "search.shortcut": {
+
+  };
+  "search.unavailable": {
+
+  };
   "server.action.clone": {
 
   };
@@ -13164,6 +13544,9 @@ export interface MessageParamsById {
   "server.column.editable": {
 
   };
+  "server.column.editable_8": {
+
+  };
   "server.column.mine": {
 
   };
@@ -13184,6 +13567,9 @@ export interface MessageParamsById {
   };
   "server.details.copied_as_is": {
 
+  };
+  "server.details.edit_scope_8": {
+    "count": number;
   };
   "server.details.editable": {
     "count": number;
@@ -13265,6 +13651,27 @@ export interface MessageParamsById {
   "server.preview.breadcrumb": {
 
   };
+  "server.preview.clone": {
+
+  };
+  "server.preview.clone_action": {
+
+  };
+  "server.preview.clone_help": {
+
+  };
+  "server.preview.clone_in_bindings": {
+
+  };
+  "server.preview.copy_or_clone": {
+
+  };
+  "server.preview.edit_scope_8": {
+
+  };
+  "server.preview.layout_only": {
+
+  };
   "server.preview.load_failed": {
 
   };
@@ -13273,6 +13680,34 @@ export interface MessageParamsById {
   };
   "server.preview.page_to_take": {
 
+  };
+  "server.preview.source_empty": {
+
+  };
+  "server.preview.source_host_unknown": {
+
+  };
+  "server.preview.source_item_unknown": {
+
+  };
+  "server.preview.source_title": {
+    "name": string;
+  };
+  "server.preview.sources": {
+    "items": number;
+    "patterns": number;
+  };
+  "server.preview.sources_loading": {
+
+  };
+  "server.preview.sources_partial": {
+
+  };
+  "server.preview.sources_unavailable": {
+
+  };
+  "server.preview.widget_hosts": {
+    "hosts": string;
   };
   "server.search.action": {
 
@@ -13462,6 +13897,18 @@ export interface MessageParamsById {
   "settings.formats.title": {
 
   };
+  "settings.general.about_help": {
+
+  };
+  "settings.general.appearance_help": {
+
+  };
+  "settings.general.editor_help": {
+
+  };
+  "settings.general.help": {
+
+  };
   "settings.general.title": {
 
   };
@@ -13511,6 +13958,9 @@ export interface MessageParamsById {
 
   };
   "settings.nav.no_secrets": {
+
+  };
+  "settings.nav.planned": {
 
   };
   "settings.reset.section": {

@@ -6,6 +6,7 @@ import AppHeader from './AppHeader.svelte';
 import DraftDetails from './DraftDetails.svelte';
 import DraftsScreen from './DraftsScreen.svelte';
 import DraftWorkspace from './DraftWorkspace.svelte';
+import OverviewSection from './OverviewSection.svelte';
 import StartScreen from './StartScreen.svelte';
 import { duplicateNames, searchDrafts, selectedDraft, withConnectionNames, type DraftDetail, type DraftSummary } from './drafts';
 import {
@@ -283,6 +284,17 @@ describe('«Recent», «Overview» and «Structure»', () => {
     ]
   };
 
+  it('shows only inventoried hosts for the corresponding widget and warns about unresolved sources', () => {
+    const reference = { page_index: 0, widget_index: 0, field: 'ds.0.itemids.0', widget_type: 'svggraph', kind: 'item' as const, outcome: 'changes' as const, reason: null };
+    const inventory = { local_id: page.local_id, kind: 'page' as const, pages: [], hosts: [
+      { hostid: '1', name: 'Node A', host: 'a', widgets: 1, references: [reference] },
+      { hostid: '2', name: 'Node B', host: 'b', widgets: 1, references: [reference] }
+    ], unattributed: [{ page_index: 0, widget_index: 0, field: 'x', widget_type: 'svggraph', kind: 'item' }] };
+    const body = render(OverviewSection, { props: { i18n: ru, draft: page, inventory } }).body;
+    expect(body).toContain('Узлы сети: Node A, Node B');
+    expect(body).toContain('Не все источники удалось связать с узлами');
+  });
+
   it('renders source, target, composition and next steps of a page copy', () => {
     const { body } = render(DraftWorkspace, {
       props: { i18n: ru, localId: page.local_id, section: 'overview', result: { status: 'ready', draft: page } }
@@ -324,6 +336,18 @@ describe('«Recent», «Overview» and «Structure»', () => {
     });
     expect(body).not.toContain('needs a connection');
     expect(body).toContain('Will be available later');
+  });
+
+  it('starts preparing AppendPage from the overview opened after taking an 8.0.0 server page', () => {
+    const onportablecreated = () => {};
+    const draft = { ...page, source: { ...page.source!, server_version: '8.0.0' } };
+    const props = { i18n: ru, localId: draft.local_id, section: 'overview' as const, onportablecreated,
+      result: { status: 'ready' as const, draft } };
+    const { body } = render(DraftWorkspace, { props });
+    expect(html(body)).toMatch(/<button(?![^>]*disabled)[^>]*aria-describedby="overview-target-title"[^>]*>\s*<span>Добавить страницу в панель<\/span>/);
+    expect(body).not.toContain('overview-append-actions');
+    expect(html(render(DraftWorkspace, { props: { ...props, demo: true } }).body))
+      .toMatch(disabledButton('Добавить страницу в панель'));
   });
 
   it('has no target step for a dashboard', () => {

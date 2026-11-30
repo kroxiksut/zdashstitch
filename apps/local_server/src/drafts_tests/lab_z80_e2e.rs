@@ -187,26 +187,6 @@ async fn connect(app: &App, connection: &str) {
     assert_eq!(connected["profile"]["mode"], "read_only");
 }
 
-async fn restart(app: &mut App, connection: &str) {
-    let handle = ConnectionsHandle::new(ConnectionService::new(
-        app._config.path().join("config"),
-        Box::new(MemoryCredentialStore::default()),
-    ));
-    let initial = LocalSecurity::initialize(PORT).unwrap_or_else(|_| panic!("fresh local session"));
-    let drafts = DraftsHandle::at(app.storage.path().to_path_buf());
-    let api = connections::routes(handle.clone())
-        .merge(routes(handle.clone(), drafts.clone()))
-        .merge(super::super::publication_routes(
-            handle.clone(),
-            drafts,
-            Arc::new(super::super::PlanRegistry::default()),
-        ));
-    app.router = build_router_with_api("missing-ui", initial.security, api);
-    app.connections = handle;
-    app.enter(&initial.code).await;
-    connect(app, connection).await;
-}
-
 async fn local_draft(app: &App) -> Value {
     let set = request(
         app,
@@ -530,7 +510,8 @@ async fn lab_z80_import_graph_replace_and_reconcile_http() {
     let before_restart = request(&app, "GET", &entry_path, None, StatusCode::OK).await;
     assert_eq!(before_restart["state"], "unknown_outcome");
     assert_eq!(before_restart["sends"], 1);
-    restart(&mut app, connection).await;
+    app.reopen().await;
+    connect(&app, connection).await;
     let reopened = request(&app, "GET", &entry_path, None, StatusCode::OK).await;
     assert_eq!(reopened, before_restart);
     request(

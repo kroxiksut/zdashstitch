@@ -125,6 +125,7 @@ export interface ConnectOptions {
 
 export interface ConnectionsClient {
   list(): Promise<ConnectionList>;
+  reorder(expectedIds: readonly string[], orderedIds: readonly string[]): Promise<void>;
   profile(localId: string): Promise<ConnectionProfile>;
   previewAddress(address: string, signal?: AbortSignal): Promise<AddressPreview>;
   /**
@@ -198,6 +199,7 @@ export function createHttpConnectionsClient(fetcher: typeof fetch = (...args) =>
 
   return {
     list: () => send('GET', BASE),
+    reorder: async (expectedIds, orderedIds) => { await send('POST', `${BASE}/reorder`, { expected_ids: expectedIds, ordered_ids: orderedIds }); },
     profile: (localId) => send('GET', profilePath(localId)),
     previewAddress: (address, signal) => send('POST', `${BASE}/address-preview`, { address }, signal),
     create: (input, secret) => send('POST', BASE, { ...input, ...secretBody(secret) }),

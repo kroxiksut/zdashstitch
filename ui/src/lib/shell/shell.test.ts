@@ -6,6 +6,7 @@ import { catalogs, createI18n } from '../i18n';
 import DraftsScreen from './DraftsScreen.svelte';
 import DraftWorkspace from './DraftWorkspace.svelte';
 import SettingsScreen from './SettingsScreen.svelte';
+import GraphAppearance from './GraphAppearance.svelte';
 import StartScreen from './StartScreen.svelte';
 import {
   createMemoryDraftsClient,
@@ -19,6 +20,38 @@ import { assembledText, durationText, numberedPageName, pageName, widgetGeometry
 import { findingLevelLabel, widgetTypeLabel } from './labels';
 import { periodUnit, previewAspectRatio, rowsUsed, widgetBox } from './preview';
 import { dashboardPagePath, draftPath, internalLinkPath, parseRoute, topSection } from './router';
+
+it('renders only validated graph colors and respects hidden axes and legend', () => {
+  const i18n = createI18n('en');
+  const appearance = { colors: ['AB12EF', 'red;display:none'], legend: true, legend_columns: 2, legend_statistic: true, left_axis: false, right_axis: true, time_axis: false, right_max: '900', right_min: '50', right_units: 'MiB', datasets: [{ label: 'Memory', colors: ['AB12EF', 'red;display:none'], host_patterns: ['db-*'], item_patterns: ['Memory*'], draw_type: 2, width: 4, fill: 7, stacked: true, unresolved_items: 1, sources: [{ host_name: 'Node A', item_name: 'Memory used', units: 'B', color: 'AB12EF' }] }], references: [{ kind: 'time' as const, target_name: 'Provider' }, { kind: 'item' as const, target_name: null }] };
+  const shown = render(GraphAppearance, { props: { i18n, appearance } }).body;
+  expect(shown).toContain(['#', 'AB12EF'].join(''));
+  expect(shown).not.toContain('red;display:none');
+  expect(shown).toContain('no-left-axis');
+  expect(shown).toContain('right-axis');
+  expect(shown).toContain('no-time-axis');
+  expect(shown).toContain('repeat(2, minmax(0, 1fr))');
+  expect(shown).toContain('900');
+  expect(shown).toContain('50');
+  expect(shown).toContain('MiB');
+  expect(shown).toContain('Hosts: db-*');
+  expect(shown).toContain('Metrics: Memory*');
+  expect(shown).toContain('Items without names: 1');
+  expect(shown).toContain('Staircase');
+  expect(shown).toContain('Node A · Memory used (B)');
+  expect(shown).toContain('Fill: 7');
+  expect(shown).toContain('Stacked');
+  expect(shown).toContain('Min/avg/max: no data');
+  expect(shown).toContain('Time period: Provider');
+  expect(shown).toContain('Linked source not identified');
+  const dashboard = render(GraphAppearance, { props: { i18n, appearance: { ...appearance, references: [{ kind: 'time' as const, target_name: null, source_kind: 'dashboard' as const }, { kind: 'host' as const, target_name: null, source_kind: 'dashboard' as const }] } } }).body;
+  expect(dashboard).toContain('Time period: Dashboard selector');
+  expect(dashboard).toContain('Host: Dashboard selector');
+  const dashboardRu = render(GraphAppearance, { props: { i18n: createI18n('ru'), appearance: { ...appearance, references: [{ kind: 'time' as const, target_name: null, source_kind: 'dashboard' as const }] } } }).body;
+  expect(dashboardRu).toContain('Период: Выбор на панели');
+  const hidden = render(GraphAppearance, { props: { i18n, appearance: { ...appearance, legend: false } } }).body;
+  expect(hidden).not.toContain(['#', 'AB12EF'].join(''));
+});
 
 // Test fixtures only: neutral names, no real infrastructure. Never used by the production build.
 const pageCopy: DraftDetail = {
@@ -234,6 +267,8 @@ describe('shell screens', () => {
     // Attribute assertions are joined so the UI contract scan does not read them as markup.
     expect(body).toContain(['<nav class="breadcrumb" aria-label', '"Breadcrumbs">'].join('='));
     expect(body).toContain('Graph · 36 × 5');
+    expect(body).toContain('Open dashboard structure');
+    expect(body).toContain('Widget layout and some styling. Values and graph lines are not shown.');
   });
 
   it('renders the structure tree and the page preview with editing unavailable', () => {
@@ -244,10 +279,9 @@ describe('shell screens', () => {
     expect(body).toContain('role="treeitem"');
     expect(body).toContain('1. Queues');
     expect(body).toContain('Предпросмотр страницы');
-    expect(body).toContain('Ширина экрана: 1920 px');
-    expect(body).toContain('Показано строк: 5 из 64');
+    expect(body).toContain('Расположение и часть оформления виджетов. Значения и линии графиков не показаны.');
     expect(body).toContain('Появится позже');
-    expect(body).toMatch(/id="preview-synthetic"[^>]*disabled/);
+    expect(body).not.toContain('id="preview-synthetic"');
   });
 
   it('summarizes checks with common components and the last publication checks', () => {
@@ -282,9 +316,14 @@ describe('shell screens', () => {
     expect(body).toContain('<h1>О программе и лицензии</h1>');
     expect(body).toContain('Permission is hereby granted');
         const appearance = render(SettingsScreen, { props: { i18n: ru, section: 'appearance' } }).body;
-    expect(appearance).toContain(['placeholder', '"Поиск настроек"'].join('='));
+    expect(appearance).not.toContain(['placeholder', '"Поиск настроек"'].join('='));
     expect(body).not.toContain('href="/settings/security"');
     expect(body).toContain('Безопасность и экспорт');
+    const general = render(SettingsScreen, { props: { i18n: ru, section: 'general' } }).body;
+    expect(general).toContain('Выберите, что хотите настроить.');
+    expect(general).toContain('href="/settings/appearance"');
+    expect(general).toContain('href="/settings/editor"');
+    expect(general).toContain('<summary>Планируется</summary>');
   });
 });
 

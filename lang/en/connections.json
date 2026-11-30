@@ -1,4 +1,10 @@
 {
+  "connection.order.drag": {"message":"Drag", "placeholders":{}},
+  "connection.order.up": {"message":"Move up", "placeholders":{}},
+  "connection.order.down": {"message":"Move down", "placeholders":{}},
+  "connection.order.changed": {"message":"The connection list changed. It has been refreshed; please try again.", "placeholders":{}},
+  "connection.list.search": {"message":"Search by name or address", "placeholders":{}},
+  "connection.list.search_empty": {"message":"No connections found.", "placeholders":{}},
   "connection.list.subtitle": {
     "message": "Zabbix server profiles. Local drafts work without a connection.",
     "placeholders": {}

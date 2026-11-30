@@ -4,22 +4,41 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 use zdashstitch_core::formats::{
-    DashboardRotation, ItemExpansion, Layout, MetricOrigin, ProjectRoot, RegistryState, Selection,
+    DashboardRotation, ItemExpansion, MetricOrigin, ProjectRoot, RegistryState, Selection,
     TypedPortableBundle, Widget, ZabbixWidgetField, ZabbixWidgetFieldValue,
 };
 
 use super::{MaterializedPortableDashboard, VerifiedPortableLldEvidence, sources::widget_sources};
 use crate::workcopy::{WorkcopyError, WorkcopyService};
 
+mod layout;
+use zdashstitch_core::formats::Layout;
+
+pub(crate) fn place_append_widgets(
+    layouts: &[Layout],
+    existing: &[[u16; 4]],
+) -> Result<Vec<(u32, u32)>, WorkcopyError> {
+    let auto: Vec<_> = layouts
+        .iter()
+        .map(|layout| match *layout {
+            Layout::Auto { w, h } | Layout::Fixed { w, h, .. } => Layout::Auto { w, h },
+        })
+        .collect();
+    Ok(layout::place_with_occupied(auto.iter(), None, existing)?
+        .into_iter()
+        .map(|[x, y, _, _]| (u32::from(x), u32::from(y)))
+        .collect())
+}
+
 #[derive(Clone, Copy, Eq, PartialEq)]
-enum Materialization {
+enum Materialization<'a> {
     Graph,
     Create,
     LinkedUpdate,
     HostExpansion,
     LinkedMixedAppend,
     LinkedMixedItemAppend,
-    Update,
+    Append(Option<&'a [(u32, u32)]>),
 }
 
 impl WorkcopyService {
@@ -73,8 +92,10 @@ impl WorkcopyService {
     pub(crate) fn materialize_portable_append_8_0(
         &self,
         evidence: &VerifiedPortableLldEvidence,
+        placements: Option<&[(u32, u32)]>,
     ) -> Result<Vec<MaterializedPortableDashboard>, WorkcopyError> {
-        let grouped = self.materialize_graph_groups(evidence, Materialization::Update)?;
+        let grouped =
+            self.materialize_graph_groups(evidence, Materialization::Append(placements))?;
         if grouped
             .iter()
             .flatten()
@@ -99,7 +120,7 @@ impl WorkcopyService {
     fn materialize_graph_groups(
         &self,
         evidence: &VerifiedPortableLldEvidence,
-        mode: Materialization,
+        mode: Materialization<'_>,
     ) -> Result<Vec<Vec<MaterializedPortableDashboard>>, WorkcopyError> {
         if evidence.version.to_string() != "8.0.0" {
             return Err(unsupported());
@@ -119,7 +140,9 @@ impl WorkcopyService {
             (Materialization::Create, _) => check_portable_item_create(&bundle)?,
             (Materialization::LinkedUpdate, None) => {
                 supports_item_composition(&bundle)
+                    || supports_pattern_cards(&bundle)
                     || supports_independent_role_pairs(&bundle)
+                    || supports_independent_role_expansion(&bundle)
                     || check_portable_item_pair_in_dashboard(&bundle, true)
                         .ok_or_else(unsupported)?
             }
@@ -140,27 +163,33 @@ impl WorkcopyService {
                 if matches!(bundle.project.root, ProjectRoot::Dashboard(_))
                     && matches!(pages, [page]
                         if (3..=4).contains(&page.widgets.len())
-                            && page.widgets.iter().filter(|widget| fixed_graph(widget)).count() == 1
+                            && page.widgets.iter().filter(|widget| known_graph(widget)).count() == 1
                             && page.widgets.iter().filter(|widget| portable_numeric_item(&bundle, widget)).count()
                                 == page.widgets.len() - 1) =>
             {
                 true
             }
             (Materialization::LinkedMixedItemAppend, _) => return Err(unsupported()),
-            (Materialization::Update, None) => {
+            (Materialization::Append(_), None) => {
                 check_portable_item_pair_in_dashboard(&bundle, false).ok_or_else(unsupported)?
             }
-            (Materialization::Update, Some(scope)) => check_portable_item_pair(
-                &bundle,
-                pages.get(scope.page_index).into_iter().flat_map(|page| {
-                    scope
-                        .widgets
-                        .iter()
-                        .filter_map(|index| page.widgets.get(*index))
-                }),
-                false,
-            )
-            .ok_or_else(unsupported)?,
+            (Materialization::Append(_), Some(scope)) => {
+                let page = pages.get(scope.page_index).ok_or_else(unsupported)?;
+                let widgets = scope
+                    .widgets
+                    .iter()
+                    .filter_map(|index| page.widgets.get(*index));
+                let direct_item = matches!(mode, Materialization::Append(Some([_])))
+                    && widgets.clone().count() == 1
+                    && widgets.clone().all(|widget| {
+                        portable_numeric_item(&bundle, widget) || portable_lld_card(&bundle, widget)
+                    });
+                if direct_item || is_pattern_cards(&bundle, widgets.clone()) {
+                    true
+                } else {
+                    check_portable_item_pair(&bundle, widgets, true).ok_or_else(unsupported)?
+                }
+            }
         };
         let rotation = match &bundle.project.root {
             ProjectRoot::Dashboard(dashboard) if mode == Materialization::Create => {
@@ -189,14 +218,10 @@ impl WorkcopyService {
                 return Err(unsupported());
             }
             let page = pages.get(page_index).ok_or_else(unsupported)?;
-            let mut materialized_page = Vec::with_capacity(widgets.len());
+            let mut materialized_widgets = Vec::with_capacity(widgets.len());
             for widget_index in widgets {
                 let widget = page.widgets.get(widget_index).ok_or_else(unsupported)?;
                 let address = (page_index, widget_index);
-                let (x, y, width, height) = match *widget.layout() {
-                    Layout::Fixed { x, y, w, h } => (x, y, w, h),
-                    Layout::Auto { w, h } => (0, 0, w, h),
-                };
                 let (kind, title, fields) = match widget {
                     Widget::Graph { title, .. }
                         if !evidence.patterns.iter().any(|saved| {
@@ -226,6 +251,20 @@ impl WorkcopyService {
                     ),
                     _ => return Err(unsupported()),
                 };
+                materialized_widgets.push((widget.layout(), kind, title, fields));
+            }
+            let placements = match mode {
+                Materialization::Append(placements) => placements,
+                _ => None,
+            };
+            let geometry = layout::place(
+                materialized_widgets.iter().map(|(layout, ..)| *layout),
+                placements,
+            )?;
+            let mut materialized_page = Vec::with_capacity(materialized_widgets.len());
+            for ((_, kind, title, fields), [x, y, width, height]) in
+                materialized_widgets.into_iter().zip(geometry)
+            {
                 materialized_page.push(MaterializedPortableDashboard {
                     document: json!({
                         "name":name,"display_period":rotation.display_period.to_string(),
@@ -269,11 +308,41 @@ fn merge_dashboard(
 pub(crate) fn check_portable_item_create(
     bundle: &TypedPortableBundle,
 ) -> Result<bool, WorkcopyError> {
-    if supports_item_composition(bundle) || supports_independent_role_pairs(bundle) {
+    if supports_item_composition(bundle)
+        || supports_independent_role_pairs(bundle)
+        || supports_pattern_cards(bundle)
+    {
         return Ok(true);
     }
     check_portable_item_pair_in_dashboard(bundle, true)
         .ok_or_else(|| WorkcopyError::new("portable_create_item_unverified"))
+}
+
+fn supports_pattern_cards(bundle: &TypedPortableBundle) -> bool {
+    let ProjectRoot::Dashboard(dashboard) = &bundle.project.root else {
+        return false;
+    };
+    let [page] = dashboard.pages.as_slice() else {
+        return false;
+    };
+    is_pattern_cards(bundle, page.widgets.iter())
+}
+
+fn is_pattern_cards<'a>(
+    bundle: &TypedPortableBundle,
+    widgets: impl Iterator<Item = &'a Widget> + Clone,
+) -> bool {
+    let mut cards = widgets.clone().filter(|widget| !known_graph(widget));
+    widgets.clone().count() == 4
+        && widgets.clone().any(|widget| {
+            matches!(widget,
+            Widget::Zabbix { widget_type, registry_state: RegistryState::Known, fields, .. }
+            if widget_type == "svggraph" && fields.iter().any(|field| matches!(field.value,
+                ZabbixWidgetFieldValue::DynamicPattern { .. })))
+        })
+        && matches!((cards.next(), cards.next(), cards.next(), cards.next()), (Some(a), Some(b), Some(c), None)
+            if portable_numeric_item(bundle, a) && portable_numeric_item(bundle, b)
+                && (portable_numeric_item(bundle, c) || portable_lld_card(bundle, c)))
 }
 
 fn supports_item_composition(bundle: &TypedPortableBundle) -> bool {
@@ -285,7 +354,7 @@ fn supports_item_composition(bundle: &TypedPortableBundle) -> bool {
     };
     let page = |widgets: &[Widget], items| {
         widgets.len() == items + 1
-            && widgets.iter().filter(|widget| fixed_graph(widget)).count() == 1
+            && widgets.iter().filter(|widget| known_graph(widget)).count() == 1
             && widgets
                 .iter()
                 .filter(|widget| portable_numeric_item(bundle, widget))
@@ -304,11 +373,7 @@ fn supports_independent_role_pairs(bundle: &TypedPortableBundle) -> bool {
     };
     let pair = |page: &zdashstitch_core::formats::Page| {
         let [
-            Widget::Graph {
-                series,
-                layout: Layout::Fixed { .. },
-                ..
-            },
+            Widget::Graph { series, .. },
             item @ Widget::ItemValue { metric, hosts, .. },
         ] = page.widgets.as_slice()
         else {
@@ -332,6 +397,50 @@ fn supports_independent_role_pairs(bundle: &TypedPortableBundle) -> bool {
             if first_role != second_role && first_catalog != second_catalog)
 }
 
+fn supports_independent_role_expansion(bundle: &TypedPortableBundle) -> bool {
+    let ProjectRoot::Dashboard(dashboard) = &bundle.project.root else {
+        return false;
+    };
+    let [first, second] = dashboard.pages.as_slice() else {
+        return false;
+    };
+    let pair = |page: &zdashstitch_core::formats::Page| {
+        let [
+            Widget::Graph { series, .. },
+            item @ Widget::ItemValue { metric, hosts, .. },
+        ] = page.widgets.as_slice()
+        else {
+            return None;
+        };
+        let first = series.first()?;
+        let slots = series
+            .iter()
+            .map(|s| s.hosts.slot_id.as_ref())
+            .collect::<BTreeSet<_>>();
+        ((2..=3).contains(&series.len())
+            && *metric == first.metric
+            && *hosts == first.hosts
+            && series[1].metric == first.metric
+            && series.iter().all(|s| {
+                s.metric.catalog == first.metric.catalog
+                    && s.hosts.role == first.hosts.role
+                    && s.hosts.selection == Selection::Slot
+                    && s.hosts.slot_id.is_some()
+            })
+            && slots.len() == series.len()
+            && portable_numeric_item_origin(bundle, item) == Some(MetricOrigin::TemplateItem))
+        .then(|| {
+            (
+                first.hosts.role.clone(),
+                first.metric.catalog.clone(),
+                series.len(),
+            )
+        })
+    };
+    matches!((pair(first), pair(second)),
+        (Some((a, ac, al)), Some((b, bc, bl))) if a != b && ac != bc && al + bl >= 5)
+}
+
 fn supports_host_expansion(bundle: &TypedPortableBundle) -> bool {
     let ProjectRoot::Dashboard(dashboard) = &bundle.project.root else {
         return false;
@@ -339,12 +448,12 @@ fn supports_host_expansion(bundle: &TypedPortableBundle) -> bool {
     let [overview, details] = dashboard.pages.as_slice() else {
         return false;
     };
-    matches!(details.widgets.as_slice(), [graph] if fixed_graph(graph))
+    matches!(details.widgets.as_slice(), [graph] if known_graph(graph))
         && overview.widgets.len() == 4
         && overview
             .widgets
             .iter()
-            .filter(|widget| fixed_graph(widget))
+            .filter(|widget| known_graph(widget))
             .count()
             == 1
         && overview
@@ -394,26 +503,24 @@ fn check_portable_item_pair<'a>(
     } else {
         (second, first)
     };
-    let direct_lld_instance = allow_lld_instance
-        && matches!(item, Widget::Zabbix { fields, .. }
-        if matches!(fields.as_slice(), [ZabbixWidgetField {
-            value: ZabbixWidgetFieldValue::LldInstance { .. }, ..
-        }]))
-        && portable_numeric_item_origin(bundle, item) == Some(MetricOrigin::LldPrototype);
-    (fixed_graph(graph) && (direct_lld_instance || portable_numeric_item(bundle, item)))
+    let direct_lld_instance = allow_lld_instance && portable_lld_card(bundle, item);
+    (known_graph(graph) && (direct_lld_instance || portable_numeric_item(bundle, item)))
         .then_some(true)
 }
 
-fn fixed_graph(widget: &Widget) -> bool {
+fn portable_lld_card(bundle: &TypedPortableBundle, widget: &Widget) -> bool {
+    matches!(widget, Widget::Zabbix { fields, .. }
+    if matches!(fields.as_slice(), [ZabbixWidgetField {
+        value: ZabbixWidgetFieldValue::LldInstance { .. }, ..
+    }])) && portable_numeric_item_origin(bundle, widget) == Some(MetricOrigin::LldPrototype)
+}
+
+fn known_graph(widget: &Widget) -> bool {
     match widget {
-        Widget::Graph {
-            layout: Layout::Fixed { .. },
-            ..
-        } => true,
+        Widget::Graph { .. } => true,
         Widget::Zabbix {
             widget_type,
             registry_state: RegistryState::Known,
-            layout: Layout::Fixed { .. },
             ..
         } => widget_type == "svggraph",
         _ => false,
@@ -454,14 +561,12 @@ fn item_value_title(widget: &Widget) -> Option<&str> {
     match widget {
         Widget::ItemValue {
             title,
-            layout: Layout::Fixed { .. },
             expansion: ItemExpansion::Single,
             ..
         } => Some(title),
         Widget::Zabbix {
             widget_type,
             name,
-            layout: Layout::Fixed { .. },
             registry_state: RegistryState::Known,
             fields,
             ..

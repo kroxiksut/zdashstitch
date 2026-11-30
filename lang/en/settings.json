@@ -1,4 +1,9 @@
 {
+  "settings.nav.planned": {"message":"Planned", "placeholders":{}},
+  "settings.general.help": {"message":"Choose what you want to configure.", "placeholders":{}},
+  "settings.general.appearance_help": {"message":"Language, theme and application appearance.", "placeholders":{}},
+  "settings.general.editor_help": {"message":"Autosave and editor display.", "placeholders":{}},
+  "settings.general.about_help": {"message":"Application version and licenses.", "placeholders":{}},
   "settings.title": {
     "message": "Settings",
     "placeholders": {}

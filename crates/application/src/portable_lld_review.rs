@@ -2,7 +2,7 @@
 //! Read-only target review. The result never grants publication authority.
 mod graph_8_0;
 mod sources;
-pub(crate) use graph_8_0::check_portable_item_create;
+pub(crate) use graph_8_0::{check_portable_item_create, place_append_widgets};
 
 use crate::workcopy::store::{LocalStore, read_bounded, write_atomic};
 use crate::workcopy::{WorkcopyError, WorkcopyService};
@@ -42,6 +42,8 @@ struct StoredBinding {
     itemid: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     review_fingerprint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    transferable_fingerprint: Option<String>,
 }
 #[derive(Default, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -75,6 +77,12 @@ fn read_bindings(store: &LocalStore) -> Result<BindingFile, WorkcopyError> {
                 || b.review_fingerprint.as_ref().is_some_and(|fingerprint| {
                     fingerprint.len() != 64 || !fingerprint.bytes().all(|c| c.is_ascii_hexdigit())
                 })
+                || b.transferable_fingerprint
+                    .as_ref()
+                    .is_some_and(|fingerprint| {
+                        fingerprint.len() != 64
+                            || !fingerprint.bytes().all(|c| c.is_ascii_hexdigit())
+                    })
                 || !zdashstitch_zabbix::is_zabbix_id(&b.hostid)
                 || b.itemid
                     .as_deref()
@@ -102,6 +110,43 @@ fn save_binding(store: &LocalStore, binding: StoredBinding) -> Result<(), Workco
         return Err(WorkcopyError::new("storage_limit_reached"));
     }
     file.bindings.push(binding);
+    let raw = serde_json::to_vec(&file)
+        .map_err(|_| WorkcopyError::new("portable_lld_bindings_corrupt"))?;
+    if raw.len() > MAX_BYTES {
+        return Err(WorkcopyError::new("storage_limit_reached"));
+    }
+    let dir = store
+        .path(PATH, true)?
+        .ok_or_else(|| WorkcopyError::new("storage_unavailable"))?;
+    write_atomic(&dir, FILE, &raw)
+}
+
+fn transfer_binding(
+    store: &LocalStore,
+    old: &StoredBinding,
+    new: StoredBinding,
+) -> Result<(), WorkcopyError> {
+    let _guard = BINDINGS_LOCK
+        .lock()
+        .map_err(|_| WorkcopyError::new("storage_write_failed"))?;
+    let mut file = read_bindings(store)?;
+    let positions: Vec<_> = file
+        .bindings
+        .iter()
+        .enumerate()
+        .filter_map(|(i, binding)| {
+            (binding.local_id == old.local_id
+                && binding.server == old.server
+                && binding.page_index == old.page_index
+                && binding.widget_index == old.widget_index
+                && binding.field_index == old.field_index)
+                .then_some(i)
+        })
+        .collect();
+    if positions.len() != 1 || file.bindings[positions[0]] != *old {
+        return Err(WorkcopyError::new("portable_lld_review_changed"));
+    }
+    file.bindings[positions[0]] = new;
     let raw = serde_json::to_vec(&file)
         .map_err(|_| WorkcopyError::new("portable_lld_bindings_corrupt"))?;
     if raw.len() > MAX_BYTES {
@@ -159,6 +204,8 @@ pub struct PortableLldReview {
     pub host: Option<HostDetails>,
     #[serde(skip)]
     require_saved_fingerprint: bool,
+    #[serde(skip)]
+    transferable_fingerprint: String,
 }
 
 impl PortableLldReview {
@@ -850,7 +897,6 @@ impl WorkcopyService {
             let mut found = file.bindings.into_iter().filter(|b| {
                 b.local_id == local_id
                     && b.server == reader.identity().fingerprint()
-                    && b.revision == request.revision
                     && b.page_index == request.page_index
                     && b.widget_index == request.widget_index
                     && b.field_index == request.field_index
@@ -869,7 +915,7 @@ impl WorkcopyService {
                 reader,
                 local_id,
                 &PortableLldReviewRequest {
-                    revision: saved.revision,
+                    revision: request.revision,
                     page_index: saved.page_index,
                     widget_index: saved.widget_index,
                     field_index: saved.field_index,
@@ -878,12 +924,29 @@ impl WorkcopyService {
             )
             .await?;
         if find()? != saved
-            || review.draft_fingerprint != saved.draft_fingerprint
-            || (review.require_saved_fingerprint
-                && saved.review_fingerprint.as_ref() != Some(&review.fingerprint))
+            || saved.revision > request.revision
             || !review.accepts(saved.itemid.as_deref())
         {
             return Err(WorkcopyError::new("portable_lld_review_changed"));
+        }
+        if saved.revision == request.revision {
+            if review.draft_fingerprint != saved.draft_fingerprint
+                || (review.require_saved_fingerprint
+                    && saved.review_fingerprint.as_ref() != Some(&review.fingerprint))
+            {
+                return Err(WorkcopyError::new("portable_lld_review_changed"));
+            }
+        } else {
+            if saved.transferable_fingerprint.as_ref() != Some(&review.transferable_fingerprint) {
+                return Err(WorkcopyError::new("portable_lld_review_changed"));
+            }
+            let mut updated = saved.clone();
+            updated.revision = request.revision;
+            updated.draft_fingerprint = review.draft_fingerprint.clone();
+            updated.review_fingerprint = review
+                .require_saved_fingerprint
+                .then_some(review.fingerprint.clone());
+            transfer_binding(&self.store, &saved, updated)?;
         }
         Ok(PortableLldReopened {
             review,
@@ -914,6 +977,7 @@ impl WorkcopyService {
             .into_iter()
             .find(|source| source.field_index == request.field_index)
             .ok_or_else(invalid)?;
+        let source_signature = transferable_source_signature(&bundle, request)?;
         if let Widget::Zabbix {
             fields,
             registry_state,
@@ -962,6 +1026,12 @@ impl WorkcopyService {
                 draft_fingerprint: format!("{:x}", Sha256::digest(draft_bytes)),
                 host: Some(host.clone()),
                 require_saved_fingerprint: true,
+                transferable_fingerprint: transfer_fingerprint(&serde_json::json!([
+                    source_signature,
+                    reader.identity().fingerprint(),
+                    reader.capabilities().version.to_string(),
+                    host
+                ]))?,
             });
         };
         let catalog = bundle.catalogs.get(target.catalog).ok_or_else(invalid)?;
@@ -1162,12 +1232,21 @@ impl WorkcopyService {
         ))
         .map_err(|_| invalid())?;
         let draft_bytes = serde_json::to_vec(&bundle).map_err(|_| invalid())?;
+        let transferable_fingerprint = transfer_fingerprint(&serde_json::json!([
+            source_signature,
+            reader.identity().fingerprint(),
+            reader.capabilities().version.to_string(),
+            host,
+            candidates,
+            provenance
+        ]))?;
         Ok(PortableLldReview {
             candidates,
             fingerprint: format!("{:x}", Sha256::digest(bytes)),
             draft_fingerprint: format!("{:x}", Sha256::digest(draft_bytes)),
             host: None,
             require_saved_fingerprint: strict || source.typed,
+            transferable_fingerprint,
         })
     }
     pub async fn confirm_portable_lld(
@@ -1197,6 +1276,7 @@ impl WorkcopyService {
                 review_fingerprint: review
                     .require_saved_fingerprint
                     .then_some(review.fingerprint.clone()),
+                transferable_fingerprint: Some(review.transferable_fingerprint.clone()),
             },
         )?;
         Ok(review)
@@ -1208,6 +1288,100 @@ fn portable_pages(bundle: &TypedPortableBundle) -> &[Page] {
         ProjectRoot::Page(page) => std::slice::from_ref(page),
         ProjectRoot::Dashboard(dashboard) => &dashboard.pages,
     }
+}
+
+fn transfer_fingerprint(value: &serde_json::Value) -> Result<String, WorkcopyError> {
+    let bytes =
+        serde_json::to_vec(value).map_err(|_| WorkcopyError::new("portable_lld_review_invalid"))?;
+    Ok(format!("{:x}", Sha256::digest(bytes)))
+}
+
+fn transferable_source_signature(
+    bundle: &TypedPortableBundle,
+    request: &PortableLldReviewRequest,
+) -> Result<serde_json::Value, WorkcopyError> {
+    let invalid = || WorkcopyError::new("portable_lld_review_invalid");
+    let page = portable_pages(bundle)
+        .get(request.page_index)
+        .ok_or_else(invalid)?;
+    let widget = page.widgets.get(request.widget_index).ok_or_else(invalid)?;
+    let sources = widget_sources(&bundle.project.roles, widget)?;
+    let source_count = sources.len();
+    let source = sources
+        .into_iter()
+        .find(|source| source.field_index == request.field_index)
+        .ok_or_else(invalid)?;
+    let role = bundle.project.roles.get(source.role).ok_or_else(invalid)?;
+    let (widget_id, widget_kind) = match widget {
+        Widget::Graph { id, .. } => (id, "graph"),
+        Widget::ItemValue { id, .. } => (id, "item"),
+        Widget::Zabbix {
+            id, widget_type, ..
+        } => (id, widget_type.as_str()),
+    };
+    // Include the actual selector, not just its currently resolved slot. For
+    // ambiguous series expansion use the whole widget and fail conservatively
+    // when any part of it changes.
+    let selector = match widget {
+        Widget::Graph {
+            expansion, series, ..
+        } if series.len() == source_count => serde_json::json!([
+            expansion,
+            series.get(request.field_index).ok_or_else(invalid)?
+        ]),
+        Widget::Graph {
+            expansion, series, ..
+        } if series.len() == 1 => serde_json::json!([expansion, &series[0]]),
+        Widget::ItemValue {
+            expansion,
+            metric,
+            hosts,
+            ..
+        } => serde_json::json!([expansion, metric, hosts]),
+        Widget::Zabbix {
+            fields,
+            registry_state,
+            ..
+        } => serde_json::json!([
+            registry_state,
+            fields.get(request.field_index).ok_or_else(invalid)?
+        ]),
+        _ => serde_json::to_value(widget).map_err(|_| invalid())?,
+    };
+    let metric = source
+        .metric
+        .map(|metric| {
+            let catalog = bundle.catalogs.get(metric.catalog).ok_or_else(invalid)?;
+            let kind = match metric.lld {
+                LldSource::Ordinary => "ordinary",
+                LldSource::Instance => "instance",
+                LldSource::Catalog => "catalog",
+            };
+            Ok::<_, WorkcopyError>(serde_json::json!([
+                metric.catalog,
+                metric.metric,
+                metric.source_key,
+                kind,
+                catalog
+            ]))
+        })
+        .transpose()?;
+    Ok(serde_json::json!([
+        "portable-binding-source-v1",
+        page.id,
+        widget_id,
+        widget_kind,
+        request.page_index,
+        request.widget_index,
+        request.field_index,
+        source.field_name,
+        source.role,
+        source.slot,
+        role.cardinality,
+        source.typed,
+        selector,
+        metric
+    ]))
 }
 
 fn bundle_fingerprint(bundle: &TypedPortableBundle) -> Result<String, WorkcopyError> {
@@ -1232,4 +1406,55 @@ async fn complete_pattern_visibility(reader: &ReadOnlyGateway) -> Result<String,
         .ok()
         .flatten()
         .ok_or_else(|| WorkcopyError::new("clone_pattern_target_not_visible"))
+}
+
+#[cfg(test)]
+mod transfer_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn source_signature_keeps_selector_metric_and_logical_identity() {
+        let mut raw = json!({
+            "project":{"format":"zdashstitch.project/v2","project_id":"sample","kind":"dashboard",
+                "provenance":{"kind":"local"},"declared_compatibility":{"minimum":"7.4.0"},
+                "catalogs":[{"id":"metrics","file":"metrics/metrics.yaml"}],
+                "roles":{"hosts":{"cardinality":"many","slots":["first","second"]}},
+                "root":{"id":"sample","kind":"global","name":"Sample","pages":[{"id":"page","name":"Page","widgets":[
+                    {"type":"graph","id":"graph","title":"Rows","expansion":"series_per_host","series":[
+                        {"metric":{"catalog":"metrics","metric":"rate"},"hosts":{"role":"hosts","selection":"slot","slot_id":"first"}},
+                        {"metric":{"catalog":"metrics","metric":"rate"},"hosts":{"role":"hosts","selection":"slot","slot_id":"second"}}
+                    ],"layout":{"mode":"fixed","x":0,"y":0,"w":18,"h":4}}
+                ]}]}},
+            "catalogs":{"metrics":{"format":"zdashstitch.metrics/v1","catalog_id":"metrics",
+                "export_profile":"portable_with_public_keys","source":{"kind":"manual"},"diagnostics":[],"metrics":[{
+                    "id":"rate","name":"Rate","selector":{"kind":"key","value":"synthetic.rate"},
+                    "value_type":"numeric_float","units":"","origin":"host_item"}]}}
+        });
+        let request = PortableLldReviewRequest {
+            revision: 1,
+            page_index: 0,
+            widget_index: 0,
+            field_index: 0,
+            hostid: "1".into(),
+        };
+        let signature = |v: &serde_json::Value| {
+            let bundle: TypedPortableBundle =
+                serde_json::from_value(v.clone()).unwrap_or_else(|_| panic!("fixture"));
+            transferable_source_signature(&bundle, &request).unwrap_or_else(|_| panic!("signature"))
+        };
+        let expected = signature(&raw);
+        raw["project"]["root"]["name"] = json!("Renamed");
+        assert_eq!(signature(&raw), expected);
+        let mut changed = raw.clone();
+        changed["project"]["root"]["pages"][0]["widgets"][0]["series"][0]["hosts"]["slot_id"] =
+            json!("second");
+        assert_ne!(signature(&changed), expected);
+        let mut changed = raw.clone();
+        changed["catalogs"]["metrics"]["metrics"][0]["units"] = json!("bytes");
+        assert_ne!(signature(&changed), expected);
+        let mut changed = raw;
+        changed["project"]["root"]["pages"][0]["widgets"][0]["id"] = json!("other");
+        assert_ne!(signature(&changed), expected);
+    }
 }

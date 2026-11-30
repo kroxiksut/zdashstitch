@@ -1,8 +1,123 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use super::*;
+use crate::drafts::publication::history_pagination_tests::{
+    corrupt_history_tail, write_history_entry,
+};
 use zdashstitch_application::offline_pages::OfflinePageStore;
 use zdashstitch_core::formats::{CatalogReference, ProjectRoot, build_typed_package_bytes};
+
+#[tokio::test]
+async fn portable_history_http_reopens_and_pages_equal_timestamps_by_draft() {
+    use std::{
+        fs,
+        path::Path,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+    use zdashstitch_core::formats::load_typed_project_file;
+
+    let mut app = App::start(default_script()).await;
+    let store = OfflinePageStore::new(app.storage.path().to_path_buf());
+    let clock = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/clock-page-v2.yaml");
+    let bundle = load_typed_project_file(&clock).unwrap_or_else(|error| panic!("page: {error}"));
+    let page = store
+        .save_imported(bundle)
+        .unwrap_or_else(|error| panic!("page draft: {error}"));
+    let create = async |name| {
+        let (status, draft) = app
+            .call(
+                "POST",
+                "/api/library/offline-dashboards",
+                Some(json!({"name":name,"page_ids":[page.local_id]})),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{draft}");
+        draft["local_id"].as_str().unwrap_or_default().to_owned()
+    };
+    let first = create("First synthetic dashboard").await;
+    let second = create("Second synthetic dashboard").await;
+    assert_ne!(first, second);
+
+    let path = format!("/api/drafts/{first}/deployments");
+    let other = format!("/api/drafts/{second}/deployments");
+    let at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    let at = u64::try_from(at).unwrap_or_default();
+    let journal = app.storage.path().join("journal");
+    assert!(fs::create_dir(&journal).is_ok());
+    let expected: Vec<_> = (0..153)
+        .map(|index| write_history_entry(&journal, index, &first, at))
+        .rev()
+        .collect();
+    let other_id = write_history_entry(&journal, 999, &second, at);
+
+    app.reopen().await;
+    assert_eq!(
+        app.call("GET", "/api/publication/journal", None).await.0,
+        StatusCode::OK
+    );
+    let ids = |body: &Value| -> Vec<String> {
+        body["history"]["items"]
+            .as_array()
+            .unwrap_or_else(|| panic!("history: {body}"))
+            .iter()
+            .map(|item| item["operation_id"].as_str().unwrap_or_default().to_owned())
+            .collect()
+    };
+    let (status, initial) = app.call("GET", &path, None).await;
+    assert_eq!(status, StatusCode::OK, "{initial}");
+    assert_eq!(ids(&initial), expected[..50]);
+    assert_eq!(initial["history"]["damaged"], false);
+    for item in initial["history"]["items"].as_array().into_iter().flatten() {
+        assert_rfc3339_utc(&item["confirmed_at"]);
+        assert_eq!(
+            item["confirmed_at"],
+            initial["history"]["items"][0]["confirmed_at"]
+        );
+    }
+    let (status, other_initial) = app.call("GET", &other, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(ids(&other_initial), [other_id.as_str()]);
+    corrupt_history_tail(&journal, &other_id);
+
+    let cursor = initial["history"]["next_cursor"]
+        .as_str()
+        .unwrap_or_default();
+    let (status, page) = app
+        .call("GET", &format!("{path}?limit=100&cursor={cursor}"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(ids(&page), expected[50..150]);
+    assert_eq!(page["history"]["damaged"], false);
+    let second_cursor = page["history"]["next_cursor"].as_str().unwrap_or_default();
+    let (status, final_page) = app
+        .call(
+            "GET",
+            &format!("{path}?limit=100&cursor={second_cursor}"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(ids(&final_page), expected[150..]);
+    assert!(final_page["history"]["next_cursor"].is_null());
+    let (status, other_damaged) = app.call("GET", &other, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(ids(&other_damaged).is_empty());
+    assert_eq!(other_damaged["history"]["damaged"], true);
+
+    assert!(fs::write(journal.join("zds-unknown.jsonl"), "invalid\n").is_ok());
+    let (_, unknown) = app.call("GET", &path, None).await;
+    assert_eq!(unknown["history"]["damaged"], true);
+    for query in ["limit=0", "limit=101", "cursor=bad%3A%2E%2E%2Fbad"] {
+        assert_eq!(
+            app.call("GET", &format!("{path}?{query}"), None).await.0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    assert!(app.methods().is_empty());
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn portable_dashboard_rotation_is_preserved_by_conversion_and_local_edits() {
@@ -162,7 +277,35 @@ async fn portable_source_addresses_and_host_confirmation_use_saved_revision() {
             .await;
         assert_eq!(status, StatusCode::OK, "{saved}");
     }
-    let reopen = json!({"revision":draft.revision,"page_index":0,"widget_index":1,"field_index":0});
+    let (status, updated) = app
+        .call(
+            "POST",
+            &format!("/api/library/offline-dashboards/{}", draft.local_id),
+            Some(
+                json!({"expected_revision":draft.revision,"name":"Renamed draft",
+            "page_order":["page"],"append_page_ids":[]}),
+            ),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    let next_revision = updated["revision"]
+        .as_u64()
+        .unwrap_or_else(|| panic!("revision"));
+    let changed = json!({"revision":next_revision,"page_index":0,"widget_index":1,"field_index":0});
+    app.script.lock().unwrap_or_else(|_| panic!("script")).list["pattern_host_changed"] =
+        json!(true);
+    let (status, _) = app
+        .call("POST", &format!("{url}/portable-lld-reopen"), Some(changed))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    app.script.lock().unwrap_or_else(|_| panic!("script")).list["pattern_host_changed"] =
+        json!(false);
+    for widget in 0..=1 {
+        let (status, reopened) = app.call("POST", &format!("{url}/portable-lld-reopen"),
+            Some(json!({"revision":next_revision,"page_index":0,"widget_index":widget,"field_index":0}))).await;
+        assert_eq!(status, StatusCode::OK, "{reopened}");
+    }
+    let reopen = json!({"revision":next_revision,"page_index":0,"widget_index":1,"field_index":0});
     let (status, reopened) = app
         .call(
             "POST",

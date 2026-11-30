@@ -130,6 +130,10 @@ pub(crate) struct VerifiedAccess {
 }
 
 impl VerifiedAccess {
+    pub(crate) const fn is_super_admin(&self) -> bool {
+        self.role.super_admin
+    }
+
     pub(crate) async fn recheck(&self, reader: &ReadOnlyGateway) -> bool {
         matches!(reader.eight_zero_sharing_role().await, Ok(Some(role)) if role == self.role)
             && matches!(reader.recipients_visible(&self.selection).await, Ok(true))

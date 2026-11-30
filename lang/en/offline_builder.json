@@ -722,6 +722,18 @@
     "message": "Repeated widgets: automatic placement after host binding",
     "placeholders": {}
   },
+  "offline_editor.pattern_expression": {
+    "message": "Pattern expression ({field})",
+    "placeholders": {"field":"text"}
+  },
+  "offline_editor.pattern_help": {
+    "message": "After changing an expression, review and confirm its matches on the target server before publishing.",
+    "placeholders": {}
+  },
+  "offline_editor.pattern_invalid": {
+    "message": "Enter a pattern of up to 255 characters without control characters.",
+    "placeholders": {}
+  },
   "offline_editor.opaque": {
     "message": "Fields are read-only. You can change the layout or remove the entire widget.",
     "placeholders": {}

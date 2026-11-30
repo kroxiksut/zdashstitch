@@ -3,7 +3,42 @@
 // plan, a payload or Zabbix JSON-RPC. Times are epoch milliseconds (parsed from RFC 3339, O-035).
 
 import type { CompatibilityReport, ReplaceHostPreview } from '../bindings/model';
+import type { PortablePageWidget } from '../library/client';
 import type { AccessState } from './client';
+
+function isAppendGraph(widget: PortablePageWidget): boolean {
+  return widget.type === 'graph' ||
+    (widget.type === 'zabbix' && widget.registry_state === 'known' && widget.widget_type === 'svggraph');
+}
+
+function isAppendItem(widget: PortablePageWidget): boolean {
+  if (widget.type === 'item_value') return widget.expansion === 'single';
+  if (widget.type !== 'zabbix' || widget.registry_state !== 'known' || widget.widget_type !== 'item' || widget.fields.length !== 1) return false;
+  const [field] = widget.fields;
+  if (!field || typeof field !== 'object' || !('name' in field) || field.name !== 'itemid.0' ||
+      !('field_type' in field) || field.field_type !== 4 || !('registry_state' in field) || field.registry_state !== 'known' ||
+      !('value' in field) || !field.value || typeof field.value !== 'object' || !('kind' in field.value)) return false;
+  return field.value.kind === 'metric' || field.value.kind === 'lld_instance';
+}
+
+export function portableAppendWidget(widget: PortablePageWidget): boolean {
+  return isAppendGraph(widget) || isAppendItem(widget);
+}
+
+export function supportsPortableAppendSelection(widgets: readonly PortablePageWidget[]): boolean {
+  if (widgets.length === 0) return false;
+  const graphs = widgets.filter(isAppendGraph);
+  if (graphs.length === widgets.length) return true;
+  if (!widgets.every(portableAppendWidget)) return false;
+  if (widgets.length === 1) return true;
+  if (graphs.length !== 1) return false;
+  if (widgets.length === 2) return true;
+
+  const [graph] = graphs;
+  return widgets.length === 4 && graph?.type === 'zabbix' && graph.fields.some((field) =>
+    field !== null && typeof field === 'object' && 'value' in field && field.value !== null &&
+    typeof field.value === 'object' && 'kind' in field.value && field.value.kind === 'dynamic_pattern');
+}
 
 /** P1-08E: the action is always chosen explicitly; there is no default. */
 export type PublicationAction = 'update_source' | 'save_as_copy';

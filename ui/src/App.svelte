@@ -34,7 +34,7 @@
     type DraftRenameResult,
     type DraftsClient
   } from './lib/shell/drafts';
-  import { draftPath, internalLinkPath, parseRoute, serverPath, topSection, type Route } from './lib/shell/router';
+  import { draftPath, internalLinkPath, parseRoute, serverPath, serverPreviewPath, topSection, type Route } from './lib/shell/router';
   import { createHttpWorkcopyClients, type ImportOutcome, type PortableConversionOutcome, type ServerClient } from './lib/workcopy/client';
   import CopyScreen from './lib/workcopy/CopyScreen.svelte';
   import ServerDashboardsScreen from './lib/workcopy/ServerDashboardsScreen.svelte';
@@ -95,9 +95,13 @@
   );
   const activeId = $derived(connections.header.localId);
   const knownDraftNames = $derived(draftList?.status === 'ready' ? draftList.drafts.map((draft) => draft.name) : []);
-  const draftNameOf = (localId: string): string | null =>
-    (draftList?.status === 'ready' ? draftList.drafts.find((draft) => draft.local_id === localId)?.name : undefined) ??
-    (draftLoad?.localId === localId && draftLoad.result?.status === 'ready' ? draftLoad.result.draft.name : null);
+  const draftNameOf = (localId: string): string | null => {
+    const opened = draftLoad?.localId === localId ? draftLoad.result : null;
+    if (opened?.status === 'ready') return opened.draft.name;
+    if (opened?.status === 'offline_dashboard') return opened.dashboard.bundle.project.root.name;
+    if (opened?.status === 'offline_page') return opened.page.bundle.project.root.name;
+    return (draftList?.status === 'ready' ? draftList.drafts.find((draft) => draft.local_id === localId)?.name : undefined) ?? null;
+  };
   const profileNameOf = (localId: string): string | null => nameOf(localId) ?? null;
   const serverConnectionId = $derived(
     route.name === 'server' || route.name === 'server_copy' || route.name === 'server_preview' ? route.connectionLocalId : null
@@ -160,6 +164,14 @@
     navigate(draftPath(outcome.local_id));
   }
 
+  function previewLinkedDashboard(connectionId: string, dashboardid: string): void {
+    const active = connections.list?.active;
+    if (active?.local_id !== connectionId) return;
+    server.open(connectionId, active.context_generation);
+    void server.previewLinkedDashboard(dashboardid);
+    navigate(serverPreviewPath(connectionId));
+  }
+
   $effect(() => {
     const name = route.name;
     if (name === 'start' || name === 'drafts') untrack(() => void refreshList());
@@ -196,7 +208,7 @@
   $effect(() => {
     if ((route.name !== 'server_copy' && route.name !== 'server_preview') || connections.list === null) return;
     const connectionLocalId = route.connectionLocalId;
-    if (server.connectionLocalId !== connectionLocalId || server.selectedRow === null) {
+    if (server.connectionLocalId !== connectionLocalId || server.selectedId === null) {
       untrack(() => navigate(serverPath(connectionLocalId), true));
     }
   });
@@ -217,6 +229,40 @@
     void focusMain();
   }
 
+  let searchHighlightTimer: ReturnType<typeof setTimeout> | undefined;
+  let highlightedSearchTarget: Element | null = null;
+  let searchNavigationSequence = 0;
+  function focusSearchTarget(id: string, path: string): void {
+    const sequence = ++searchNavigationSequence;
+    let observer: MutationObserver | null = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const find = (): boolean => {
+      if (sequence !== searchNavigationSequence || location.pathname !== path) { observer?.disconnect(); return true; }
+      const element = document.getElementById(id);
+      if (!element) return false;
+      observer?.disconnect();
+      if (timer !== undefined) clearTimeout(timer);
+      element.scrollIntoView({ block: 'center', behavior: 'auto' });
+      element.setAttribute('tabindex', '-1');
+      element.focus({ preventScroll: true });
+      const box = element.closest('section') ?? element;
+      if (searchHighlightTimer !== undefined) clearTimeout(searchHighlightTimer);
+      highlightedSearchTarget?.classList.remove('search-highlight');
+      highlightedSearchTarget = box;
+      // Restart the four-second highlight on repeated selection.
+      void box.getBoundingClientRect();
+      box.classList.add('search-highlight');
+      searchHighlightTimer = setTimeout(() => { box.classList.remove('search-highlight'); highlightedSearchTarget = null; }, 4000);
+      return true;
+    };
+    setTimeout(() => {
+      if (find()) return;
+      observer = new MutationObserver(() => { find(); });
+      observer.observe(document.body, { childList: true, subtree: true });
+      timer = setTimeout(() => observer?.disconnect(), 3000);
+    }, 50);
+  }
+
   onMount(() => {
     if (initial.canonical) history.replaceState(null, '', initial.canonical);
     const onPopState = (): void => {
@@ -233,6 +279,8 @@
       if (path === null) return;
       event.preventDefault();
       if (path !== location.pathname) navigate(path);
+      const searchTarget = anchor?.dataset.searchTarget;
+      if (searchTarget) focusSearchTarget(searchTarget, path);
     };
     const onFocus = (): void => appearance.refreshIfIdle();
     window.addEventListener('popstate', onPopState);
@@ -261,6 +309,8 @@
 <AppHeader
   {i18n}
   current={topSection(route)}
+  {route}
+  canClone={(route.name === 'server_preview' && activeId === route.connectionLocalId) || (route.name === 'draft' && draftLoad?.localId === route.localId && draftLoad.result?.status === 'ready' && draftLoad.result.draft.kind === 'dashboard' && draftLoad.result.draft.origin === 'server_copy' && activeId !== null && draftLoad.result.draft.source?.connection_local_id === activeId)}
   mode={connections.header.mode}
   profileName={connections.header.profileName}
   onsetreadonly={() => {
@@ -290,7 +340,8 @@
       {:else}<div class="screen">
         <a href="/drafts">{i18n.t('drafts.title')}</a>
         <p>{i18n.t('object.kind.dashboard')} · {i18n.t('object.origin.local')}</p>
-        {#key route.localId}<OfflineDashboardBuilder {i18n} initialDashboard={namedLoad.dashboard} active={connections.list?.active ?? null} profile={activeId ? connections.profile(activeId) : null} onchanged={(dashboard) => { draftLoad = { localId: dashboard.local_id, result: { status: 'offline_dashboard', dashboard } }; }} />{/key}
+        <RecoveryBanner {i18n} store={recovery} localId={route.localId} profileName={profileNameOf} draftName={draftNameOf} activeConnectionId={activeId} />
+        {#key route.localId}<OfflineDashboardBuilder {i18n} {recovery} initialDashboard={namedLoad.dashboard} active={connections.list?.active ?? null} profile={activeId ? connections.profile(activeId) : null} onpreviewlinked={previewLinkedDashboard} onchanged={(dashboard) => { draftLoad = { localId: dashboard.local_id, result: { status: 'offline_dashboard', dashboard } }; }} />{/key}
       </div>{/if}
     </main>
   {:else if namedLoad?.status === 'offline_page' && draftLoad?.localId === route.localId}
@@ -302,7 +353,8 @@
           <a href={draftPath(route.localId, 'structure')}>{i18n.t('draft.nav.structure')}</a>
           <a href={draftPath(route.localId, 'checks')}>{i18n.t('draft.nav.checks')}</a>
         </nav>
-        {#key route.localId}<OfflinePageBuilder {i18n} clipboard={pageClipboard} view={route.section === 'checks' ? 'checks' : 'edit'} initialPage={namedLoad.page} active={connections.list?.active ?? null} profile={activeId ? connections.profile(activeId) : null} onchanged={(page) => { draftLoad = { localId: page.local_id, result: { status: 'offline_page', page } }; }} />{/key}
+        <RecoveryBanner {i18n} store={recovery} localId={route.localId} profileName={profileNameOf} draftName={draftNameOf} activeConnectionId={activeId} />
+        {#key route.localId}<OfflinePageBuilder {i18n} {recovery} clipboard={pageClipboard} view={route.section === 'checks' ? 'checks' : 'edit'} initialPage={namedLoad.page} active={connections.list?.active ?? null} profile={activeId ? connections.profile(activeId) : null} onchanged={(page) => { draftLoad = { localId: page.local_id, result: { status: 'offline_page', page } }; }} />{/key}
       </div>
     </main>
   {:else}
@@ -315,6 +367,7 @@
     {replaceHost}
     {publication}
     {recovery}
+    onportablecreated={portableCreated}
     profileName={profileNameOf}
     draftNames={knownDraftNames}
     activeConnectionId={activeId}

@@ -10,11 +10,12 @@
   import SaveCopyPublication from '../publication/SaveCopyPublication.svelte';
   import StylePublication from '../publication/StylePublication.svelte';
   import { copyDraftName, copyNaming } from '../workcopy/server';
-  import { createHttpWorkcopyClients } from '../workcopy/client';
+  import { createHttpWorkcopyClients, type PortableConversionOutcome } from '../workcopy/client';
   import { Breadcrumb, EmptyState, Skeleton, StatusBadge, resolveText, type LocalizedText } from '../components';
   import ChecksSection from './ChecksSection.svelte';
   import OverviewSection from './OverviewSection.svelte';
   import StructureSection from './StructureSection.svelte';
+  import WorkcopyPortableConversion from './WorkcopyPortableConversion.svelte';
   import { widgetCount, type DraftDetail, type DraftLoadResult } from './drafts';
   import { originSummaryText, sourceText } from './format';
   import { rowsUsed } from './preview';
@@ -45,6 +46,7 @@
     demo = false,
     publication,
     recovery,
+    onportablecreated,
     profileName = () => null,
     draftNames = []
   }: {
@@ -66,6 +68,7 @@
     publication?: PublicationStore;
     /** Unfinished journal operations (P1-01G §4): shown in the workspace of the affected draft. */
     recovery?: RecoveryStore;
+    onportablecreated?: (outcome: PortableConversionOutcome) => void;
     profileName?: (connectionLocalId: string) => string | null;
     /** Names of the known local drafts, for «… (копия N)». */
     draftNames?: ReadonlyArray<string>;
@@ -73,7 +76,7 @@
 
 
   $effect(() => {
-    if (!replaceHost || (section !== 'bindings' && section !== 'publication')) return;
+    if (!replaceHost || (section !== 'overview' && section !== 'bindings' && section !== 'publication')) return;
     const id = localId;
     untrack(() => replaceHost.open(id));
   });
@@ -83,7 +86,16 @@
     ? (refreshed?.local_id === result.draft.local_id && refreshed.updated_at >= result.draft.updated_at
       ? refreshed : result.draft)
     : null);
-  const draftClient = createHttpWorkcopyClients().drafts;
+  const { drafts: draftClient, portable, refreshGraphNames } = createHttpWorkcopyClients();
+  let namesBusy = $state(false);
+  let namesFailed = $state(false);
+  async function updateGraphNames(): Promise<void> {
+    if (!activeConnectionId || namesBusy) return;
+    namesBusy = true; namesFailed = false;
+    try { await refreshGraphNames(activeConnectionId, localId); await refreshCopy(); }
+    catch { namesFailed = true; }
+    finally { namesBusy = false; }
+  }
   async function refreshCopy(): Promise<void> {
     const id = localId;
     const loaded = await draftClient.load(id);
@@ -93,6 +105,12 @@
   const serverReads = $derived(
     demo || (activeConnectionId !== null && draft?.source?.connection_local_id !== undefined && activeConnectionId === draft.source.connection_local_id)
   );
+  $effect(() => {
+    if (section !== 'overview' || !replaceHost || replaceHost.localId !== localId || !serverReads || draft?.origin !== 'server_copy') return;
+    if (replaceHost.inventory === null && !replaceHost.inventoryLoading && replaceHost.inventoryFailure === null) {
+      untrack(() => { void replaceHost.loadInventory(); });
+    }
+  });
   const originSummary = $derived(draft ? originSummaryText(i18n, draft) : null);
   // «Скопировать заново» names the new local copy «… (копия N)» (P2-08A).
   const refetchName = $derived(
@@ -170,7 +188,22 @@
       {/if}
 
       {#if section === 'overview'}
-        <OverviewSection {i18n} {draft} {connected} />
+        {#snippet prepareAppendPage()}
+          {#if onportablecreated}
+            {#key localId}
+              <WorkcopyPortableConversion {i18n} {draft} {portable} {onportablecreated}
+                actionLabel={{ id: 'intent.append_page' }} describedby="overview-target-title" />
+            {/key}
+          {/if}
+        {/snippet}
+        <OverviewSection {i18n} {draft} {connected}
+          refreshNames={!demo && draft.source?.connection_local_id === activeConnectionId && activeConnectionId !== null ? updateGraphNames : undefined}
+          {namesBusy} {namesFailed}
+          inventory={replaceHost?.localId === localId ? replaceHost.inventory : null}
+          inventoryLoading={replaceHost?.localId === localId && replaceHost.inventoryLoading}
+          inventoryUnavailable={replaceHost?.localId === localId && !!replaceHost.inventoryFailure}
+          appendPage={!demo && draft.kind === 'page' && draft.origin === 'server_copy' && draft.source?.server_version === '8.0.0' && onportablecreated
+            ? prepareAppendPage : undefined} />
       {:else if section === 'structure'}
         <StructureSection {i18n} {draft}
           copyStyle={draft.origin === 'server_copy' && draft.source?.server_version ? { id: draft.local_id, serverVersion: draft.source.server_version } : undefined}

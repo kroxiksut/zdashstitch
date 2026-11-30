@@ -115,6 +115,9 @@ async fn rpc(
         {
             json!([{"hostid":"40002","host":"synthetic-target","name":"Synthetic target"}])
         }
+        "item.get" if script.list["blueprint_fixture"] == true && body["params"].get("selectValueMap").is_some() && body["params"]["itemids"] == json!(["30002"]) => json!([
+            {"itemid":"30002","hostid":"40002","name":"Rate","value_type":"0","units":"","valuemap":[],"hosts":[{"hostid":"40002","name":"Synthetic target"}]}
+        ]),
         "item.get" if script.list["blueprint_fixture"] == true
             && body["params"]["hostids"] == json!(["40002"]) =>
         {
@@ -135,6 +138,15 @@ async fn rpc(
         }
         "role.get" if script.list["lld_fixture"] == true => {
             json!([{"roleid":"9","type":"3","rules":{"api.access":"1","api.mode":"0","api":[],"actions":[{"name":"edit_dashboards","status":if script.list["deny_create"] == true { "0" } else { "1" }}]}}])
+        }
+        "item.get" if script.list["preview_sources"] == true && body["params"].get("selectHosts").is_some() && body["params"].get("selectValueMap").is_none() => {
+            if script.list["preview_failure"] == true {
+                return Json(json!({"jsonrpc":"2.0", "id":id, "error":{"code":-32602,"message":"Denied"}})).into_response();
+            }
+            let mut rows = vec![json!({"itemid":"30001", "hostid":"40001", "key_":"memory.used", "name":"Memory used", "value_type":"3", "units":"B", "flags":"0", "status":"0", "templateid":"0", "hosts":[{"hostid":"40001", "name":"Node A"}]} )];
+            if script.list["preview_partial"] != true { rows.push(json!({"itemid":"30002", "hostid":"40002", "key_":"memory.used", "name":"Memory used", "value_type":"3", "units":"B", "flags":"0", "status":"0", "templateid":"0", "hosts":[{"hostid":"40002", "name":"Node B"}]})); }
+            if script.list["preview_duplicate"] == true { rows.push(rows[0].clone()); }
+            json!(rows)
         }
         "item.get"
             if body["params"].get("selectItemDiscovery").is_some()
@@ -252,6 +264,9 @@ async fn rpc(
         ]),
         "host.get" if body["params"]["hostids"] == json!(["40001"]) => json!([
             {"hostid":"40001","host":"synthetic-host","name":if script.list["pattern_host_changed"] == true { "db-new" } else { "Synthetic host" }}
+        ]),
+        "item.get" if script.list["preview_sources"] == true && body["params"].get("selectValueMap").is_some() => json!([
+            {"itemid":"30001", "hostid":"40001", "name":"Memory used", "value_type":"3", "units":"B", "valuemapid":"0", "valuemap":[], "hosts":[{"hostid":"40001", "name":"Node A"}]}
         ]),
         "item.get" => json!([
             {"itemid": "30001", "value_type": "3", "units": "", "valuemapid": "0", "valuemap": []}
@@ -383,6 +398,25 @@ impl App {
         };
         app.enter(&initial.code).await;
         app
+    }
+
+    async fn reopen(&mut self) {
+        let handle = ConnectionsHandle::new(ConnectionService::new(
+            self._config.path().join("config"),
+            Box::new(MemoryCredentialStore::default()),
+        ));
+        let initial = LocalSecurity::initialize(PORT).unwrap_or_else(|_| panic!("fresh session"));
+        let drafts = DraftsHandle::at(self.storage.path().to_path_buf());
+        let api = connections::routes(handle.clone())
+            .merge(routes(handle.clone(), drafts.clone()))
+            .merge(super::publication_routes(
+                handle.clone(),
+                drafts,
+                Arc::new(super::PlanRegistry::default()),
+            ));
+        self.router = build_router_with_api("missing-ui", initial.security, api);
+        self.connections = handle;
+        self.enter(&initial.code).await;
     }
 
     async fn enter(&mut self, code: &str) {
@@ -2197,6 +2231,223 @@ async fn server_routes_need_the_active_connection() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn copied_graph_appearance_survives_reopening() {
+    let mut source = dashboard("Memory test");
+    source["pages"][0]["widgets"] = json!([{
+        "widgetid":"50100", "type":"svggraph", "name":"Memory", "x":"0", "y":"0", "width":"24", "height":"6", "view_mode":"0",
+        "fields":[{"type":"0", "name":"ds.0.dataset_type", "value":"0"},
+            {"type":"4", "name":"ds.0.itemids.0", "value":"30001"},
+            {"type":"1", "name":"ds.0.color.0", "value":"AABBCC"},
+            {"type":"1", "name":"time_period._reference", "value":"DASHBOARD._timeperiod"},
+            {"type":"1", "name":"ds.0.override_hostid._reference", "value":"DASHBOARD._hostid"},
+            {"type":"0", "name":"legend", "value":"0"},
+            {"type":"0", "name":"lefty", "value":"0"}]
+    }]);
+    let mut app = App::start(Script {
+        snapshots: VecDeque::from([json!([source])]),
+        list: json!({"exact_8_0":true,"preview_sources":true}),
+        methods: Vec::new(),
+    })
+    .await;
+    let id = app.connect().await;
+    let (status, imported) = app
+        .call(
+            "POST",
+            &format!("/api/server/{id}/dashboards/501/import"),
+            Some(json!({"scope":"dashboard"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{imported}");
+    let local_id = imported["local_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("local id"));
+    let path = format!("/api/drafts/{local_id}");
+    for _ in 0..2 {
+        let (status, draft) = app.call("GET", &path, None).await;
+        assert_eq!(status, StatusCode::OK, "{draft}");
+        assert_eq!(
+            draft["pages"][0]["widgets"][0]["graph_appearance"]["references"],
+            json!([
+                {"kind":"time", "target_name":null, "source_kind":"dashboard"},
+                {"kind":"host", "target_name":null, "source_kind":"dashboard"}
+            ])
+        );
+        assert_eq!(
+            draft["pages"][0]["widgets"][0]["graph_appearance"]["colors"],
+            json!(["AABBCC"])
+        );
+        assert_eq!(
+            draft["pages"][0]["widgets"][0]["graph_appearance"]["legend"],
+            false
+        );
+        assert_eq!(
+            draft["pages"][0]["widgets"][0]["graph_appearance"]["left_axis"],
+            false
+        );
+        assert_eq!(
+            draft["pages"][0]["widgets"][0]["graph_appearance"]["datasets"][0]["sources"],
+            json!([{"host_name":"Node A", "item_name":"Memory used", "units":"B", "color":"AABBCC"}])
+        );
+        assert_eq!(
+            draft["pages"][0]["widgets"][0]["graph_appearance"]["datasets"][0]["unresolved_items"],
+            0
+        );
+    }
+    // Simulate a copy written by the previous version, which had no names.
+    let storage = app
+        .storage
+        .path()
+        .join("workcopies")
+        .join(local_id)
+        .join("workcopy.json");
+    let mut old: Value =
+        serde_json::from_slice(&std::fs::read(&storage).unwrap_or_else(|e| panic!("read: {e}")))
+            .unwrap_or_else(|e| panic!("json: {e}"));
+    let item = old["local_metadata"]["items"]["30001"]
+        .as_object_mut()
+        .unwrap_or_else(|| panic!("metadata"));
+    item.remove("display_name");
+    item.remove("owner_name");
+    std::fs::write(
+        &storage,
+        serde_json::to_vec(&old).unwrap_or_else(|e| panic!("json: {e}")),
+    )
+    .unwrap_or_else(|e| panic!("write: {e}"));
+    let (_, old_view) = app.call("GET", &path, None).await;
+    assert_eq!(
+        old_view["pages"][0]["widgets"][0]["graph_appearance"]["datasets"][0]["unresolved_items"],
+        1
+    );
+    let (wrong_status, _) = app.call("POST", &format!("/api/server/conn-00000000000000000000000000000000/drafts/{local_id}/refresh-graph-names"), Some(json!({}))).await;
+    assert_ne!(wrong_status, StatusCode::OK);
+    let (status, refreshed) = app
+        .call(
+            "POST",
+            &format!("/api/server/{id}/drafts/{local_id}/refresh-graph-names"),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{refreshed}");
+    assert_eq!(refreshed["updated"], 1);
+    app.reopen().await;
+    let (status, reopened) = app.call("GET", &path, None).await;
+    assert_eq!(status, StatusCode::OK, "{reopened}");
+    assert_eq!(
+        reopened["pages"][0]["widgets"][0]["graph_appearance"]["datasets"][0]["sources"],
+        json!([{"host_name":"Node A", "item_name":"Memory used", "units":"B", "color":"AABBCC"}])
+    );
+    assert!(
+        !app.methods()
+            .iter()
+            .any(|method| method == "history.get" || method == "dashboard.update")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn graph_preview_resolves_visible_sources_without_saving_or_writing() {
+    let mut graph = dashboard("Memory test");
+    graph["pages"][0]["widgets"] = json!([{
+        "widgetid":"50100", "type":"svggraph", "name":"Memory", "x":"0", "y":"0", "width":"24", "height":"6", "view_mode":"0",
+        "fields":[{"type":"0", "name":"ds.0.dataset_type", "value":"0"},
+            {"type":"4", "name":"ds.0.itemids.0", "value":"30001"},
+            {"type":"4", "name":"ds.0.itemids.1", "value":"30002"}]
+    }]);
+    let script = Script {
+        snapshots: VecDeque::from([json!([graph])]),
+        list: json!({"exact_8_0":true,"preview_sources":true}),
+        methods: Vec::new(),
+    };
+    let app = App::start(script).await;
+    let id = app.connect().await;
+    let path = format!("/api/server/{id}/dashboards/501");
+    let (status, result) = app.call("GET", &path, None).await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    let widget = &result["pages"][0]["widgets"][0];
+    assert_eq!(
+        widget["sources"],
+        json!([
+            {"host_name":"Node A", "item_name":"Memory used"},
+            {"host_name":"Node B", "item_name":"Memory used"}
+        ])
+    );
+    assert_eq!(widget["sources_partial"], false);
+    assert_eq!(app.stored_files(), 0);
+    assert!(
+        !app.methods()
+            .iter()
+            .any(|method| method == "dashboard.update" || method == "dashboard.create")
+    );
+    app.script
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .list["preview_partial"] = json!(true);
+    let (_, partial) = app.call("GET", &path, None).await;
+    assert_eq!(
+        partial["pages"][0]["widgets"][0]["sources"][1],
+        json!({"host_name":null,"item_name":null})
+    );
+    assert_eq!(partial["pages"][0]["widgets"][0]["sources_partial"], true);
+    app.script
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .list["preview_failure"] = json!(true);
+    let (status, unavailable) = app.call("GET", &path, None).await;
+    assert_eq!(status, StatusCode::OK, "{unavailable}");
+    assert_eq!(
+        unavailable["pages"][0]["widgets"][0]["sources_partial"],
+        true
+    );
+    assert_eq!(app.stored_files(), 0);
+    {
+        let mut state = app
+            .script
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.list["preview_failure"] = json!(false);
+        state.list["preview_duplicate"] = json!(true);
+    }
+    let (_, duplicate) = app.call("GET", &path, None).await;
+    assert_eq!(duplicate["pages"][0]["widgets"][0]["sources_partial"], true);
+    assert_eq!(
+        duplicate["pages"][0]["widgets"][0]["sources"][0]["host_name"],
+        Value::Null
+    );
+    {
+        let mut state = app
+            .script
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.list["preview_duplicate"] = json!(false);
+        state.list["preview_partial"] = json!(false);
+        state.snapshots[0][0]["pages"][0]["widgets"][0]["fields"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("fields"))
+            .push(json!({"type":"1", "name":"ds.0.hosts.0", "value":"node-*"}));
+    }
+    let (_, patterned) = app.call("GET", &path, None).await;
+    assert_eq!(patterned["pages"][0]["widgets"][0]["sources_partial"], true);
+    assert_eq!(
+        patterned["pages"][0]["widgets"][0]["sources"][0]["host_name"],
+        "Node A"
+    );
+    {
+        let mut state = app
+            .script
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.list["preview_duplicate"] = json!(false);
+        state.methods.clear();
+        let rows: Vec<_> = (0..501).map(|index| json!({"type":"4", "name":format!("ds.0.itemids.{index}"), "value":"30001"})).collect();
+        state.snapshots[0][0]["pages"][0]["widgets"][0]["fields"] = json!(rows);
+    }
+    let (status, bounded) = app.call("GET", &path, None).await;
+    assert_eq!(status, StatusCode::OK, "{bounded}");
+    assert_eq!(bounded["pages"][0]["widgets"][0]["sources_partial"], true);
+    assert_eq!(bounded["pages"][0]["widgets"][0]["sources"], json!([]));
+    assert!(!app.methods().iter().any(|method| method == "item.get"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn list_preview_import_and_drafts_round_trip() {
     let app = App::start(default_script()).await;
     let id = app.connect().await;
@@ -2250,7 +2501,7 @@ async fn list_preview_import_and_drafts_round_trip() {
     assert_eq!(
         preview["pages"][0]["widgets"],
         json!([{"id": "50100", "name": "Synthetic value", "type": "item",
-                "x": 0, "y": 0, "width": 12, "height": 3, "editable": true}])
+                "x": 0, "y": 0, "width": 12, "height": 3, "editable": true, "sources": [], "sources_partial": false}])
     );
     assert_eq!(preview["pages"][0]["display_period"], Value::Null);
     assert_eq!(preview["pages"][1]["display_period"], 120);
@@ -2502,6 +2753,75 @@ async fn list_preview_import_and_drafts_round_trip() {
     assert_eq!(stored["name"], "Synthetic DB (copy 2)");
     assert_eq!(stored["source"]["dashboard_name"], "Synthetic DB");
 
+    assert_reads_only(&app.methods());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn graph_blueprint_names_are_refreshed_and_reopened_without_a_connection() {
+    let mut source = dashboard("Synthetic blueprint target");
+    source["pages"][0]["widgets"][0]["type"] = json!("clock");
+    source["pages"][0]["widgets"][0]["fields"] = json!([]);
+    let mut app = App::start(Script {
+        snapshots: VecDeque::from([json!([source])]),
+        list: json!({"blueprint_fixture":true}),
+        methods: Vec::new(),
+    })
+    .await;
+    let connection = app.connect().await;
+    let (_, imported) = app
+        .call(
+            "POST",
+            &format!("/api/server/{connection}/dashboards/501/import"),
+            Some(json!({"scope":"page","dashboard_pageid":"5010"})),
+        )
+        .await;
+    let local_id = imported["local_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("copy id"))
+        .to_owned();
+    let asset = json!({"kind":"widget_blueprint", "document":{
+        "format":"zdashstitch.widget-blueprint/v1", "blueprint_id":"91c0d2e4-6a1b-4f3c-8e5d-7b9a0c1d2e3f", "name":"Synthetic graph", "version":1, "adapter":"7.4", "widget_type":"svggraph", "default_size":{"width":12,"height":3},
+        "parameters":{"roles":[{"param":"source_host","cardinality":"one"}], "metrics":[{"param":"rate","value_type":"numeric_float"}]},
+        "fields":[{"name":"ds.0.dataset_type","field_type":0,"value":{"kind":"integer","value":0}}, {"name":"ds.0.itemids.0","field_type":4,"value":{"kind":"metric","metric":"$rate","role":"$source_host","selection":"one"}}, {"name":"ds.0.color.0","field_type":1,"value":{"kind":"string","value":"AABBCC"}}]
+    }});
+    let (status, asset) = app.call("POST", "/api/library/reusable", Some(asset)).await;
+    assert_eq!(status, StatusCode::CREATED, "{asset}");
+    let catalogs = inspect_template_file("synthetic.json", br#"{"zabbix_export":{"version":"7.4","templates":[{"template":"Synthetic metrics","items":[{"name":"Rate","key":"synthetic.rate","value_type":"FLOAT"}]}]}}"#).unwrap_or_else(|| panic!("extension")).unwrap_or_else(|error| panic!("{error}"));
+    let choice = json!({"catalog_id":catalogs[0].catalog.catalog_id,"metric_id":catalogs[0].catalog.metrics[0].id,"version":1});
+    CatalogLibrary::new(app.storage.path().to_owned())
+        .save(catalogs)
+        .unwrap_or_else(|error| panic!("{error}"));
+    let action = json!({"expected_revision":0,"blueprint_id":asset["asset"]["document"]["blueprint_id"],"blueprint_revision":asset["revision"],"page_id":"5010","x":12,"y":0,"roles":{"source_host":{"host":"40002","slots":{}}},"metrics":{"rate":choice}});
+    let path = format!("/api/drafts/{local_id}/reusable-blueprint");
+    let (status, preview) = app
+        .call("POST", &path, Some(json!({"action":action})))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    let (status, result) = app
+        .call(
+            "POST",
+            &path,
+            Some(json!({"action":action,"approved_fingerprint":preview["fingerprint"]})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    let (status, refreshed) = app
+        .call(
+            "POST",
+            &format!("/api/server/{connection}/drafts/{local_id}/refresh-graph-names"),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{refreshed}");
+    app.reopen().await;
+    let (status, detail) = app
+        .call("GET", &format!("/api/drafts/{local_id}"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    let source = &detail["pages"][0]["widgets"][1]["graph_appearance"]["datasets"][0]["sources"][0];
+    assert_eq!(source["host_name"], "Synthetic target");
+    assert_eq!(source["item_name"], "Rate");
+    assert_eq!(source["color"], "AABBCC");
     assert_reads_only(&app.methods());
 }
 

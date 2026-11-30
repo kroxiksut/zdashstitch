@@ -26,7 +26,7 @@
   <nav class="side-nav" aria-labelledby="settings-nav-title">
     <p id="settings-nav-title" class="eyebrow">{i18n.t('settings.title')}</p>
     <ul>
-      {#each SETTINGS_ENTRIES as entry (entry.section)}
+      {#each SETTINGS_ENTRIES.filter((item) => item.available) as entry (entry.section)}
         <li>
           {#if entry.available}
             <a href={settingsPath(entry.section)} aria-current={entry.section === section ? 'page' : undefined}>{resolveText(i18n, entry.label)}</a>
@@ -39,11 +39,26 @@
         </li>
       {/each}
     </ul>
+    <details>
+      <summary>{i18n.t('settings.nav.planned')}</summary>
+      <ul>
+        {#each SETTINGS_ENTRIES.filter((item) => !item.available) as entry (entry.section)}
+          <li><span class="nav-unavailable"><span>{resolveText(i18n, entry.label)}</span><span class="hint">{i18n.t('common.state.coming_later')}</span></span></li>
+        {/each}
+      </ul>
+    </details>
     <p class="hint">{i18n.t('settings.nav.no_secrets')}</p>
   </nav>
 
   <main id="main-content" tabindex="-1">
-    {#if section === 'about'}
+    {#if section === 'general'}
+      <header class="screen-head"><h1>{i18n.t('settings.general.title')}</h1><p>{i18n.t('settings.general.help')}</p></header>
+      <div class="appearance-grid">
+        <section class="card"><h2><a href={settingsPath('appearance')}>{i18n.t('settings.appearance.title')}</a></h2><p>{i18n.t('settings.general.appearance_help')}</p></section>
+        <section class="card"><h2><a href={settingsPath('editor')}>{i18n.t('settings.editor.title')}</a></h2><p>{i18n.t('settings.general.editor_help')}</p></section>
+        <section class="card"><h2><a href={settingsPath('about')}>{i18n.t('about.title')}</a></h2><p>{i18n.t('settings.general.about_help')}</p></section>
+      </div>
+    {:else if section === 'about'}
       <AboutScreen {i18n} />
     {:else if section === 'appearance'}
       <AppearanceSection {i18n} store={appearanceStore} />
@@ -52,13 +67,6 @@
     {:else}
       <header class="screen-head">
         <h1>{i18n.t('settings.title')}</h1>
-        <input
-          class="settings-search"
-          type="search"
-          aria-label={i18n.t('settings.search.placeholder')}
-          placeholder={i18n.t('settings.search.placeholder')}
-          disabled
-        />
       </header>
       <EmptyState {i18n} heading={current.label} reason={{ id: 'common.state.coming_later' }} />
     {/if}

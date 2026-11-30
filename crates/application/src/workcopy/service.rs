@@ -208,6 +208,27 @@ pub struct PreviewWidget {
     pub height: u32,
     /// The capability registry allows editing; otherwise copied as is.
     pub editable: bool,
+    /// Visible direct Graph rows, fetched read-only for this preview only.
+    pub sources: Vec<PreviewGraphSource>,
+    /// Some sources were hidden, unavailable, patterned or beyond the bound.
+    pub sources_partial: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PreviewGraphSource {
+    pub host_name: Option<String>,
+    pub item_name: Option<String>,
+}
+
+/// A preview is not a complete inventory and must not fan out unbounded reads.
+const MAX_PREVIEW_GRAPH_ROWS: usize = 500;
+
+fn graph_item_field(name: &str) -> bool {
+    let mut parts = name.split('.');
+    matches!((parts.next(), parts.next(), parts.next(), parts.next(), parts.next()),
+        (Some("ds"), Some(dataset), Some("itemids"), Some(item), None)
+            if !dataset.is_empty() && dataset.bytes().all(|b| b.is_ascii_digit())
+            && !item.is_empty() && item.bytes().all(|b| b.is_ascii_digit()))
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -507,6 +528,65 @@ impl WorkcopyService {
             .and_then(Value::as_array)
             .map(Vec::as_slice)
             .unwrap_or_default();
+        let mut requested_items = BTreeSet::new();
+        let mut direct_rows = 0usize;
+        for page in pages_raw {
+            for widget in page
+                .get("widgets")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                if widget.get("type").and_then(Value::as_str) != Some("svggraph") {
+                    continue;
+                }
+                for field in widget
+                    .get("fields")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
+                    if field
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .is_some_and(graph_item_field)
+                    {
+                        direct_rows = direct_rows.saturating_add(1);
+                        if direct_rows <= MAX_PREVIEW_GRAPH_ROWS
+                            && let Some(id) = field
+                                .get("value")
+                                .and_then(Value::as_str)
+                                .filter(|id| is_zabbix_id(id))
+                        {
+                            requested_items.insert(id.to_owned());
+                        }
+                    }
+                }
+            }
+        }
+        let limit_exceeded = direct_rows > MAX_PREVIEW_GRAPH_ROWS;
+        let item_details: Option<HashMap<String, zdashstitch_zabbix::ItemDetails>> =
+            if limit_exceeded {
+                None
+            } else if requested_items.is_empty() {
+                Some(HashMap::new())
+            } else {
+                reader
+                    .items_by_ids(&requested_items.iter().cloned().collect::<Vec<_>>())
+                    .await
+                    .ok()
+                    .and_then(|items| {
+                        let mut by_id = HashMap::new();
+                        for item in items {
+                            if !requested_items.contains(&item.itemid)
+                                || by_id.insert(item.itemid.clone(), item).is_some()
+                            {
+                                return None;
+                            }
+                        }
+                        Some(by_id)
+                    })
+            };
         let mut pages = Vec::with_capacity(pages_raw.len());
         for page in pages_raw {
             let widgets = page
@@ -551,15 +631,68 @@ impl WorkcopyService {
             let page_widgets: Vec<PreviewWidget> = page_view
                 .widgets
                 .into_iter()
-                .map(|widget| PreviewWidget {
-                    id: widget.id,
-                    name: widget.name,
-                    widget_type: widget.widget_type,
-                    x: widget.x,
-                    y: widget.y,
-                    width: widget.width,
-                    height: widget.height,
-                    editable: widget.editable,
+                .enumerate()
+                .map(|(index, widget)| {
+                    let mut sources = Vec::new();
+                    let mut sources_partial = false;
+                    if widget.widget_type == "svggraph" {
+                        if let Some(fields) = widgets
+                            .get(index)
+                            .and_then(|raw| raw.get("fields"))
+                            .and_then(Value::as_array)
+                        {
+                            for field in fields {
+                                let name = field
+                                    .get("name")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default();
+                                if graph_item_field(name) {
+                                    if limit_exceeded {
+                                        sources_partial = true;
+                                        continue;
+                                    }
+                                    let field_type = field.get("type").and_then(|value| {
+                                        value.as_u64().or_else(|| {
+                                            value.as_str().and_then(|text| text.parse().ok())
+                                        })
+                                    });
+                                    let id = field.get("value").and_then(Value::as_str);
+                                    let detail = (field_type == Some(4))
+                                        .then(|| id.and_then(|id| item_details.as_ref()?.get(id)))
+                                        .flatten();
+                                    let host_name = detail.and_then(|item| item.owner_name.clone());
+                                    let item_name = detail.and_then(|item| {
+                                        (!item.name.trim().is_empty()).then(|| item.name.clone())
+                                    });
+                                    sources_partial |= host_name.is_none() || item_name.is_none();
+                                    sources.push(PreviewGraphSource {
+                                        host_name,
+                                        item_name,
+                                    });
+                                } else if name.starts_with("ds.")
+                                    && (name.contains(".hosts.")
+                                        || name.contains(".items.")
+                                        || name.ends_with("._reference"))
+                                {
+                                    sources_partial = true;
+                                }
+                            }
+                        } else {
+                            sources_partial = true;
+                        }
+                    }
+                    PreviewWidget {
+                        id: widget.id,
+                        name: widget.name,
+                        widget_type: widget.widget_type,
+                        x: widget.x,
+                        y: widget.y,
+                        width: widget.width,
+                        height: widget.height,
+                        editable: widget.editable,
+                        sources,
+                        sources_partial,
+                    }
                 })
                 .collect();
             pages.push(PreviewPage {
@@ -835,8 +968,9 @@ impl WorkcopyService {
     pub fn draft(&self, local_id: &str) -> Result<DraftDetail, WorkcopyError> {
         let (file, snapshot, log) = self.load_log(local_id)?;
         let registry = Self::registry_for_version(snapshot.server_version())?;
-        let mut detail = view::materialize(&file, snapshot.raw_api_document(), &registry)?;
-        super::blueprint::apply_to_view(&mut detail, &log)?;
+        let display_snapshot = super::reusable::overlay_style(snapshot, &log)?;
+        let mut detail = view::materialize(&file, display_snapshot.raw_api_document(), &registry)?;
+        super::blueprint::apply_to_view(&mut detail, &log, &file.local_metadata)?;
         detail.summary.counts.widgets =
             count(detail.pages.iter().map(|page| page.widgets.len()).sum());
         Ok(detail)
@@ -859,6 +993,122 @@ impl WorkcopyService {
     /// item matching (P2-02).
     pub fn item_metadata(&self, local_id: &str) -> Result<LocalMetadata, WorkcopyError> {
         Ok(self.load(local_id)?.local_metadata)
+    }
+
+    /// Refresh only display names for an existing copy, using its original server identity.
+    pub async fn refresh_graph_names(
+        &self,
+        reader: &ReadOnlyGateway,
+        connection_id: &str,
+        local_id: &str,
+    ) -> Result<u32, WorkcopyError> {
+        let (mut file, snapshot, operations) = self.load_log(local_id)?;
+        if file.source.connection_id != connection_id
+            || file.source.server_identity_fingerprint.as_deref()
+                != Some(reader.identity().fingerprint())
+            || file.source.server_version != reader.identity().version().to_string()
+        {
+            return Err(WorkcopyError::new("source_identity_changed"));
+        }
+        let mut ids = BTreeSet::new();
+        let pages = snapshot
+            .raw_api_document()
+            .get("pages")
+            .and_then(Value::as_array)
+            .ok_or_else(|| WorkcopyError::new("snapshot_corrupt"))?;
+        for page in pages {
+            if file.source.page.as_ref().is_some_and(|selected| {
+                page.get("dashboard_pageid").and_then(Value::as_str)
+                    != Some(selected.dashboard_pageid.as_str())
+            }) {
+                continue;
+            }
+            for widget in page
+                .get("widgets")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter(|widget| widget.get("type").and_then(Value::as_str) == Some("svggraph"))
+            {
+                for field in widget
+                    .get("fields")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
+                    let name = field
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    let kind = field.get("type").and_then(|v| {
+                        v.as_u64()
+                            .or_else(|| v.as_str().and_then(|v| v.parse().ok()))
+                    });
+                    if graph_item_field(name)
+                        && kind == Some(4)
+                        && let Some(id) = field
+                            .get("value")
+                            .and_then(Value::as_str)
+                            .filter(|id| is_zabbix_id(id))
+                    {
+                        ids.insert(id.to_owned());
+                        if ids.len() > MAX_PREVIEW_GRAPH_ROWS {
+                            return Err(WorkcopyError::new("preview_sources_too_many"));
+                        }
+                    }
+                }
+            }
+        }
+        for operation in &operations {
+            if let crate::workcopy::operations::Operation::AddWidget(entry) = operation {
+                for id in entry.preview_item_ids() {
+                    ids.insert(id.to_owned());
+                    if ids.len() > MAX_PREVIEW_GRAPH_ROWS {
+                        return Err(WorkcopyError::new("preview_sources_too_many"));
+                    }
+                }
+            }
+        }
+        let ids: Vec<_> = ids.into_iter().collect();
+        let items = if ids.is_empty() {
+            Vec::new()
+        } else {
+            reader
+                .item_metadata(&ids)
+                .await
+                .map_err(|error| zabbix_error(&error))?
+        };
+        let mut changed = 0_u32;
+        for item in items {
+            if !ids.contains(&item.itemid) {
+                return Err(WorkcopyError::new("preview_sources_invalid"));
+            }
+            let entry =
+                file.local_metadata
+                    .items
+                    .entry(item.itemid)
+                    .or_insert(StoredItemMetadata {
+                        value_type: item.value_type,
+                        units: item.units,
+                        valuemapid: None,
+                        display_name: None,
+                        owner_name: None,
+                    });
+            if entry.display_name != item.name || entry.owner_name != item.owner_name {
+                entry.display_name = item.name;
+                entry.owner_name = item.owner_name;
+                changed = changed.saturating_add(1);
+            }
+        }
+        if changed > 0 {
+            let revision = file.revision;
+            file.revision = revision
+                .checked_add(1)
+                .ok_or_else(|| WorkcopyError::new("workcopy_corrupt"))?;
+            file.updated_at_ms = now_ms().max(file.updated_at_ms);
+            self.store.replace_workcopy_if_revision(&file, revision)?;
+        }
+        Ok(changed)
     }
 
     /// The verified Base snapshot of a copy, for planning (P2-02/P2-03).
@@ -987,6 +1237,7 @@ pub(super) fn local_metadata(
     };
     let requested_set: BTreeSet<&str> = requested.iter().map(String::as_str).collect();
     let mut partial = capped;
+    let mut names_stored = 0_usize;
     for item in items {
         if !requested_set.contains(item.itemid.as_str()) {
             continue;
@@ -1018,12 +1269,18 @@ pub(super) fn local_metadata(
                 });
             key
         });
+        let save_names = names_stored < MAX_PREVIEW_GRAPH_ROWS;
+        if save_names && (item.name.is_some() || item.owner_name.is_some()) {
+            names_stored += 1;
+        }
         metadata.items.insert(
             item.itemid,
             StoredItemMetadata {
                 value_type: item.value_type,
                 units: item.units,
                 valuemapid,
+                display_name: if save_names { item.name } else { None },
+                owner_name: if save_names { item.owner_name } else { None },
             },
         );
     }

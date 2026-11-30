@@ -154,6 +154,264 @@ pub struct DraftWidget {
     pub editable: bool,
     pub unbound_sources: u32,
     pub blueprint_id: Option<String>,
+    pub graph_appearance: Option<GraphAppearance>,
+}
+
+/// Restricted, non-secret presentation data. It is not a rendering or publish contract.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GraphAppearance {
+    pub show_header: Option<bool>,
+    pub colors: Vec<String>,
+    pub legend: Option<bool>,
+    pub legend_columns: Option<u8>,
+    pub legend_statistic: Option<bool>,
+    pub left_axis: Option<bool>,
+    pub right_axis: Option<bool>,
+    pub time_axis: Option<bool>,
+    pub left_min: Option<String>,
+    pub left_max: Option<String>,
+    pub right_min: Option<String>,
+    pub right_max: Option<String>,
+    pub left_units: Option<String>,
+    pub right_units: Option<String>,
+    pub datasets: Vec<GraphDataset>,
+    pub references: Vec<GraphReference>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GraphReference {
+    pub kind: &'static str,
+    pub target_name: Option<String>,
+    pub source_kind: &'static str,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GraphDataset {
+    pub index: u16,
+    pub label: Option<String>,
+    pub colors: Vec<String>,
+    pub host_patterns: Vec<String>,
+    pub item_patterns: Vec<String>,
+    pub draw_type: Option<u8>,
+    pub width: Option<u8>,
+    pub fill: Option<u8>,
+    pub stacked: Option<bool>,
+    pub unresolved_items: u32,
+    pub sources: Vec<GraphSource>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GraphSource {
+    pub host_name: Option<String>,
+    pub item_name: Option<String>,
+    pub units: String,
+    pub color: Option<String>,
+}
+
+pub(crate) fn graph_appearance(widget: &Value) -> Option<GraphAppearance> {
+    if widget.get("type").and_then(Value::as_str) != Some("svggraph") {
+        return None;
+    }
+    let fields = widget.get("fields").and_then(Value::as_array)?;
+    if fields.len() > 512 {
+        return None;
+    }
+    let flag = |name: &str| {
+        let mut matches = fields
+            .iter()
+            .filter(|f| f.get("name").and_then(Value::as_str) == Some(name));
+        let field = matches.next()?;
+        if matches.next().is_some() || number(field.get("type")) != Some(0) {
+            return None;
+        }
+        match number(field.get("value")) {
+            Some(0) => Some(false),
+            Some(1) => Some(true),
+            _ => None,
+        }
+    };
+    let small_setting = |name: &str, max: u8| {
+        let mut matches = fields
+            .iter()
+            .filter(|field| field.get("name").and_then(Value::as_str) == Some(name));
+        let field = matches.next()?;
+        if matches.next().is_some() || number(field.get("type")) != Some(0) {
+            return None;
+        }
+        number(field.get("value"))
+            .and_then(|value| u8::try_from(value).ok())
+            .filter(|value| (1..=max).contains(value))
+    };
+    let mut colors = Vec::new();
+    let mut datasets: std::collections::BTreeMap<u16, GraphDataset> =
+        std::collections::BTreeMap::new();
+    let axis_text = |name: &str| {
+        let mut matches = fields
+            .iter()
+            .filter(|f| f.get("name").and_then(Value::as_str) == Some(name));
+        let field = matches.next()?;
+        if matches.next().is_some() || number(field.get("type")) != Some(1) {
+            return None;
+        }
+        field
+            .get("value")?
+            .as_str()
+            .filter(|text| {
+                !text.is_empty()
+                    && text.chars().count() <= 64
+                    && !text.chars().any(char::is_control)
+            })
+            .map(str::to_owned)
+    };
+    for field in fields.iter().take(512) {
+        let Some(name) = field.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        // Ambiguous duplicate names must never choose an arbitrary presentation value.
+        if fields
+            .iter()
+            .filter(|other| other.get("name").and_then(Value::as_str) == Some(name))
+            .take(2)
+            .count()
+            > 1
+        {
+            continue;
+        }
+        let parts: Vec<_> = name.split('.').collect();
+        if let ["ds", dataset, rest @ ..] = parts.as_slice()
+            && let Ok(index) = dataset.parse::<u16>()
+            && index < 64
+        {
+            let dataset = datasets.entry(index).or_insert_with(|| GraphDataset {
+                index,
+                label: None,
+                colors: Vec::new(),
+                host_patterns: Vec::new(),
+                item_patterns: Vec::new(),
+                draw_type: None,
+                width: None,
+                fill: None,
+                stacked: None,
+                unresolved_items: 0,
+                sources: Vec::new(),
+            });
+            let safe_text = || {
+                field
+                    .get("value")
+                    .and_then(Value::as_str)
+                    .filter(|v| {
+                        !v.is_empty()
+                            && v.chars().count() <= 255
+                            && !v.chars().any(char::is_control)
+                    })
+                    .map(str::to_owned)
+            };
+            match rest {
+                ["data_set_label"] if number(field.get("type")) == Some(1) => {
+                    dataset.label = safe_text()
+                }
+                ["hosts", row]
+                    if row.parse::<u16>().is_ok() && number(field.get("type")) == Some(1) =>
+                {
+                    if let Some(value) = safe_text() {
+                        dataset.host_patterns.push(value);
+                    }
+                }
+                ["items", row]
+                    if row.parse::<u16>().is_ok() && number(field.get("type")) == Some(1) =>
+                {
+                    if let Some(value) = safe_text() {
+                        dataset.item_patterns.push(value);
+                    }
+                }
+                ["type"] if number(field.get("type")) == Some(0) => {
+                    dataset.draw_type = number(field.get("value"))
+                        .and_then(|v| u8::try_from(v).ok())
+                        .filter(|v| *v <= 3)
+                }
+                ["width"] if number(field.get("type")) == Some(0) => {
+                    dataset.width = number(field.get("value"))
+                        .and_then(|v| u8::try_from(v).ok())
+                        .filter(|v| *v <= 10)
+                }
+                ["fill"] if number(field.get("type")) == Some(0) => {
+                    dataset.fill = number(field.get("value"))
+                        .and_then(|v| u8::try_from(v).ok())
+                        .filter(|v| *v <= 10)
+                }
+                ["stacked"] if number(field.get("type")) == Some(0) => {
+                    dataset.stacked = match number(field.get("value")) {
+                        Some(0) => Some(false),
+                        Some(1) => Some(true),
+                        _ => None,
+                    }
+                }
+                ["itemids", row]
+                    if row.parse::<u16>().is_ok() && number(field.get("type")) == Some(4) =>
+                {
+                    dataset.unresolved_items = dataset.unresolved_items.saturating_add(1)
+                }
+                ["itemids", _, "_reference"] => {
+                    dataset.unresolved_items = dataset.unresolved_items.saturating_add(1)
+                }
+                ["color"] | ["color", _] if number(field.get("type")) == Some(1) => {
+                    if let Some(value) = field
+                        .get("value")
+                        .and_then(Value::as_str)
+                        .filter(|v| v.len() == 6 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+                    {
+                        dataset.colors.push(value.to_ascii_uppercase());
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !matches!(parts.as_slice(), ["ds", dataset, "color"] if dataset.parse::<u16>().is_ok())
+            && !matches!(parts.as_slice(), ["ds", dataset, "color", row] if dataset.parse::<u16>().is_ok() && row.parse::<u16>().is_ok())
+        {
+            continue;
+        }
+        if number(field.get("type")) != Some(1) {
+            continue;
+        }
+        if let Some(value) = field
+            .get("value")
+            .and_then(Value::as_str)
+            .filter(|v| v.len() == 6 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            colors.push(value.to_ascii_uppercase());
+        }
+    }
+    Some(GraphAppearance {
+        show_header: match number(widget.get("view_mode")) {
+            Some(0) => Some(true),
+            Some(1) => Some(false),
+            _ => None,
+        },
+        colors,
+        legend: flag("legend"),
+        legend_columns: small_setting("legend_columns", 4),
+        legend_statistic: flag("legend_statistic"),
+        left_axis: flag("lefty"),
+        right_axis: flag("righty"),
+        time_axis: flag("axisx"),
+        left_min: axis_text("lefty_min"),
+        left_max: axis_text("lefty_max"),
+        right_min: axis_text("righty_min"),
+        right_max: axis_text("righty_max"),
+        left_units: if flag("lefty_units") == Some(true) {
+            axis_text("lefty_static_units")
+        } else {
+            None
+        },
+        right_units: if flag("righty_units") == Some(true) {
+            axis_text("righty_static_units")
+        } else {
+            None
+        },
+        datasets: datasets.into_values().collect(),
+        references: Vec::new(),
+    })
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -291,8 +549,221 @@ pub(crate) fn page_view(page: &Value, registry: &WidgetCapabilityRegistry) -> Dr
                 editable: widget_editable(widget, registry),
                 unbound_sources: 0,
                 blueprint_id: None,
+                graph_appearance: graph_appearance(widget),
             })
             .collect(),
+    }
+}
+
+pub(super) fn attach_graph_names(
+    page: &Value,
+    view: &mut DraftPage,
+    metadata: &super::formats::LocalMetadata,
+) {
+    attach_graph_names_for_version(page, view, metadata, None);
+}
+
+fn attach_graph_names_for_version(
+    page: &Value,
+    view: &mut DraftPage,
+    metadata: &super::formats::LocalMetadata,
+    version: Option<&str>,
+) {
+    let is_v8 = version.is_some_and(|v| v.starts_with("8.0."));
+    let Some(widgets) = page.get("widgets").and_then(Value::as_array) else {
+        return;
+    };
+    type Provider<'a> = (usize, &'a str, Option<&'a str>);
+    let mut providers: std::collections::BTreeMap<&str, Vec<Provider<'_>>> =
+        std::collections::BTreeMap::new();
+    for (index, raw) in widgets.iter().enumerate() {
+        let Some(fields) = raw.get("fields").and_then(Value::as_array) else {
+            continue;
+        };
+        let name = raw.get("name").and_then(Value::as_str).filter(|v| {
+            !v.is_empty() && v.chars().count() <= 255 && !v.chars().any(char::is_control)
+        });
+        for field in fields {
+            if field.get("name").and_then(Value::as_str) == Some("reference")
+                && number(field.get("type")) == Some(1)
+                && let Some(value) = field
+                    .get("value")
+                    .and_then(Value::as_str)
+                    .filter(|v| !v.is_empty() && v.len() <= 32)
+            {
+                let widget_type = raw.get("type").and_then(Value::as_str).unwrap_or_default();
+                providers
+                    .entry(value)
+                    .or_default()
+                    .push((index, widget_type, name));
+            }
+        }
+    }
+    for (consumer_index, (raw, widget)) in widgets.iter().zip(&mut view.widgets).enumerate() {
+        let Some(appearance) = widget.graph_appearance.as_mut() else {
+            continue;
+        };
+        let Some(fields) = raw.get("fields").and_then(Value::as_array) else {
+            continue;
+        };
+        for field in fields.iter().take(512) {
+            let Some(name) = field
+                .get("name")
+                .and_then(Value::as_str)
+                .filter(|name| name.ends_with("._reference"))
+            else {
+                continue;
+            };
+            let parts: Vec<_> = name.split('.').collect();
+            let kind = match parts.as_slice() {
+                ["time_period", "_reference"] => "time",
+                ["ds", dataset, "itemids", item, "_reference"]
+                    if dataset.parse::<u16>().is_ok() && item.parse::<u16>().is_ok() =>
+                {
+                    "item"
+                }
+                ["ds", dataset, "override_hostid", "_reference"]
+                    if dataset.parse::<u16>().is_ok() =>
+                {
+                    "host"
+                }
+                _ => "other",
+            };
+            let duplicate = fields
+                .iter()
+                .filter(|other| other.get("name").and_then(Value::as_str) == Some(name))
+                .take(2)
+                .count()
+                > 1;
+            let target_name = if number(field.get("type")) == Some(1) && !duplicate {
+                field
+                    .get("value")
+                    .and_then(Value::as_str)
+                    .and_then(|value| value.split_once('.'))
+                    .filter(|(reference, _)| *reference != "DASHBOARD")
+                    .filter(|(_, channel)| {
+                        matches!(
+                            (kind, *channel),
+                            ("time", "_timeperiod") | ("item", "_itemid") | ("host", "_hostid")
+                        )
+                    })
+                    .and_then(|(reference, _)| providers.get(reference))
+                    .and_then(|sources| match sources.as_slice() {
+                        [(index, widget_type, Some(name))]
+                            if *index != consumer_index
+                                && match kind {
+                                    "time" => {
+                                        matches!(
+                                            *widget_type,
+                                            "svggraph" | "graph" | "graphprototype"
+                                        ) || (*widget_type == "scatterplot" && is_v8)
+                                    }
+                                    "item" => {
+                                        matches!(*widget_type, "itemhistory" | "itemnavigator")
+                                            || (matches!(
+                                                *widget_type,
+                                                "svggraph" | "honeycomb" | "scatterplot"
+                                            ) && is_v8)
+                                    }
+                                    "host" => {
+                                        matches!(
+                                            *widget_type,
+                                            "geomap" | "map" | "honeycomb" | "tophosts"
+                                        ) || (*widget_type == "hostnavigator" && is_v8)
+                                    }
+                                    _ => false,
+                                } =>
+                        {
+                            Some((*name).to_owned())
+                        }
+                        _ => None,
+                    })
+            } else {
+                None
+            };
+            let dashboard_source = number(field.get("type")) == Some(1)
+                && !duplicate
+                && matches!(
+                    (kind, field.get("value").and_then(Value::as_str)),
+                    ("time", Some("DASHBOARD._timeperiod")) | ("host", Some("DASHBOARD._hostid"))
+                );
+            let source_kind = if dashboard_source {
+                "dashboard"
+            } else if target_name.is_some() {
+                "widget"
+            } else {
+                "unknown"
+            };
+            if appearance.references.len() < 64 {
+                appearance.references.push(GraphReference {
+                    kind,
+                    target_name,
+                    source_kind,
+                });
+            }
+        }
+        for field in fields.iter().take(512) {
+            let Some(name) = field.get("name").and_then(Value::as_str) else {
+                continue;
+            };
+            if fields
+                .iter()
+                .filter(|other| other.get("name").and_then(Value::as_str) == Some(name))
+                .take(2)
+                .count()
+                > 1
+            {
+                continue;
+            }
+            let parts: Vec<_> = name.split('.').collect();
+            let ["ds", dataset, "itemids", row] = parts.as_slice() else {
+                continue;
+            };
+            let (Ok(dataset), Ok(_)) = (dataset.parse::<u16>(), row.parse::<u16>()) else {
+                continue;
+            };
+            if number(field.get("type")) != Some(4) {
+                continue;
+            }
+            let Some(item) = field
+                .get("value")
+                .and_then(Value::as_str)
+                .and_then(|id| metadata.items.get(id))
+            else {
+                continue;
+            };
+            let Some(dataset) = appearance
+                .datasets
+                .iter_mut()
+                .find(|entry| entry.index == dataset)
+            else {
+                continue;
+            };
+            if item.display_name.is_none() && item.owner_name.is_none() {
+                continue;
+            }
+            let color_name = format!("ds.{}.color.{row}", dataset.index);
+            let mut colors = fields.iter().filter(|field| {
+                field.get("name").and_then(Value::as_str) == Some(color_name.as_str())
+            });
+            let color = colors.next().and_then(|field| {
+                (number(field.get("type")) == Some(1))
+                    .then(|| field.get("value").and_then(Value::as_str))
+                    .flatten()
+                    .filter(|v| v.len() == 6 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+                    .map(str::to_ascii_uppercase)
+            });
+            let color = if colors.next().is_some() { None } else { color };
+            dataset.sources.push(GraphSource {
+                host_name: item.owner_name.clone(),
+                item_name: item.display_name.clone(),
+                units: item.units.clone(),
+                color,
+            });
+            if item.display_name.is_some() && item.owner_name.is_some() {
+                dataset.unresolved_items = dataset.unresolved_items.saturating_sub(1);
+            }
+        }
     }
 }
 
@@ -328,7 +799,7 @@ pub(crate) fn materialize(
         .get("pages")
         .and_then(Value::as_array)
         .ok_or_else(|| WorkcopyError::new("snapshot_corrupt"))?;
-    let (pages, properties) = match (&file.kind, &file.source.page) {
+    let (mut pages, properties) = match (&file.kind, &file.source.page) {
         (DraftKind::Dashboard, _) => (
             all_pages
                 .iter()
@@ -343,9 +814,399 @@ pub(crate) fn materialize(
         }
         (DraftKind::Page, None) => return Err(WorkcopyError::new("workcopy_corrupt")),
     };
+    for page in &mut pages {
+        if let Some(raw) = all_pages.iter().find(|raw| {
+            raw.get("dashboard_pageid").and_then(Value::as_str) == Some(page.id.as_str())
+        }) {
+            attach_graph_names_for_version(
+                raw,
+                page,
+                &file.local_metadata,
+                Some(&file.source.server_version),
+            );
+        }
+    }
     Ok(DraftDetail {
         summary,
         pages,
         properties,
     })
+}
+
+#[cfg(test)]
+mod graph_preview_tests {
+    use super::{attach_graph_names, attach_graph_names_for_version, graph_appearance, page_view};
+    use crate::workcopy::formats::{ItemMetadataState, LocalMetadata};
+    use serde_json::json;
+    use zdashstitch_zabbix::WidgetCapabilityRegistry;
+
+    #[test]
+    fn graph_appearance_accepts_only_safe_display_fields() {
+        let graph = json!({"type":"svggraph", "fields":[
+            {"name":"ds.0.color.0", "type":"1", "value":"ab12ef"},
+            {"name":"ds.0.color.1", "type":"1", "value":"red;display:none"},
+            {"name":"ds.1.color", "type":1, "value":"012345"},
+            {"name":"legend", "type":"0", "value":"0"},
+            {"name":"legend_columns", "type":0, "value":3},
+            {"name":"lefty", "type":0, "value":1},
+            {"name":"axisx", "type":0, "value":0},
+            {"name":"lefty_min", "type":1, "value":"0"},
+            {"name":"lefty_max", "type":1, "value":"100"},
+            {"name":"lefty_units", "type":0, "value":1},
+            {"name":"lefty_static_units", "type":1, "value":"%"},
+            {"name":"ds.0.hosts.0", "type":1, "value":"db-*"},
+            {"name":"ds.0.items.0", "type":1, "value":"Memory*"},
+            {"name":"ds.0.type", "type":0, "value":3},
+            {"name":"ds.0.width", "type":0, "value":4},
+            {"name":"ds.0.fill", "type":0, "value":7},
+            {"name":"ds.0.stacked", "type":0, "value":1},
+            {"name":"legend_statistic", "type":0, "value":1},
+            {"name":"ds.0.itemids.0", "type":4, "value":"987654321"},
+            {"name":"itemid.0", "type":4, "value":"123"}
+        ]});
+        let style = graph_appearance(&graph).unwrap_or_else(|| panic!("graph appearance"));
+        assert_eq!(style.colors, ["AB12EF", "012345"]);
+        assert_eq!(style.legend, Some(false));
+        assert_eq!(style.legend_columns, Some(3));
+        assert_eq!(style.left_axis, Some(true));
+        assert_eq!(style.time_axis, Some(false));
+        assert_eq!(style.right_axis, None);
+        assert_eq!(style.left_min.as_deref(), Some("0"));
+        assert_eq!(style.left_max.as_deref(), Some("100"));
+        assert_eq!(style.left_units.as_deref(), Some("%"));
+        assert_eq!(style.datasets[0].host_patterns, ["db-*"]);
+        assert_eq!(style.datasets[0].item_patterns, ["Memory*"]);
+        assert_eq!(style.datasets[0].draw_type, Some(3));
+        assert_eq!(style.datasets[0].width, Some(4));
+        assert_eq!(style.datasets[0].fill, Some(7));
+        assert_eq!(style.datasets[0].stacked, Some(true));
+        assert_eq!(style.legend_statistic, Some(true));
+        assert_eq!(style.datasets[0].colors, ["AB12EF"]);
+        assert_eq!(style.datasets[1].colors, ["012345"]);
+        assert_eq!(style.datasets[0].unresolved_items, 1);
+        assert!(!format!("{style:?}").contains("987654321"));
+        let automatic = json!({"type":"svggraph", "fields":[
+            {"name":"lefty_units", "type":0, "value":0},
+            {"name":"lefty_static_units", "type":1, "value":"stale"},
+            {"name":"ds.0.itemids.0._reference", "type":1, "value":"hidden"}
+        ]});
+        let automatic = graph_appearance(&automatic).unwrap_or_else(|| panic!("graph appearance"));
+        assert_eq!(automatic.left_units, None);
+        assert_eq!(automatic.datasets[0].unresolved_items, 1);
+        assert!(!format!("{automatic:?}").contains("hidden"));
+        assert!(graph_appearance(&json!({"type":"clock", "fields":[]})).is_none());
+        let duplicate = json!({"type":"svggraph", "fields":[
+            {"name":"ds.0.width", "type":0, "value":2},
+            {"name":"ds.0.width", "type":0, "value":7}
+        ]});
+        let duplicate = graph_appearance(&duplicate).unwrap_or_else(|| panic!("graph"));
+        assert!(duplicate.datasets.is_empty());
+        let oversized = json!({"type":"svggraph", "fields":vec![json!({}); 513]});
+        assert!(graph_appearance(&oversized).is_none());
+    }
+
+    #[test]
+    fn references_identify_only_unique_named_widgets_on_the_same_page() {
+        let mut page = json!({"dashboard_pageid":"1", "widgets":[
+            {"widgetid":"2", "type":"svggraph", "name":"Consumer", "fields":[{"name":"time_period._reference","type":1,"value":"ABCDE._timeperiod"}]},
+            {"widgetid":"3", "type":"graph", "name":"Provider", "fields":[{"name":"reference","type":1,"value":"ABCDE"}]}
+        ]});
+        let metadata = LocalMetadata {
+            items_state: ItemMetadataState::NotNeeded,
+            items: Default::default(),
+            value_maps: Default::default(),
+            missing_items: 0,
+        };
+        let mut result = page_view(&page, &WidgetCapabilityRegistry::v8_0());
+        attach_graph_names(&page, &mut result, &metadata);
+        let reference = &result.widgets[0]
+            .graph_appearance
+            .as_ref()
+            .unwrap_or_else(|| panic!("graph"))
+            .references[0];
+        assert_eq!(reference.target_name.as_deref(), Some("Provider"));
+        assert!(!format!("{reference:?}").contains("ABCDE"));
+        page["widgets"][1]["type"] = json!("clock");
+        let mut incompatible = page_view(&page, &WidgetCapabilityRegistry::v8_0());
+        attach_graph_names(&page, &mut incompatible, &metadata);
+        assert!(
+            incompatible.widgets[0]
+                .graph_appearance
+                .as_ref()
+                .unwrap_or_else(|| panic!("graph"))
+                .references[0]
+                .target_name
+                .is_none()
+        );
+        page["widgets"][1]["type"] = json!("graph");
+        page["widgets"][0]["fields"][0]["value"] = json!("ABCDE._hostid");
+        let mut wrong_channel = page_view(&page, &WidgetCapabilityRegistry::v8_0());
+        attach_graph_names(&page, &mut wrong_channel, &metadata);
+        assert!(
+            wrong_channel.widgets[0]
+                .graph_appearance
+                .as_ref()
+                .unwrap_or_else(|| panic!("graph"))
+                .references[0]
+                .target_name
+                .is_none()
+        );
+        page["widgets"][0]["fields"][0]["value"] = json!("ABCDE._timeperiod");
+        let mut other_page = page.clone();
+        other_page["widgets"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("widgets"))
+            .pop();
+        let mut separated = page_view(&other_page, &WidgetCapabilityRegistry::v8_0());
+        attach_graph_names(&other_page, &mut separated, &metadata);
+        assert!(
+            separated.widgets[0]
+                .graph_appearance
+                .as_ref()
+                .unwrap_or_else(|| panic!("graph"))
+                .references[0]
+                .target_name
+                .is_none()
+        );
+        let mut unnamed_duplicate = page.clone();
+        unnamed_duplicate["widgets"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("widgets"))
+            .push(
+                json!({"type":"graph", "fields":[{"name":"reference","type":1,"value":"ABCDE"}]}),
+            );
+        let mut ambiguous = page_view(&unnamed_duplicate, &WidgetCapabilityRegistry::v8_0());
+        attach_graph_names(&unnamed_duplicate, &mut ambiguous, &metadata);
+        assert!(
+            ambiguous.widgets[0]
+                .graph_appearance
+                .as_ref()
+                .unwrap_or_else(|| panic!("graph"))
+                .references[0]
+                .target_name
+                .is_none()
+        );
+        page["widgets"][1]["fields"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("fields"))
+            .push(json!({"name":"reference","type":1,"value":"ABCDE"}));
+        let mut result = page_view(&page, &WidgetCapabilityRegistry::v8_0());
+        attach_graph_names(&page, &mut result, &metadata);
+        assert!(
+            result.widgets[0]
+                .graph_appearance
+                .as_ref()
+                .unwrap_or_else(|| panic!("graph"))
+                .references[0]
+                .target_name
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn synthetic_zabbix_8_snapshot_handles_item_and_dashboard_references_conservatively() {
+        // The base fixture is synthetic, not a laboratory capture. Field forms are documented
+        // by Zabbix 8.0 Graph widget fields and the itemnavigator manifest.
+        let dashboard: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../fixtures/zabbix/8.0/dashboard-get-synthetic.json"
+        ))
+        .unwrap_or_else(|error| panic!("synthetic dashboard: {error}"));
+        let mut page = dashboard["pages"][0].clone();
+        let widgets = page["widgets"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("widgets"));
+        widgets.push(json!({"widgetid":"8290", "type":"itemnavigator", "name":"Navigator", "fields":[{"name":"reference","type":"1","value":"NAVIG"}]}));
+        let graph = &mut widgets[1];
+        graph["fields"].as_array_mut().unwrap_or_else(|| panic!("fields")).extend([
+            json!({"name":"ds.1.itemids.0._reference","type":"1","value":"NAVIG._itemid"}),
+            json!({"name":"time_period._reference","type":"1","value":"DASHBOARD._timeperiod"}),
+            json!({"name":"ds.1.override_hostid._reference","type":"1","value":"DASHBOARD._hostid"}),
+        ]);
+        let metadata = LocalMetadata {
+            items_state: ItemMetadataState::NotNeeded,
+            items: Default::default(),
+            value_maps: Default::default(),
+            missing_items: 0,
+        };
+        let mut view = page_view(&page, &WidgetCapabilityRegistry::v8_0());
+        attach_graph_names(&page, &mut view, &metadata);
+        let refs = &view.widgets[1]
+            .graph_appearance
+            .as_ref()
+            .unwrap_or_else(|| panic!("graph"))
+            .references;
+        assert_eq!(refs.len(), 3);
+        assert_eq!(refs[0].kind, "item");
+        assert_eq!(refs[0].target_name.as_deref(), Some("Navigator"));
+        assert_eq!(refs[0].source_kind, "widget");
+        assert_eq!(refs[1].kind, "time");
+        assert_eq!(refs[1].target_name, None);
+        assert_eq!(refs[1].source_kind, "dashboard");
+        assert_eq!(refs[2].kind, "host");
+        assert_eq!(refs[2].target_name, None);
+        assert_eq!(refs[2].source_kind, "dashboard");
+
+        let mut invalid = page.clone();
+        invalid["widgets"][1]["fields"].as_array_mut().unwrap_or_else(|| panic!("fields")).extend([
+            json!({"name":"ds.2.override_hostid._reference","type":"1","value":"DASHBOARD._timeperiod"}),
+            json!({"name":"unknown_hostid._reference","type":"1","value":"DASHBOARD._hostid"}),
+            json!({"name":"time_period._reference","type":"1","value":"DASHBOARD._timeperiod"})
+        ]);
+        let mut invalid_view = page_view(&invalid, &WidgetCapabilityRegistry::v8_0());
+        attach_graph_names(&invalid, &mut invalid_view, &metadata);
+        let invalid_refs = &invalid_view.widgets[1]
+            .graph_appearance
+            .as_ref()
+            .unwrap_or_else(|| panic!("graph"))
+            .references;
+        assert!(
+            invalid_refs
+                .iter()
+                .filter(|r| r.kind == "time")
+                .all(|r| r.source_kind == "unknown")
+        );
+        assert_eq!(invalid_refs[3].source_kind, "unknown");
+        assert_eq!(invalid_refs[4].source_kind, "unknown");
+
+        // The same Graph output exists in 8.0 but is not advertised by 7.4.
+        page["widgets"][7]["type"] = json!("svggraph");
+        let mut eight = page_view(&page, &WidgetCapabilityRegistry::v8_0());
+        attach_graph_names_for_version(&page, &mut eight, &metadata, Some("8.0.0"));
+        assert_eq!(
+            eight.widgets[1]
+                .graph_appearance
+                .as_ref()
+                .unwrap_or_else(|| panic!("graph"))
+                .references[0]
+                .target_name
+                .as_deref(),
+            Some("Navigator")
+        );
+        let mut seven = page_view(&page, &WidgetCapabilityRegistry::v7_4());
+        attach_graph_names_for_version(&page, &mut seven, &metadata, Some("7.4.16"));
+        assert!(
+            seven.widgets[1]
+                .graph_appearance
+                .as_ref()
+                .unwrap_or_else(|| panic!("graph"))
+                .references[0]
+                .target_name
+                .is_none()
+        );
+
+        // Duplicate receiving fields are ambiguous even if both names exist.
+        page["widgets"][7]["type"] = json!("itemnavigator");
+        page["widgets"][1]["fields"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("fields"))
+            .push(json!({"name":"ds.1.itemids.0._reference","type":"1","value":"NAVIG._itemid"}));
+        let mut view = page_view(&page, &WidgetCapabilityRegistry::v8_0());
+        attach_graph_names(&page, &mut view, &metadata);
+        assert!(
+            view.widgets[1]
+                .graph_appearance
+                .as_ref()
+                .unwrap_or_else(|| panic!("graph"))
+                .references
+                .iter()
+                .filter(|r| r.kind == "item")
+                .all(|r| r.target_name.is_none())
+        );
+    }
+
+    #[test]
+    fn lab_8_widget_channels_are_versioned_and_incompatible_links_stay_unknown() {
+        // Channels inspected from installed manifests on the isolated 8.0.0 lab.
+        // The input is synthetic; it contains no names, IDs or raw lab snapshots.
+        let metadata = LocalMetadata {
+            items_state: ItemMetadataState::NotNeeded,
+            items: Default::default(),
+            value_maps: Default::default(),
+            missing_items: 0,
+        };
+        for (field, channel, producer, allowed) in [
+            ("ds.0.itemids.0._reference", "_itemid", "svggraph", true),
+            ("ds.0.itemids.0._reference", "_itemid", "itemhistory", true),
+            (
+                "ds.0.itemids.0._reference",
+                "_itemid",
+                "itemnavigator",
+                true,
+            ),
+            ("ds.0.itemids.0._reference", "_itemid", "honeycomb", true),
+            ("ds.0.itemids.0._reference", "_itemid", "scatterplot", true),
+            ("ds.0.override_hostid._reference", "_hostid", "geomap", true),
+            ("ds.0.override_hostid._reference", "_hostid", "map", true),
+            (
+                "ds.0.override_hostid._reference",
+                "_hostid",
+                "honeycomb",
+                true,
+            ),
+            (
+                "ds.0.override_hostid._reference",
+                "_hostid",
+                "tophosts",
+                true,
+            ),
+            (
+                "ds.0.override_hostid._reference",
+                "_hostid",
+                "hostnavigator",
+                true,
+            ),
+            ("time_period._reference", "_timeperiod", "scatterplot", true),
+            ("time_period._reference", "_timeperiod", "svggraph", true),
+            ("time_period._reference", "_timeperiod", "graph", true),
+            (
+                "time_period._reference",
+                "_timeperiod",
+                "graphprototype",
+                true,
+            ),
+            // These shapes occurred in existing lab data, but the producers do not
+            // broadcast the requested channel according to their manifests.
+            ("ds.0.itemids.0._reference", "_itemid", "item", false),
+            (
+                "ds.0.override_hostid._reference",
+                "_hostid",
+                "svggraph",
+                false,
+            ),
+        ] {
+            let page = json!({"dashboard_pageid":"1", "widgets":[
+                {"widgetid":"1", "type":"svggraph", "name":"Consumer", "fields":[{"name":field,"type":1,"value":format!("ABCDE.{channel}")}]},
+                {"widgetid":"2", "type":producer, "name":"Source", "fields":[{"name":"reference","type":1,"value":"ABCDE"}]}
+            ]});
+            let mut view = page_view(&page, &WidgetCapabilityRegistry::v8_0());
+            attach_graph_names_for_version(&page, &mut view, &metadata, Some("8.0.0"));
+            let reference = &view.widgets[0]
+                .graph_appearance
+                .as_ref()
+                .unwrap_or_else(|| panic!("graph"))
+                .references[0];
+            assert_eq!(
+                reference.source_kind,
+                if allowed { "widget" } else { "unknown" },
+                "{producer} {field}"
+            );
+            if allowed
+                && (producer == "scatterplot"
+                    || producer == "hostnavigator"
+                    || (channel == "_itemid" && matches!(producer, "svggraph" | "honeycomb")))
+            {
+                let mut old = page_view(&page, &WidgetCapabilityRegistry::v7_4());
+                attach_graph_names_for_version(&page, &mut old, &metadata, Some("7.4.16"));
+                assert_eq!(
+                    old.widgets[0]
+                        .graph_appearance
+                        .as_ref()
+                        .unwrap_or_else(|| panic!("graph"))
+                        .references[0]
+                        .source_kind,
+                    "unknown"
+                );
+            }
+        }
+    }
 }

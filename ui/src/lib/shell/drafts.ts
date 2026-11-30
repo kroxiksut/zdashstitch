@@ -83,6 +83,25 @@ export interface DraftSummary {
   readonly created_dashboards?: ReadonlyArray<CreatedDashboard>;
 }
 
+export interface GraphAppearance {
+  readonly show_header?: boolean | null;
+  readonly colors: readonly string[];
+  readonly legend: boolean | null;
+  readonly legend_columns?: number | null;
+  readonly legend_statistic?: boolean | null;
+  readonly left_axis: boolean | null;
+  readonly right_axis: boolean | null;
+  readonly time_axis: boolean | null;
+  readonly left_min?: string | null;
+  readonly left_max?: string | null;
+  readonly right_min?: string | null;
+  readonly right_max?: string | null;
+  readonly left_units?: string | null;
+  readonly right_units?: string | null;
+  readonly datasets?: ReadonlyArray<{ readonly label: string | null; readonly colors: readonly string[]; readonly host_patterns: readonly string[]; readonly item_patterns: readonly string[]; readonly draw_type: number | null; readonly width?: number | null; readonly fill?: number | null; readonly stacked?: boolean | null; readonly unresolved_items: number; readonly sources?: readonly { readonly host_name: string | null; readonly item_name: string | null; readonly units: string; readonly color?: string | null }[] }>;
+  readonly references?: ReadonlyArray<{ readonly kind: 'time' | 'item' | 'host' | 'other'; readonly target_name: string | null; readonly source_kind?: 'dashboard' | 'widget' | 'unknown' }>;
+}
+
 export interface DraftWidget {
   readonly id: string;
   /** User data; may be empty. */
@@ -97,6 +116,10 @@ export interface DraftWidget {
   readonly editable: boolean;
   /** Server data: the host the widget shows, when it is one known host. */
   readonly host_name?: string;
+  /** Read-only server preview, never a binding or publication proof. */
+  readonly sources?: ReadonlyArray<{ readonly host_name: string | null; readonly item_name: string | null }>;
+  readonly sources_partial?: boolean;
+  readonly graph_appearance?: GraphAppearance;
   readonly unbound_sources?: number;
   readonly blueprint_id?: string;
 }

@@ -439,6 +439,32 @@ describe('server screen logic', () => {
 });
 
 describe('server dashboards store', () => {
+  it('reviews a linked dashboard through a fresh read even outside the current list', async () => {
+    const linkedId = '8010';
+    const reads: Array<[string, string]> = [];
+    const imports: Array<[string, string]> = [];
+    const store = new ServerDashboardsStore(fakeServerClient({
+      preview: async (connectionId, dashboardid) => {
+        reads.push([connectionId, dashboardid]);
+        return { ...preview, dashboardid };
+      },
+      importDashboard: async (connectionId, dashboardid) => {
+        imports.push([connectionId, dashboardid]);
+        return outcome;
+      }
+    }));
+    store.open(CONNECTION);
+    await store.select(row);
+    await store.previewLinkedDashboard(linkedId);
+    expect(store.selectedId).toBe(linkedId);
+    expect(store.selectedRow).toBeNull();
+    expect(store.preview?.dashboardid).toBe(linkedId);
+    expect(reads).toEqual([[CONNECTION, row.dashboardid], [CONNECTION, linkedId]]);
+    expect(imports).toEqual([]);
+    await store.importCopy({ scope: 'dashboard' });
+    expect(imports).toEqual([[CONNECTION, linkedId]]);
+  });
+
   it('lists, selects with a preview and imports one copy at a time', async () => {
     const client = fakeServerClient();
     const store = new ServerDashboardsStore(client);
@@ -573,9 +599,8 @@ describe('server screens', () => {
       'Владелец — другой пользователь · Общая · 2 страницы, 3 виджета',
       'Изменение поддерживается: 2',
       'Изменение не поддерживается: 1',
-      'Скопировать с сервера',
+      'Скопировать или клонировать',
       'Взять страницу',
-      'Клонировать',
       'Заменить узел сети',
       'Появится позже',
       'Открыть копию',
@@ -669,9 +694,22 @@ describe('server screens', () => {
     expect(body).toMatch(new RegExp(`<a class="button-link" href="/server/${CONNECTION}/preview"[^>]*>Preview</a>`));
   });
 
+  it('explains the limited editing indicator and offers cloning for 8.0', () => {
+    const { body } = render(ServerDashboardsScreen, { props: {
+      i18n: ru, store: loadedStore(true), profileName: 'Lab', serverVersion: '8.0.0',
+      modeLabel: { id: 'connection.mode.read_only' }, onimported: () => undefined
+    } });
+    expect(body).toContain('Полное редактирование полей не подтверждено');
+    expect(body).toContain('Скопировать или клонировать');
+    expect(body).toContain(`href="/server/${CONNECTION}/copy"`);
+  });
+
   it('previews a server dashboard read only in the «Structure» view (P2-05E)', () => {
     const store = loadedStore(true);
-    store.preview = { ...preview, existing_copies: row.existing_copies };
+    store.preview = { ...preview, existing_copies: row.existing_copies, pages: preview.pages.map((page, index) => index !== 0 ? page : {
+      ...page, widgets: page.widgets.map((widget, widgetIndex) => widgetIndex !== 0 ? widget : { ...widget,
+        sources: [{ host_name: 'Node A', item_name: 'Memory used' }, { host_name: null, item_name: null }], sources_partial: true })
+    }) };
     const { body } = render(ServerPreviewScreen, { props: { i18n: ru, store, connectionLocalId: CONNECTION, onimported: () => undefined } });
     for (const text of [
       'Панели в Zabbix',
@@ -683,7 +721,13 @@ describe('server screens', () => {
       '1. Overview',
       'Load',
       'Предпросмотр страницы',
-      'Скопировать с сервера',
+      'Скопировать или клонировать',
+      'Расположение и часть оформления виджетов',
+      'Источники: Load',
+      'Node A',
+      'Memory used',
+      'Узел недоступен',
+      'Не все источники удалось связать с узлами',
       'Открыть копию',
       'Страница, которую взять',
       'Взять страницу'
@@ -692,6 +736,7 @@ describe('server screens', () => {
     }
     expect(body).toContain(`href="/server/${CONNECTION}/copy"`);
     expect(body).toContain(`href="/draft/${COPY_ID}/overview"`);
+    expect(body).toContain('Изменение не поддерживается'); // Unknown vendor widget still warns.
     // Read only: no structure or editor actions, not even unavailable ones.
     expect(body).not.toContain('Добавить страницу');
     expect(body).not.toContain('structure-page-actions');

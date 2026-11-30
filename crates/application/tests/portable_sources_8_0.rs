@@ -10,7 +10,7 @@ use secrecy::SecretString;
 use serde_json::{Value, json};
 use zdashstitch_application::{
     clone_mapping::{TargetSlot, TargetSlotId},
-    offline_dashboards::{OfflineDashboard, OfflineDashboardStore},
+    offline_dashboards::{OfflineDashboard, OfflineDashboardStore, UpdateDashboard},
     portable_lld_review::{PortableLldConfirmRequest, PortableLldReviewRequest},
     portable_pattern_review::{PortablePatternConfirmRequest, PortablePatternReviewRequest},
     workcopy::WorkcopyService,
@@ -303,16 +303,34 @@ async fn portable_sources_8_0_recheck_all_confirmed_sources_before_plan() {
         TEMPLATE_UUID,
         "Probe*",
     );
-    let draft = OfflineDashboardStore::new(temp.path().into())
+    let mut draft = OfflineDashboardStore::new(temp.path().into())
         .save_imported(bundle)
         .unwrap_or_else(|error| panic!("saved dashboard: {error}"));
     let service = WorkcopyService::new(temp.path().into());
     confirm_metric(&reader, &service, &draft, 0, "10", "20").await;
     confirm_metric(&reader, &service, &draft, 1, "11", "21").await;
     confirm_patterns(&reader, &service, &draft, ["10", "11"]).await;
+    draft = OfflineDashboardStore::new(temp.path().into())
+        .update(
+            &draft.local_id,
+            UpdateDashboard {
+                expected_revision: draft.revision,
+                name: "Renamed".into(),
+                page_order: vec!["page".into()],
+                append_page_ids: vec![],
+                rotation: None,
+            },
+        )
+        .unwrap_or_else(|error| panic!("edit: {error}"));
     let service = WorkcopyService::new(temp.path().into());
     let evaluate =
         || service.verify_portable_lld_for_plan(&reader, &draft.local_id, draft.revision);
+    fault.store(7, Ordering::Relaxed);
+    assert!(
+        evaluate().await.is_err(),
+        "changed matches must not transfer"
+    );
+    fault.store(0, Ordering::Relaxed);
     let verified = evaluate()
         .await
         .unwrap_or_else(|error| panic!("fresh proof: {error}"));

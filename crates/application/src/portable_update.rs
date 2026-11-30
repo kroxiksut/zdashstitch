@@ -7,7 +7,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use zdashstitch_core::formats::ProjectRoot;
+use zdashstitch_core::formats::{ProjectRoot, Widget};
 use zdashstitch_zabbix::{
     DashboardPublishOutcome, LinkedGraphCompositionPage, LinkedGraphPage,
     MAX_PORTABLE_APPEND_WIDGETS, MAX_PORTABLE_GRAPH_PAGES, PortableGraphChange,
@@ -30,6 +30,50 @@ use crate::{
 
 const MAX_AGE: Duration = Duration::from_secs(15 * 60);
 
+fn target_geometry(page: &Value) -> Option<Vec<[u16; 4]>> {
+    let number = |value: &Value| {
+        value
+            .as_u64()
+            .or_else(|| value.as_str()?.parse().ok())
+            .and_then(|v| u16::try_from(v).ok())
+    };
+    page.get("widgets")?
+        .as_array()?
+        .iter()
+        .map(|widget| {
+            Some([
+                number(&widget["x"])?,
+                number(&widget["y"])?,
+                number(&widget["width"])?,
+                number(&widget["height"])?,
+            ])
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod target_geometry_tests {
+    use super::target_geometry;
+    use serde_json::json;
+
+    #[test]
+    fn rejects_missing_malformed_negative_and_oversized_coordinates() {
+        assert_eq!(
+            target_geometry(&json!({"widgets":[{"x":"1","y":2,"width":"3","height":4}]})),
+            Some(vec![[1, 2, 3, 4]])
+        );
+        for widget in [
+            json!({"x":0,"y":0,"width":3}),
+            json!({"x":"bad","y":0,"width":3,"height":4}),
+            json!({"x":-1,"y":0,"width":3,"height":4}),
+            json!({"x":65536,"y":0,"width":3,"height":4}),
+        ] {
+            assert_eq!(target_geometry(&json!({"widgets":[widget]})), None);
+        }
+        assert_eq!(target_geometry(&json!({})), None);
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PortableUpdateIntent {
@@ -49,6 +93,8 @@ pub enum PortableUpdateIntent {
         pageid: String,
         source_page_id: String,
         widgets: Vec<SelectedWidgetPlacement>,
+        #[serde(default)]
+        auto_place: bool,
     },
     UpdateCreated {
         deployment_id: String,
@@ -63,8 +109,10 @@ pub enum PortableUpdateIntent {
 #[serde(deny_unknown_fields)]
 pub struct SelectedWidgetPlacement {
     widget_id: String,
-    x: u32,
-    y: u32,
+    #[serde(default)]
+    x: Option<u32>,
+    #[serde(default)]
+    y: Option<u32>,
 }
 
 pub struct PortableUpdateRequest {
@@ -161,6 +209,14 @@ impl PortableUpdateRecord {
                     page: index @ 1..=49,
                     page_count: count @ 2..=50,
                 }
+                | PortableUpdateReadback::AddedReferencePage {
+                    page: index @ 1..=49,
+                    page_count: count @ 2..=50,
+                }
+                | PortableUpdateReadback::AddedPatternCardsPage {
+                    page: index @ 0..=49,
+                    page_count: count @ 2..=50,
+                }
                 | PortableUpdateReadback::AddedPageWidgets {
                     page: index @ 1..=49,
                     page_count: count @ 2..=50,
@@ -173,6 +229,10 @@ impl PortableUpdateRecord {
                 PortableUpdateReadback::AddedWidget {
                     page: 0..=49,
                     widget: 0..=4607,
+                }
+                | PortableUpdateReadback::AddedDirectItem {
+                    page: 0..=49,
+                    widget: 0..=255,
                 },
                 None,
             ) => page || dashboard,
@@ -181,6 +241,14 @@ impl PortableUpdateRecord {
                 PortableUpdateReadback::AddedGraphAndItem {
                     page: 0..=49,
                     first_widget: 0..=254,
+                },
+                None,
+            ) => page || dashboard,
+            (
+                "append_widgets",
+                PortableUpdateReadback::AddedPatternCards {
+                    page: 0..=49,
+                    first_widget: 0..=252,
                 },
                 None,
             ) => page || dashboard,
@@ -203,9 +271,12 @@ impl PortableUpdateRecord {
                 PortableUpdateReadback::Exact
                 | PortableUpdateReadback::UpdatedGraph
                 | PortableUpdateReadback::UpdatedGraphAndItemReferences
+                | PortableUpdateReadback::UpdatedGraphAndItemGeometry
                 | PortableUpdateReadback::UpdatedLldItem
                 | PortableUpdateReadback::UpdatedPatternItemName
+                | PortableUpdateReadback::UpdatedPatternExpression
                 | PortableUpdateReadback::UpdatedIndependentRolePairs { page: 0..=1 }
+                | PortableUpdateReadback::ExpandedIndependentRole { page: 0..=1 }
                 | PortableUpdateReadback::UpdatedGraphAndItemsCompositionReferences,
                 Some(id),
             ) => dashboard && is_operation_id(id),
@@ -421,8 +492,11 @@ impl VerifiedPortableUpdatePlan {
                         let show_owner = previous
                             .is_some_and(|previous| previous.hostid != next.hostid)
                             || (previous.is_none()
-                                && self.metadata.readback
-                                    == PortableUpdateReadback::ExpandedMixedHosts);
+                                && matches!(
+                                    self.metadata.readback,
+                                    PortableUpdateReadback::ExpandedMixedHosts
+                                        | PortableUpdateReadback::ExpandedIndependentRole { .. }
+                                ));
                         let display = |row: &zdashstitch_zabbix::ItemDetails| {
                             if show_owner {
                                 row.owner_name
@@ -644,9 +718,10 @@ pub async fn plan_portable_update(
         }
     };
     let mut source_name = source_name;
-    let mut deployment_mapping = None;
+    let mut map_deployment = false;
     let mut scope = None;
-    let (action, dashboardid, deployment_id, change) = match &request.intent {
+    let mut auto_layouts = None;
+    let (action, dashboardid, deployment_id, mut change) = match &request.intent {
         PortableUpdateIntent::AppendPage {
             dashboardid,
             after_pageid,
@@ -690,6 +765,7 @@ pub async fn plan_portable_update(
             pageid,
             source_page_id,
             widgets,
+            auto_place,
         } => {
             let (page_index, page) = choose_page(Some(source_page_id))?;
             if !(1..=MAX_PORTABLE_APPEND_WIDGETS).contains(&widgets.len()) {
@@ -702,10 +778,18 @@ pub async fn plan_portable_update(
                     .iter()
                     .position(|widget| widget.id() == placement.widget_id)
                     .ok_or_else(stale)?;
-                if positions
-                    .insert(index, (placement.x, placement.y))
-                    .is_some()
-                {
+                let coordinates = if *auto_place {
+                    if placement.x.is_some() != placement.y.is_some() {
+                        return Err(stale());
+                    }
+                    (0, 0)
+                } else {
+                    (
+                        placement.x.ok_or_else(stale)?,
+                        placement.y.ok_or_else(stale)?,
+                    )
+                };
+                if positions.insert(index, coordinates).is_some() {
                     return Err(stale());
                 }
             }
@@ -713,6 +797,14 @@ pub async fn plan_portable_update(
                 page_index,
                 widgets: positions.keys().copied().collect(),
             });
+            if *auto_place {
+                auto_layouts = Some(
+                    positions
+                        .keys()
+                        .map(|index| page.widgets[*index].layout().clone())
+                        .collect::<Vec<_>>(),
+                );
+            }
             source_name.clone_from(&page.name);
             (
                 "append_widgets",
@@ -726,9 +818,9 @@ pub async fn plan_portable_update(
         }
         PortableUpdateIntent::UpdateCreated { deployment_id }
         | PortableUpdateIntent::ChangeAccess { deployment_id, .. } => {
-            let mapping =
-                portable_deployment::PlannedDeployment::from_project(&bundle.project, false)
-                    .map_err(CreatePlanError::Workcopy)?;
+            let ProjectRoot::Dashboard(root) = &bundle.project.root else {
+                return Err(stale());
+            };
             let entry = portable_deployment::load(&service.store)
                 .map_err(CreatePlanError::Workcopy)?
                 .into_iter()
@@ -737,7 +829,7 @@ pub async fn plan_portable_update(
             let state = &entry.state;
             if state.project_id != request.local_id
                 || state.source_revision > request.revision
-                || mapping.root_id != state.root_id
+                || root.id != state.root_id
                 || state.connection_id != request.connection_id
                 || state.target_server_version != "8.0.0"
                 || state.server_identity_fingerprint != reader.identity().fingerprint()
@@ -745,63 +837,52 @@ pub async fn plan_portable_update(
                 return Err(stale());
             }
             let linked_pages = &state.dashboard.pages;
-            let same_structure = mapping.pages.len() == linked_pages.len()
-                && mapping
-                    .pages
-                    .iter()
-                    .zip(linked_pages)
-                    .all(|(source, linked)| {
-                        source.page_id == linked.logical_id
-                            && source
-                                .widgets
-                                .iter()
-                                .map(|widget| &widget.widget_id)
-                                .eq(linked.widgets.iter().map(|widget| &widget.logical_id))
-                    });
+            let same_structure = root.pages.len() == linked_pages.len()
+                && root.pages.iter().zip(linked_pages).all(|(source, linked)| {
+                    source.id == linked.logical_id
+                        && source.widgets.iter().map(|widget| widget.id()).eq(linked
+                            .widgets
+                            .iter()
+                            .map(|widget| widget.logical_id.as_str()))
+                });
             let graph_composition = entry.covers_graph_composition();
             let append_mixed_item = !graph_composition
-                && matches!((mapping.pages.as_slice(), linked_pages.as_slice()), ([source], [old])
+                && matches!((root.pages.as_slice(), linked_pages.as_slice()), ([source], [old])
                     if (2..=3).contains(&old.widgets.len())
-                        && source.page_id == old.logical_id
+                        && source.id == old.logical_id
                         && source.widgets.len() == old.widgets.len() + 1
-                        && source.widgets.iter().take(old.widgets.len()).map(|widget| &widget.widget_id)
-                            .eq(old.widgets.iter().map(|widget| &widget.logical_id)));
+                        && source.widgets.iter().take(old.widgets.len()).map(|widget| widget.id())
+                            .eq(old.widgets.iter().map(|widget| widget.logical_id.as_str())));
             let append_mixed_page = !graph_composition
                 && (1..=2).contains(&linked_pages.len())
-                && mapping.pages.len() == linked_pages.len() + 1
-                && mapping.pages.iter().all(|page| page.widgets.len() == 2)
-                && mapping
-                    .pages
-                    .iter()
-                    .zip(linked_pages)
-                    .all(|(source, linked)| {
-                        source.page_id == linked.logical_id
-                            && source
-                                .widgets
-                                .iter()
-                                .map(|widget| &widget.widget_id)
-                                .eq(linked.widgets.iter().map(|widget| &widget.logical_id))
-                    });
+                && root.pages.len() == linked_pages.len() + 1
+                && root.pages.iter().all(|page| page.widgets.len() == 2)
+                && root.pages.iter().zip(linked_pages).all(|(source, linked)| {
+                    source.id == linked.logical_id
+                        && source.widgets.iter().map(|widget| widget.id()).eq(linked
+                            .widgets
+                            .iter()
+                            .map(|widget| widget.logical_id.as_str()))
+                });
             let host_expansion = !graph_composition
                 && matches!(
-                    (mapping.pages.as_slice(), linked_pages.as_slice()),
+                    (root.pages.as_slice(), linked_pages.as_slice()),
                     ([overview, details], [old_overview, old_details])
                         if overview.widgets.len() == 4 && details.widgets.len() == 1
                             && old_overview.widgets.len() == 3 && old_details.widgets.len() == 1
                 )
-                && mapping
-                    .pages
-                    .iter()
-                    .zip(linked_pages)
-                    .all(|(source, linked)| {
-                        source.page_id == linked.logical_id
-                            && source
+                && root.pages.iter().zip(linked_pages).all(|(source, linked)| {
+                    source.id == linked.logical_id
+                        && source
+                            .widgets
+                            .iter()
+                            .take(linked.widgets.len())
+                            .map(|widget| widget.id())
+                            .eq(linked
                                 .widgets
                                 .iter()
-                                .take(linked.widgets.len())
-                                .map(|widget| &widget.widget_id)
-                                .eq(linked.widgets.iter().map(|widget| &widget.logical_id))
-                    });
+                                .map(|widget| widget.logical_id.as_str()))
+                });
             let change = if let PortableUpdateIntent::ChangeAccess { access, .. } = &request.intent
             {
                 if state.source_revision != request.revision || !same_structure {
@@ -818,13 +899,13 @@ pub async fn plan_portable_update(
                 }
             } else if graph_composition || host_expansion || append_mixed_page || append_mixed_item
             {
-                let pages: Vec<_> = mapping
+                let pages: Vec<_> = root
                     .pages
                     .iter()
                     .map(|source| {
                         let linked = linked_pages
                             .iter()
-                            .find(|page| page.logical_id == source.page_id);
+                            .find(|page| page.logical_id == source.id);
                         LinkedGraphCompositionPage {
                             pageid: linked.map(|page| page.dashboard_pageid.clone()),
                             widgetids: source
@@ -834,14 +915,14 @@ pub async fn plan_portable_update(
                                     linked?
                                         .widgets
                                         .iter()
-                                        .find(|deployed| deployed.logical_id == widget.widget_id)
+                                        .find(|deployed| deployed.logical_id == widget.id())
                                         .map(|deployed| deployed.widgetid.clone())
                                 })
                                 .collect(),
                         }
                     })
                     .collect();
-                deployment_mapping = Some(mapping);
+                map_deployment = true;
                 if append_mixed_page {
                     PortableGraphChange::AppendLinkedMixedPage { pages }
                 } else if append_mixed_item {
@@ -889,6 +970,24 @@ pub async fn plan_portable_update(
         .await
         .map_err(|error| CreatePlanError::Read(error.failure()))?
         .ok_or_else(stale)?;
+    if let Some(layouts) = auto_layouts {
+        let PortableGraphChange::AppendWidgets { pageid, placements } = &mut change else {
+            return Err(stale());
+        };
+        let pages = target.raw_api_document()["pages"]
+            .as_array()
+            .ok_or_else(stale)?;
+        let mut matching = pages
+            .iter()
+            .filter(|page| page["dashboard_pageid"] == pageid.as_str());
+        let page = matching.next().ok_or_else(stale)?;
+        if matching.next().is_some() {
+            return Err(stale());
+        }
+        let occupied = target_geometry(page).ok_or_else(stale)?;
+        *placements = crate::portable_lld_review::place_append_widgets(&layouts, &occupied)
+            .map_err(CreatePlanError::Workcopy)?;
+    }
     if deployment_id
         .as_ref()
         .is_some_and(|(_, fingerprint)| fingerprint != target.fingerprint())
@@ -940,16 +1039,28 @@ pub async fn plan_portable_update(
         PortableGraphChange::AppendPage { .. } => scope.as_ref().map(|scope| scope.widgets.len()),
         _ => None,
     };
+    let append_reference_page = append_page_widgets == Some(2)
+        && scope.as_ref().is_some_and(|scope| {
+            source_pages[scope.page_index].widgets.iter().any(|widget| {
+                matches!(widget, Widget::Zabbix { fields, .. } if fields.iter().any(|field| {
+                    field.name == "reference" || field.name.ends_with("._reference")
+                }))
+            })
+        });
     let evidence = service
         .verify_portable_lld_for_selection(reader, &request.local_id, request.revision, scope)
         .await
         .map_err(CreatePlanError::Workcopy)?;
     let documents = if matches!(&change, PortableGraphChange::ChangeAccess(_)) {
         Ok(Vec::new())
-    } else if matches!(&change, PortableGraphChange::AppendWidgets { .. })
-        || append_page_widgets == Some(2)
-    {
-        service.materialize_portable_append_8_0(&evidence)
+    } else if append_reference_page {
+        service
+            .materialize_portable_graph_8_0(&evidence)
+            .map(|document| vec![document])
+    } else if let PortableGraphChange::AppendWidgets { placements, .. } = &change {
+        service.materialize_portable_append_8_0(&evidence, Some(placements))
+    } else if matches!(append_page_widgets, Some(2 | 4)) {
+        service.materialize_portable_append_8_0(&evidence, None)
     } else if matches!(&change, PortableGraphChange::ExpandMixedHosts { .. }) {
         service
             .materialize_portable_host_expansion_8_0(&evidence)
@@ -974,13 +1085,49 @@ pub async fn plan_portable_update(
         service.materialize_portable_graphs_8_0(&evidence)
     }
     .map_err(CreatePlanError::Workcopy)?;
+    let deployment_mapping = map_deployment
+        .then(|| {
+            portable_deployment::PlannedDeployment::from_materialized(
+                &bundle.project,
+                false,
+                documents.iter().map(|document| document.as_document()),
+            )
+        })
+        .transpose()
+        .map_err(CreatePlanError::Workcopy)?;
     let mut graphs = Vec::with_capacity(documents.len());
     for document in documents {
         let name = document.as_document()["name"]
             .as_str()
             .filter(|name| is_valid_dashboard_name(name))
             .ok_or_else(stale)?;
-        let proof = if matches!(&change, PortableGraphChange::ExpandMixedHosts { .. }) {
+        let independent_expansion = matches!(&change, PortableGraphChange::UpdateGraphLabels { pages }
+            if pages.len() == 2 && pages.iter().all(|page| page.widgetids.len() == 2))
+            && document.as_document()["pages"]
+                .as_array()
+                .is_some_and(|pages| {
+                    pages
+                        .iter()
+                        .flat_map(|page| page["widgets"].as_array().into_iter().flatten())
+                        .any(|widget| {
+                            widget["type"] == "svggraph"
+                                && widget["fields"].as_array().is_some_and(|fields| {
+                                    fields.iter().any(|field| field["name"] == "ds.0.itemids.2")
+                                })
+                        })
+                });
+        let proof = if append_reference_page {
+            client
+                .verify_eight_zero_portable_reference_page_append(
+                    document.as_document(),
+                    &request.connection_id,
+                    evidence.draft_fingerprint(),
+                    name,
+                )
+                .await
+        } else if matches!(&change, PortableGraphChange::ExpandMixedHosts { .. })
+            || independent_expansion
+        {
             client
                 .verify_eight_zero_portable_host_expansion(
                     document.as_document(),
@@ -992,6 +1139,17 @@ pub async fn plan_portable_update(
         } else if matches!(&change, PortableGraphChange::AppendLinkedMixedItem { .. }) {
             client
                 .verify_eight_zero_portable_linked_item_append(
+                    document.as_document(),
+                    &request.connection_id,
+                    evidence.draft_fingerprint(),
+                    name,
+                )
+                .await
+        } else if matches!(&change, PortableGraphChange::AppendWidgets { placements, .. } if placements.len() == 1)
+            && document.as_document()["pages"][0]["widgets"][0]["type"] == "item"
+        {
+            client
+                .verify_eight_zero_portable_direct_item_append(
                     document.as_document(),
                     &request.connection_id,
                     evidence.draft_fingerprint(),

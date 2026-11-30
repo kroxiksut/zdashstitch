@@ -239,7 +239,7 @@ export interface NewOfflinePage {
   widgets: Array<
     | { kind: 'graph'; widget_id?: string; layout?: PageLayout; title: string; metrics: PageSeriesChoice[] }
     | { kind: 'item_value'; widget_id?: string; layout?: PageLayout; title: string; metric: PageMetricChoice; hosts: PageHostSelection; expansion: 'single' | 'widget_per_host' }
-    | { kind: 'preserved'; widget_id: string; layout?: PageLayout }
+    | { kind: 'preserved'; widget_id: string; layout?: PageLayout; patterns?: Record<string, string> }
   >;
 }
 

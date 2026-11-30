@@ -89,7 +89,7 @@
     open
     title={{ id: 'publication.action.open_journal' }}
     description={{ id: 'publication.journal.description' }}
-    onclose={() => (store.shown = null)}
+    onclose={() => store.dismissEntry()}
   >
     <dl class="journal-facts">
       <div><dt>{i18n.t('publication.journal.field.operation')}</dt><dd>{resolveText(i18n, intentText(shown.intent))}</dd></div>
@@ -122,7 +122,7 @@
       ]}
     />
     {#snippet actions()}
-      <Button {i18n} label={{ id: 'publication.journal.close' }} onclick={() => (store.shown = null)} />
+      <Button {i18n} label={{ id: 'publication.journal.close' }} onclick={() => store.dismissEntry()} />
     {/snippet}
   </Dialog>
 {/if}

@@ -7,7 +7,7 @@
   import type { ConnectionProfile } from './client';
   import EnableWritesDialog from './EnableWritesDialog.svelte';
   import { authSummary, codeText, stateBadge } from './messages';
-  import { cardActions, type CardAction } from './state';
+  import { cardActions, filterConnectionProfiles, moveConnection, type CardAction } from './state';
   import type { ConnectionsStore } from './store.svelte';
 
   // «Connections» list (P1-02A, mockup 05-01). Profiles carry no secret; the card shows the
@@ -16,7 +16,32 @@
 
   let writesFor = $state<ConnectionProfile | null>(null);
   let writesBusy = $state(false);
+  let search = $state('');
+  let dragged = $state<string | null>(null);
   const list = $derived(store.list);
+  const filteredProfiles = $derived(filterConnectionProfiles(list?.profiles ?? [], search, i18n.locale));
+
+  function move(source: string, target: string, after: boolean): void {
+    if (!list || store.ordering) return;
+    void store.reorder(moveConnection(list.profiles.map((p) => p.local_id), source, target, after));
+  }
+
+  function drop(event: DragEvent, target: string): void {
+    event.preventDefault();
+    const source = dragged;
+    dragged = null;
+    if (!source) return;
+    const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    move(source, target, event.clientY >= bounds.top + bounds.height / 2);
+  }
+
+  function startDrag(event: DragEvent, id: string): void {
+    dragged = id;
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', 'connection');
+    }
+  }
 
   const ACTION_LABEL = {
     connect: { id: 'connection.action.connect' },
@@ -102,13 +127,17 @@
         {/snippet}
       </EmptyState>
     {:else}
+      <label class="connection-search" for="connection-search">{i18n.t('connection.list.search')}
+        <input id="connection-search" type="search" bind:value={search} maxlength="255" placeholder={i18n.t('connection.list.search')} />
+      </label>
+      {#if filteredProfiles.length === 0}<p role="status">{i18n.t('connection.list.search_empty')}</p>{/if}
       <ul class="connection-cards" aria-label={i18n.t('connection.a11y.profiles')}>
-        {#each list.profiles as profile (profile.local_id)}
+        {#each filteredProfiles as profile, index (profile.local_id)}
           {@const busy = store.busy[profile.local_id]}
           {@const connecting = busy === 'connect'}
           {@const badge = stateBadge(profile, connecting, (id) => resolveText(i18n, { id } as LocalizedText))}
           {@const titleId = `connection-${profile.local_id}-title`}
-          <li>
+          <li ondragover={(event) => event.preventDefault()} ondrop={(event) => drop(event, profile.local_id)}>
             <article class="connection-card" class:active={profile.state === 'connected'} aria-labelledby={titleId}>
               <div class="card-head">
                 <h2 id={titleId}>{profile.name}</h2>
@@ -138,6 +167,9 @@
                 <p class="note warning"><Icon name="alert-triangle" /><span>{i18n.t('connection.warning.http')}</span></p>
               {/if}
               <div class="actions card-actions">
+                <button type="button" draggable="true" disabled={store.ordering} ondragstart={(event) => startDrag(event, profile.local_id)} ondragend={() => (dragged = null)} aria-describedby={titleId}>{i18n.t('connection.order.drag')}</button>
+                <button type="button" disabled={store.ordering || index === 0} aria-describedby={titleId} onclick={() => move(profile.local_id, filteredProfiles[index - 1].local_id, false)}>{i18n.t('connection.order.up')}</button>
+                <button type="button" disabled={store.ordering || index === filteredProfiles.length - 1} aria-describedby={titleId} onclick={() => move(profile.local_id, filteredProfiles[index + 1].local_id, true)}>{i18n.t('connection.order.down')}</button>
                 {#each cardActions(profile, connecting) as action (action)}
                   <Button
                     {i18n}
@@ -168,6 +200,8 @@
   .connections {
     max-width: 72rem;
   }
+
+  .connection-search { display: grid; gap: var(--space-2); max-width: 32rem; margin-block: var(--space-4); }
 
   .connection-cards {
     display: grid;

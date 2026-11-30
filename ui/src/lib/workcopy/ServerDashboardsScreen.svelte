@@ -200,7 +200,7 @@
                     <th scope="col">{i18n.t('server.column.access')}</th>
                     <th scope="col" class="numeric">{i18n.t('server.column.pages')}</th>
                     <th scope="col" class="numeric">{i18n.t('server.column.widgets')}</th>
-                    <th scope="col">{i18n.t('server.column.editable')}</th>
+                    <th scope="col">{i18n.t(serverVersion?.startsWith('8.0.') ? 'server.column.editable_8' : 'server.column.editable')}</th>
                     <th scope="col">{i18n.t('server.column.mine')}</th>
                   </tr>
                 </thead>
@@ -277,7 +277,7 @@
                     </p>
                     {#if breakdown.other > 0}
                       <p>
-                        <span>{i18n.t('server.details.not_editable', { count: breakdown.other })}</span>
+                        <span>{i18n.t(serverVersion?.startsWith('8.0.') ? 'server.details.edit_scope_8' : 'server.details.not_editable', { count: breakdown.other })}</span>
                         <span class="muted">{[typeList(i18n, breakdown.otherTypes), i18n.t('server.details.copied_as_is')].join('; ')}</span>
                       </p>
                     {/if}
@@ -311,7 +311,7 @@
                   class="button-link primary"
                   href={serverCopyPath(store.connectionLocalId ?? '')}
                   aria-describedby="server-details-title"
-                >{i18n.t('server.action.copy')}</a>
+                >{i18n.t('server.preview.copy_or_clone')}</a>
                 <Button
                   {i18n}
                   label={{ id: 'startup.action.take_page' }}
@@ -321,7 +321,6 @@
                   onclick={() => void takeSelectedPage()}
                 />
                 <ComingLater {i18n} id="server-details-later">
-                  <Button {i18n} label={{ id: 'server.action.clone' }} disabled />
                   <Button {i18n} label={{ id: 'intent.replace_host' }} disabled />
                 </ComingLater>
               </div>

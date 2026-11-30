@@ -43,6 +43,7 @@ function rejectedAtSignIn(report: CheckReport): boolean {
 export class ConnectionsStore {
   list = $state<ConnectionList | null>(null);
   loadFailure = $state<CommandFailure | null>(null);
+  ordering = $state(false);
   /** Profile IDs with a running connect/test command. */
   busy = $state<Record<string, 'connect' | 'test' | 'other'>>({});
   /** Last check or connect report per profile, for this run of the UI only. */
@@ -70,6 +71,21 @@ export class ConnectionsStore {
       this.loadFailure = null;
     } catch (error) {
       this.loadFailure = failureOf(error);
+    }
+  }
+
+  async reorder(orderedIds: readonly string[]): Promise<void> {
+    if (!this.list || this.ordering) return;
+    const expected = this.list.profiles.map((profile) => profile.local_id);
+    this.ordering = true;
+    try {
+      await this.client.reorder(expected, orderedIds);
+      await this.refresh();
+    } catch (error) {
+      await this.refresh();
+      this.announceFailure(error);
+    } finally {
+      this.ordering = false;
     }
   }
 

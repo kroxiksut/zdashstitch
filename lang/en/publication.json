@@ -1,7 +1,7 @@
 {
   "publication.portable.source_page": {"message":"Source page","placeholders":{}},
-  "publication.portable.source_widgets": {"message":"Graph widgets to add","placeholders":{}},
-  "publication.portable.append_selected": {"message":"Add selected graphs","placeholders":{}},
+  "publication.portable.source_widgets": {"message":"Widgets to add","placeholders":{}},
+  "publication.portable.append_selected": {"message":"Add selected widgets","placeholders":{}},
   "publication.portable.check_link": {"message":"Check on the server","placeholders":{}},
   "publication.portable.current": {"message":"The dashboard matches the saved version.","placeholders":{}},
   "publication.portable.changed": {"message":"The dashboard changed on the server. Import the current version to review it or explicitly create another dashboard.","placeholders":{}},
@@ -30,6 +30,7 @@
   "publication.portable.choose_target": {"message":"Choose a private dashboard","placeholders":{}},
   "publication.portable.select": {"message":"Select","placeholders":{}},
   "publication.portable.target_page": {"message":"Target page","placeholders":{}},
+  "publication.portable.append_auto": {"message":"Find space and review plan","placeholders":{}},
   "publication.portable.location_x": {"message":"Column X","placeholders":{}},
   "publication.portable.location_y": {"message":"Row Y","placeholders":{}},
   "publication.portable.append_page": {"message":"Append the page to the dashboard","placeholders":{}},
@@ -39,6 +40,7 @@
   "publication.portable.created": {"message":"Created from this draft","placeholders":{}},
   "publication.portable.create_item_unverified": {"message":"This Item value configuration cannot be used to create a dashboard on Zabbix 8.0.0.","placeholders":{}},
   "publication.portable.materialization_unsupported": {"message":"Publication of the selected widget configuration is unavailable.","placeholders":{}},
+  "publication.portable.no_layout_space": {"message":"There is insufficient space on the page to place the widgets automatically.","placeholders":{}},
   "publication.portable.rotation_create_unverified": {"message":"Creating a dashboard with these slideshow settings is unverified for this version or dashboard contents.","placeholders":{}},
   "publication.portable.rotation_update_unverified": {"message":"The draft’s slideshow settings differ from the server dashboard. Updating these settings through this tool is unavailable.","placeholders":{}},
   "publication.portable.require_connection": {"message":"To publish, connect to Zabbix 8.0.0 and enable write mode.","placeholders":{}},
@@ -1716,6 +1718,11 @@
     "message": "Reading the server…",
     "placeholders": {}
   },
+  "publication.history.title": { "message": "Publication history", "placeholders": {} },
+  "publication.history.retention": { "message": "Completed operations older than 90 days may be removed when the application starts.", "placeholders": {} },
+  "publication.history.damaged": { "message": "Some journal entries are damaged or unavailable; the history may be incomplete.", "placeholders": {} },
+  "publication.history.empty": { "message": "No completed operations are available.", "placeholders": {} },
+  "publication.history.more": { "message": "Show more", "placeholders": {} },
   "publication.step.unavailable_reason": {
     "message": "Available after the checks pass",
     "placeholders": {}

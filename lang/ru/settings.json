@@ -1,4 +1,9 @@
 {
+  "settings.nav.planned": {"message":"Планируется", "placeholders":{}},
+  "settings.general.help": {"message":"Выберите, что хотите настроить.", "placeholders":{}},
+  "settings.general.appearance_help": {"message":"Язык, тема и оформление приложения.", "placeholders":{}},
+  "settings.general.editor_help": {"message":"Автосохранение и вид редактора.", "placeholders":{}},
+  "settings.general.about_help": {"message":"Версия приложения и лицензии.", "placeholders":{}},
   "settings.title": {
     "message": "Настройки",
     "placeholders": {}

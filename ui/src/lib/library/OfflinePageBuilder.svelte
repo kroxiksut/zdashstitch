@@ -15,6 +15,7 @@
   import PortablePatternReview from './PortablePatternReview.svelte';
   import PortableLldReview from './PortableLldReview.svelte';
   import PortablePublication from '../publication/PortablePublication.svelte';
+  import type { RecoveryStore } from '../publication/store.svelte';
   import type { ActiveConnection, ConnectionProfile } from '../connections/client';
   import RedactionPreview from './RedactionPreview.svelte';
   import SaveAsButton from './SaveAsButton.svelte';
@@ -28,7 +29,7 @@
   import { Dialog, resolveText, type LocalizedText } from '../components';
   import type { LayoutChange } from './editor-geometry';
 
-  let { i18n, initialPage = null, onchanged, clipboard = new PageClipboard(), view = 'edit', dashboardId, active = null, profile = null }: { i18n: I18n; initialPage?: OfflinePage | null; onchanged?: (page: OfflinePage) => void; clipboard?: PageClipboard; view?: 'edit' | 'checks'; dashboardId?: string; active?: ActiveConnection | null; profile?: ConnectionProfile | null } = $props();
+  let { i18n, initialPage = null, onchanged, clipboard = new PageClipboard(), view = 'edit', dashboardId, active = null, profile = null, recovery }: { i18n: I18n; initialPage?: OfflinePage | null; onchanged?: (page: OfflinePage) => void; clipboard?: PageClipboard; view?: 'edit' | 'checks'; dashboardId?: string; active?: ActiveConnection | null; profile?: ConnectionProfile | null; recovery?: RecoveryStore } = $props();
   const client = createCatalogClient(undefined, untrack(() => dashboardId));
   const pagePath = (pageId: string): string => dashboardId ? dashboardPagePath(dashboardId, pageId) : draftPath(pageId, 'structure');
   type EditorCatalog = Omit<CatalogSummary, 'version'> & { version: number | null };
@@ -60,6 +61,7 @@
   let removalDependency = $state(false);
   let removalSelection = $state<string[]>([]);
   let preservedTitles = $state<Record<string, string>>({});
+  let patternError = $state<string | null>(null);
   let saved = $state(false);
   let librarySaved = $state(false);
   let librarySaveFailed = $state(false);
@@ -229,6 +231,19 @@
     if (widget.kind !== 'preserved') return widget.title;
     return preservedTitles[widget.widget_id] ?? widget.widget_id;
   }
+  function changePattern(index: number, field: string, input: HTMLInputElement): void {
+    const widget = widgets[index];
+    if (!canEdit || busy || conflict || widget.kind !== 'preserved' || !widget.patterns) return;
+    const expression = input.value;
+    if (!expression.trim() || [...expression].length > 255 || /\p{Cc}/u.test(expression)) {
+      patternError = `${widget.widget_id}/${field}`;
+      input.value = widget.patterns[field];
+      return;
+    }
+    patternError = null;
+    widget.patterns[field] = expression;
+    commitChange('editor.op.edit_field');
+  }
   function geometry(index: number, layout: FixedLayout, action: 'move' | 'resize'): void {
     if (!canEdit) return;
     widgets = widgets.map((widget, at) => at === index ? { ...widget, layout } : widget);
@@ -254,6 +269,7 @@
     : widget.kind === 'item_value' ? widget.metric.catalog_id === id : true);
 
   function hydrate(page: OfflinePage): void {
+    patternError = null;
     preservedTitles = Object.fromEntries(page.bundle.project.root.widgets
       .filter((widget) => widget.type === 'zabbix')
       .map((widget) => [widget.id, portableWidgetTitle(widget)]));
@@ -612,7 +628,7 @@
     {#if !dashboardId}
       <PortablePatternReview {i18n} draft={opened} enabled={!dirty && !busy} />
       <PortableLldReview {i18n} draft={opened} enabled={!dirty && !busy} />
-      <PortablePublication {i18n} draft={opened} enabled={!dirty && !busy} {active} {profile} />
+      <PortablePublication {i18n} draft={opened} enabled={!dirty && !busy} {active} {profile} {recovery} />
       <SensitivePreview {i18n} kind="page" id={opened.local_id} revision={opened.revision} enabled={!dirty && !busy} onFinding={(location) => { redactionJump = { location, sequence: (redactionJump?.sequence ?? 0) + 1 }; }} />
       <RedactionPreview {i18n} kind="page" id={opened.local_id} revision={opened.revision} enabled={!dirty && !busy} pages={[opened.bundle.project.root]} roles={opened.bundle.project.roles} catalogs={opened.bundle.catalogs} jump={redactionJump} />
       <button type="button" disabled={busy || dirty || exporting} onclick={() => void exportPage()}>{i18n.t('offline_builder.export')}</button>
@@ -775,7 +791,19 @@
       {#if widget.kind === 'graph'}<span> · {i18n.t('offline_builder.graph_rows', { count: graphRowCount(widget.metrics, roles) })}</span>{/if}
       <ul>{#each findings.filter((finding) => finding.widget_ids.includes(widget.widget_id ?? '')) as finding (finding.id)}<li><code>{finding.code}</code> · {resolveText(i18n, finding.message)}</li>{/each}</ul>
       {#if widget.kind === 'item_value' && widget.expansion === 'widget_per_host'}<span>{i18n.t('offline_builder.repeated')}</span>{/if}
-      {#if widget.kind === 'preserved'}<p>{i18n.t('offline_editor.opaque')}</p>{:else}
+      {#if widget.kind === 'preserved'}
+        {#if widget.patterns}
+          <p>{i18n.t('offline_editor.pattern_help')}</p>
+          {#each Object.entries(widget.patterns) as [field, expression] (field)}
+            <label>{i18n.t('offline_editor.pattern_expression', { field })}
+              <input type="text" value={expression} disabled={busy || conflict || !canEdit}
+                onchange={(event) => changePattern(index, field, event.currentTarget)}
+                onkeydown={(event) => { if (event.key === 'Enter' || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's')) event.currentTarget.blur(); }} />
+            </label>
+            {#if patternError === `${widget.widget_id}/${field}`}<p role="alert">{i18n.t('offline_editor.pattern_invalid')}</p>{/if}
+          {/each}
+        {:else}<p>{i18n.t('offline_editor.opaque')}</p>{/if}
+      {:else}
         <button type="button" disabled={busy || conflict} onclick={() => editWidget(index)}>{i18n.t('offline_builder.edit_widget', { widget: titleOf(widget) })}</button>
         <button type="button" disabled={busy || conflict} onclick={() => duplicateWidget(index)}>{i18n.t('common.action.duplicate')}</button>
       {/if}

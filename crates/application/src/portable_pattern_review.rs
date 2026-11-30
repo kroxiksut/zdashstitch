@@ -50,6 +50,8 @@ pub(crate) struct SavedPattern {
     pub(crate) server: String,
     pub(crate) review: PortablePatternReviewRequest,
     pub(crate) fingerprint: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    transferable_fingerprint: Option<String>,
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -79,6 +81,9 @@ fn read_pattern_file(store: &LocalStore) -> Result<PatternFile, WorkcopyError> {
                 || b.fingerprint.len() != 64
                 || !b.server.bytes().all(|c| c.is_ascii_hexdigit())
                 || !b.fingerprint.bytes().all(|c| c.is_ascii_hexdigit())
+                || b.transferable_fingerprint
+                    .as_ref()
+                    .is_some_and(|f| f.len() != 64 || !f.bytes().all(|c| c.is_ascii_hexdigit()))
         })
     {
         return Err(WorkcopyError::new("portable_pattern_review_invalid"));
@@ -114,6 +119,8 @@ pub struct PortablePatternReviewResponse {
     pub visible_matches: Vec<VisiblePatternMatch>,
     /// A review fingerprint is not a plan or permission to publish.
     pub fingerprint: String,
+    #[serde(skip)]
+    transferable_fingerprint: String,
 }
 
 impl WorkcopyService {
@@ -132,7 +139,6 @@ impl WorkcopyService {
             .filter(|b| {
                 b.local_id == local_id
                     && b.server == server
-                    && b.review.revision == request.revision
                     && b.review.page_index == request.page_index
                     && b.review.widget_index == request.widget_index
                     && b.review.field_index == request.field_index
@@ -152,15 +158,14 @@ impl WorkcopyService {
         local_id: &str,
         request: &PortablePatternReopenRequest,
     ) -> Result<(SavedPattern, PortablePatternReviewResponse), WorkcopyError> {
-        let before = self.saved_pattern(reader.identity().fingerprint(), local_id, request)?;
         let current = self
             .reopen_saved_portable_pattern(reader, local_id, request)
             .await?;
         let after = self.saved_pattern(reader.identity().fingerprint(), local_id, request)?;
-        if before != after || before.fingerprint != current.fingerprint {
+        if after.review.revision != request.revision || after.fingerprint != current.fingerprint {
             return Err(WorkcopyError::new("portable_pattern_review_changed"));
         }
-        Ok((before, current))
+        Ok((after, current))
     }
 
     pub(crate) fn portable_pattern_state_matches(&self, expected: &[SavedPattern]) -> bool {
@@ -221,6 +226,7 @@ impl WorkcopyService {
             server: reader.identity().fingerprint().into(),
             review: request.review.clone(),
             fingerprint: current.fingerprint.clone(),
+            transferable_fingerprint: Some(current.transferable_fingerprint.clone()),
         });
         let raw =
             serde_json::to_vec(&file).map_err(|_| WorkcopyError::new("storage_write_failed"))?;
@@ -245,11 +251,57 @@ impl WorkcopyService {
     ) -> Result<PortablePatternReviewResponse, WorkcopyError> {
         let find = || self.saved_pattern(reader.identity().fingerprint(), local_id, request);
         let saved = find()?;
-        let current = self
-            .preview_saved_portable_pattern(reader, local_id, &saved.review)
-            .await?;
-        if current.fingerprint != saved.fingerprint || find()? != saved {
+        if saved.review.revision > request.revision {
             return Err(WorkcopyError::new("portable_pattern_review_changed"));
+        }
+        let mut new_review = saved.review.clone();
+        new_review.revision = request.revision;
+        let current = self
+            .preview_saved_portable_pattern(reader, local_id, &new_review)
+            .await?;
+        if find()? != saved {
+            return Err(WorkcopyError::new("portable_pattern_review_changed"));
+        }
+        if saved.review.revision == request.revision {
+            if current.fingerprint != saved.fingerprint {
+                return Err(WorkcopyError::new("portable_pattern_review_changed"));
+            }
+        } else {
+            if saved.transferable_fingerprint.as_ref() != Some(&current.transferable_fingerprint) {
+                return Err(WorkcopyError::new("portable_pattern_review_changed"));
+            }
+            let _guard = PATTERN_BINDINGS_LOCK
+                .lock()
+                .map_err(|_| WorkcopyError::new("storage_write_failed"))?;
+            let mut file = read_pattern_file(&self.store)?;
+            let positions: Vec<_> = file
+                .bindings
+                .iter()
+                .enumerate()
+                .filter_map(|(i, b)| {
+                    (b.local_id == saved.local_id
+                        && b.server == saved.server
+                        && b.review.page_index == saved.review.page_index
+                        && b.review.widget_index == saved.review.widget_index
+                        && b.review.field_index == saved.review.field_index)
+                        .then_some(i)
+                })
+                .collect();
+            if positions.len() != 1 || file.bindings[positions[0]] != saved {
+                return Err(WorkcopyError::new("portable_pattern_review_changed"));
+            }
+            file.bindings[positions[0]].review = new_review;
+            file.bindings[positions[0]].fingerprint = current.fingerprint.clone();
+            let raw = serde_json::to_vec(&file)
+                .map_err(|_| WorkcopyError::new("storage_write_failed"))?;
+            if raw.len() > MAX_BINDINGS_BYTES {
+                return Err(WorkcopyError::new("storage_limit_reached"));
+            }
+            let dir = self
+                .store
+                .path(BINDINGS_PATH, true)?
+                .ok_or_else(|| WorkcopyError::new("storage_unavailable"))?;
+            write_atomic(&dir, BINDINGS_FILE, &raw)?;
         }
         Ok(current)
     }
@@ -347,10 +399,38 @@ impl WorkcopyService {
             &visible_matches,
         ))
         .map_err(|_| WorkcopyError::new("portable_pattern_review_invalid"))?;
+        let pages = match &bundle.project.root {
+            ProjectRoot::Page(page) => std::slice::from_ref(page),
+            ProjectRoot::Dashboard(dashboard) => dashboard.pages.as_slice(),
+        };
+        let page = pages
+            .get(request.page_index)
+            .ok_or_else(|| WorkcopyError::new("portable_pattern_review_invalid"))?;
+        let widget = page
+            .widgets
+            .get(request.widget_index)
+            .ok_or_else(|| WorkcopyError::new("portable_pattern_review_invalid"))?;
+        let transferable = serde_json::to_vec(&(
+            "portable-pattern-transfer-v1",
+            reader.identity().fingerprint(),
+            reader.capabilities().version.to_string(),
+            request.page_index,
+            request.widget_index,
+            request.field_index,
+            &page.id,
+            widget,
+            &bundle.project.roles,
+            &bundle.catalogs,
+            &request.targets,
+            &preview,
+            &visible_matches,
+        ))
+        .map_err(|_| WorkcopyError::new("portable_pattern_review_invalid"))?;
         Ok(PortablePatternReviewResponse {
             preview,
             visible_matches,
             fingerprint: format!("{:x}", Sha256::digest(encoded)),
+            transferable_fingerprint: format!("{:x}", Sha256::digest(transferable)),
         })
     }
 }

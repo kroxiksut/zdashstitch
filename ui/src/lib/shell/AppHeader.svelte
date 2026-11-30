@@ -2,14 +2,17 @@
   import type { I18n } from '../i18n';
   import { Button, Icon, StatusBadge, resolveText, type LocalizedText } from '../components';
   import { MODE_LABEL, TOP_NAV, type ConnectionMode } from './labels';
-  import { DEFAULT_SETTINGS_SECTION, settingsPath, type TopSection } from './router';
+  import { DEFAULT_SETTINGS_SECTION, settingsPath, type Route, type TopSection } from './router';
+  import NavigationSearch from './NavigationSearch.svelte';
 
   // Connection mode label of the header (P1-01B §1, P1-02E): «Offline», «Read-only · {profile}»
   // or «Read-write · {profile}»; in read-write mode «Return to read-only» is one click away.
-  let { i18n, current, mode, profileName = null, onsetreadonly }: {
+  let { i18n, current, mode, route = { name: 'start' }, canClone = false, profileName = null, onsetreadonly }: {
     i18n: I18n;
     current: TopSection;
     mode: ConnectionMode;
+    route?: Route;
+    canClone?: boolean;
     /** User data: the active connection profile. */
     profileName?: string | null;
     onsetreadonly?: () => void;
@@ -32,6 +35,7 @@
       {/each}
     </ul>
   </nav>
+  <NavigationSearch {i18n} {route} {canClone} />
   <div class="header-end">
     <StatusBadge {i18n} {label} tone={mode === 'read_write' ? 'warning' : 'info'} />
     {#if mode === 'read_write' && onsetreadonly}

@@ -392,12 +392,13 @@ async fn plan_portable_create(
             PlanInvalidReason::DraftChanged,
         ));
     }
-    let planned_deployment = if exact_eight_zero {
-        let mapping = crate::portable_deployment::PlannedDeployment::from_project(
-            &draft.bundle.project,
-            request.create_another,
-        )
-        .map_err(CreatePlanError::Workcopy)?;
+    if exact_eight_zero {
+        let zdashstitch_core::formats::ProjectRoot::Dashboard(root) = &draft.bundle.project.root
+        else {
+            return Err(CreatePlanError::Invalidated(
+                PlanInvalidReason::DraftChanged,
+            ));
+        };
         journal
             .check_portable_create(
                 &create_target_key(
@@ -406,13 +407,11 @@ async fn plan_portable_create(
                     &request.target_name,
                     &request.local_id,
                 ),
-                &mapping,
+                &root.id,
+                request.create_another,
             )
             .map_err(CreatePlanError::Journal)?;
-        Some(mapping)
-    } else {
-        None
-    };
+    }
     let version = reader
         .capabilities()
         .version
@@ -444,6 +443,16 @@ async fn plan_portable_create(
         service.materialize_portable_lld_dashboard(&proof)
     }
     .map_err(CreatePlanError::Workcopy)?;
+    let planned_deployment = exact_eight_zero
+        .then(|| {
+            crate::portable_deployment::PlannedDeployment::from_materialized(
+                &draft.bundle.project,
+                request.create_another,
+                [materialized.as_document()],
+            )
+        })
+        .transpose()
+        .map_err(CreatePlanError::Workcopy)?;
     if !scoped_graph && !matches!(reader.dashboard_create_permission().await, Ok(true)) {
         return Err(CreatePlanError::Invalidated(
             PlanInvalidReason::ConnectionChanged,

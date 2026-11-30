@@ -109,7 +109,7 @@
         {/if}
         {#if store.importing === 'page'}<Progress {i18n} label={{ id: 'copy.progress' }} />{/if}
         <div class="server-preview-actions">
-          <a class="button-link primary" href={serverCopyPath(connectionLocalId)}>{i18n.t('server.action.copy')}</a>
+          <a id="server-clone-entry" class="button-link primary" href={serverCopyPath(connectionLocalId)}>{i18n.t('server.preview.copy_or_clone')}</a>
           {#if existing}
             <a class="button-link" href={draftPath(existing.local_id)}>{i18n.t('server.action.open_copy')}</a>
           {/if}
@@ -129,6 +129,7 @@
             onclick={() => void takeSelectedPage()}
           />
         </div>
+        <p class="muted">{i18n.t('server.preview.clone_help')}</p>
       </div>
 
       <StructureSection {i18n} draft={structure} readonly />

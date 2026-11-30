@@ -15,6 +15,18 @@ import type {
 import { codeText } from './messages';
 
 export const MAX_PROFILE_NAME_CHARS = 128;
+/** Move one visible profile relative to another without dropping hidden profiles. */
+export function moveConnection(ids: readonly string[], source: string, target: string, after: boolean): string[] {
+  if (source === target || !ids.includes(source) || !ids.includes(target)) return [...ids];
+  const result = ids.filter((id) => id !== source);
+  result.splice(result.indexOf(target) + (after ? 1 : 0), 0, source);
+  return result;
+}
+/** Filter locally without changing profile ordering or connection state. */
+export function filterConnectionProfiles<T extends Pick<ConnectionProfile, 'name' | 'endpoint_display'>>(profiles: readonly T[], query: string, locale: string): T[] {
+  const needle = query.trim().toLocaleLowerCase(locale);
+  return profiles.filter((profile) => needle === '' || `${profile.name} ${profile.endpoint_display}`.toLocaleLowerCase(locale).includes(needle));
+}
 /** Zabbix blocks password sign-in for 30 s after five consecutive failures (P1-02C1). */
 export const SIGN_IN_ATTEMPTS = 5;
 export const SIGN_IN_BLOCK_SECONDS = 30;

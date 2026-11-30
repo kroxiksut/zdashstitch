@@ -34,6 +34,8 @@ pub const MAX_HOST_GROUP_SEARCH: usize = 100;
 /// Longest group search text or exact tag component.
 pub const MAX_FILTER_CHARS: usize = 255;
 pub const MAX_SVGGRAPH_PATTERN_MATCHES: usize = 500;
+// Exact 8.0.0 Super admin inventory measured with a 5,001st sentinel row.
+const MAX_COMPLETE_SVGGRAPH_HOSTS: usize = 5_000;
 
 /// One exact `tag=value` host filter. Several entries are ANDed. Duplicate
 /// tag names are refused so Zabbix's AND/OR evaluation cannot weaken AND.
@@ -733,8 +735,13 @@ impl ReadOnlyGateway {
         pattern: &str,
     ) -> Result<HostObjects<HostDetails>> {
         let role = self.require_complete_clone_inventory().await?;
+        let limit = if pattern == "*" {
+            MAX_COMPLETE_SVGGRAPH_HOSTS
+        } else {
+            MAX_SVGGRAPH_PATTERN_MATCHES
+        };
         let hosts = self
-            .svggraph_host_matches_with_count(pattern, MAX_SVGGRAPH_PATTERN_MATCHES, true)
+            .svggraph_host_matches_with_count(pattern, limit, true)
             .await?;
         if self.require_complete_clone_inventory().await? != role {
             return Err(ZabbixError::SnapshotShape(
@@ -754,12 +761,8 @@ impl ReadOnlyGateway {
     ) -> Result<HostObjects<SvgGraphItemMatch>> {
         let role = self.require_complete_clone_inventory().await?;
         if hostids.is_empty()
-            || hostids.len() > MAX_SVGGRAPH_PATTERN_MATCHES
-            || hostids
-                .iter()
-                .collect::<std::collections::BTreeSet<_>>()
-                .len()
-                != hostids.len()
+            || hostids.len() > MAX_COMPLETE_SVGGRAPH_HOSTS
+            || hostids.iter().collect::<HashSet<_>>().len() != hostids.len()
         {
             return Err(ZabbixError::SnapshotShape(
                 "Invalid complete Clone host inventory".to_owned(),
@@ -781,6 +784,17 @@ impl ReadOnlyGateway {
         if self.require_complete_clone_inventory().await? != role {
             return Err(ZabbixError::SnapshotShape(
                 "Clone inventory role changed".to_owned(),
+            ));
+        }
+        if objects
+            .iter()
+            .map(|item| &item.itemid)
+            .collect::<HashSet<_>>()
+            .len()
+            != objects.len()
+        {
+            return Err(ZabbixError::SnapshotShape(
+                "Duplicate item IDs across Clone inventory batches".to_owned(),
             ));
         }
         Ok(HostObjects {
@@ -828,6 +842,18 @@ impl ReadOnlyGateway {
             .take(limit)
             .map(parse_host)
             .collect::<Result<Vec<_>>>()?;
+        if verify_count
+            && objects
+                .iter()
+                .map(|host| &host.hostid)
+                .collect::<HashSet<_>>()
+                .len()
+                != objects.len()
+        {
+            return Err(ZabbixError::SnapshotShape(
+                "Duplicate host IDs in pattern inventory".to_owned(),
+            ));
+        }
         Ok(HostObjects { objects, truncated })
     }
 
@@ -1271,16 +1297,25 @@ fn parse_item(item: &Value, profile: AdapterProfile) -> Result<ItemDetails> {
         }
         _ => None,
     };
+    let hostid = id_field(item, "hostid", "item")?;
     let owner_name = item
         .get("hosts")
         .and_then(Value::as_array)
-        .and_then(|hosts| hosts.first())
-        .and_then(|host| host.get("name"))
-        .and_then(Value::as_str)
-        .map(str::to_owned);
+        .and_then(|hosts| {
+            if hosts.len() != 1
+                || hosts[0].get("hostid").and_then(Value::as_str) != Some(hostid.as_str())
+            {
+                return None;
+            }
+            hosts[0]
+                .get("name")
+                .and_then(Value::as_str)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+        });
     Ok(ItemDetails {
         itemid: id_field(item, "itemid", "item")?,
-        hostid: id_field(item, "hostid", "item")?,
+        hostid,
         key: string_field(item, "key_", "item")?.to_owned(),
         name: string_field(item, "name", "item")?.to_owned(),
         value_type,
@@ -1401,6 +1436,25 @@ mod tests {
 
     fn parse_item_prototype(item: &serde_json::Value) -> crate::Result<ItemPrototypeDetails> {
         super::parse_item_prototype(item, AdapterProfile::V7_4)
+    }
+
+    #[test]
+    fn item_owner_name_requires_one_matching_host() {
+        let mut item = json!({"itemid":"10", "hostid":"20", "key_":"memory", "name":"Memory", "value_type":"3", "flags":"0", "templateid":"0", "hosts":[{"hostid":"20", "name":"Node A"}]});
+        assert_eq!(
+            parse_item(&item).ok().and_then(|item| item.owner_name),
+            Some("Node A".to_owned())
+        );
+        item["hosts"] = json!([{"hostid":"21", "name":"Wrong host"}]);
+        assert_eq!(
+            parse_item(&item).ok().and_then(|item| item.owner_name),
+            None
+        );
+        item["hosts"] = json!([{"hostid":"20", "name":"A"}, {"hostid":"20", "name":"B"}]);
+        assert_eq!(
+            parse_item(&item).ok().and_then(|item| item.owner_name),
+            None
+        );
     }
 
     #[test]

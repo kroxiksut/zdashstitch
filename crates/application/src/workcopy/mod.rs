@@ -67,7 +67,7 @@ pub(crate) use service::{new_workcopy_id, now_ms};
 pub use view::{
     CreatedDashboard, DamagedDraft, DashboardProperties, DraftDetail, DraftFreshness,
     DraftFreshnessState, DraftList, DraftLocalState, DraftOrigin, DraftPage, DraftSource,
-    DraftSummary, DraftWidget, DraftWidgetCounts,
+    DraftSummary, DraftWidget, DraftWidgetCounts, GraphAppearance,
 };
 
 /// Failure of a workcopy use case: a stable code plus safe parameters.

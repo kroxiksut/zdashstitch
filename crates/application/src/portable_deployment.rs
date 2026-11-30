@@ -8,7 +8,7 @@ use serde_json::Value;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use zdashstitch_core::formats::{
     DeployedDashboard, DeployedPage, DeployedWidget, DeploymentFormatV2, DeploymentStateV2,
-    DeploymentStatus, DeploymentStorageScope, Layout, ProjectRoot, TypedProject, Validate,
+    DeploymentStatus, DeploymentStorageScope, ProjectRoot, TypedProject, Validate,
 };
 use zdashstitch_zabbix::{
     ReadBackVerdict, ReadOnlyGateway, VersionedDashboardSnapshot, check_created_dashboard,
@@ -52,50 +52,68 @@ pub(crate) struct PlannedWidget {
 }
 
 impl PlannedDeployment {
-    pub(crate) fn from_project(
+    pub(crate) fn from_materialized<'a>(
         project: &TypedProject,
         create_another: bool,
+        documents: impl IntoIterator<Item = &'a Value>,
     ) -> Result<Self, WorkcopyError> {
         let ProjectRoot::Dashboard(root) = &project.root else {
             return Err(unverified());
         };
         let page = root.pages.first().ok_or_else(unverified)?;
         let widget = page.widgets.first().ok_or_else(unverified)?;
-        if !(1..=zdashstitch_zabbix::MAX_PORTABLE_GRAPH_PAGES).contains(&root.pages.len())
-            || root.pages.iter().any(|page| {
-                !(1..=zdashstitch_zabbix::MAX_PORTABLE_APPEND_WIDGETS).contains(&page.widgets.len())
-            })
-        {
+        let mut physical_pages = Vec::new();
+        for document in documents {
+            physical_pages.extend(document["pages"].as_array().ok_or_else(unverified)?);
+        }
+        if root.pages.len() != physical_pages.len() {
             return Err(unverified());
         }
+        let geometry = |widget: &Value| {
+            Some([
+                widget["x"].as_str()?.parse().ok()?,
+                widget["y"].as_str()?.parse().ok()?,
+                widget["width"].as_str()?.parse().ok()?,
+                widget["height"].as_str()?.parse().ok()?,
+            ])
+        };
         let pages = root
             .pages
             .iter()
-            .map(|page| PlannedPage {
-                page_id: page.id.clone(),
-                widgets: page
+            .zip(physical_pages)
+            .map(|(page, physical)| {
+                let physical_widgets = physical["widgets"].as_array().ok_or_else(unverified)?;
+                if page.widgets.len() != physical_widgets.len() {
+                    return Err(unverified());
+                }
+                let widgets = page
                     .widgets
                     .iter()
-                    .map(|widget| {
-                        let geometry = match *widget.layout() {
-                            Layout::Fixed { x, y, w, h } => [x, y, w, h],
-                            Layout::Auto { w, h } => [0, 0, w, h],
-                        };
-                        PlannedWidget {
+                    .zip(physical_widgets)
+                    .map(|(widget, physical)| {
+                        Ok(PlannedWidget {
                             widget_id: widget.id().to_owned(),
-                            geometry,
-                        }
+                            geometry: geometry(physical).ok_or_else(unverified)?,
+                        })
                     })
-                    .collect(),
+                    .collect::<Result<Vec<_>, WorkcopyError>>()?;
+                Ok(PlannedPage {
+                    page_id: page.id.clone(),
+                    widgets,
+                })
             })
-            .collect();
-        Ok(Self {
+            .collect::<Result<Vec<_>, WorkcopyError>>()?;
+        let mapping = Self {
             root_id: root.id.clone(),
             page_id: page.id.clone(),
             widget_id: widget.id().to_owned(),
             create_another,
             pages,
-        })
+        };
+        mapping
+            .valid_pages()
+            .then_some(mapping)
+            .ok_or_else(unverified)
     }
 
     pub(crate) fn valid_pages(&self) -> bool {
@@ -566,7 +584,10 @@ impl WorkcopyService {
             .await
             .map_err(|_| unverified())?
             .ok_or_else(unverified)?;
-        if update.readback.fingerprint(&snapshot).as_deref() != Some(&entry.expected_fingerprint) {
+        if !update
+            .readback
+            .matches_fingerprint(&snapshot, &entry.expected_fingerprint)
+        {
             return Err(unverified());
         }
         let _lock = WRITE_LOCK

@@ -282,6 +282,8 @@ export class RecoveryStore {
   reconciled = $state<Outcome | null>(null);
   /** The last entry closed without checking. */
   lastClosed = $state<JournalEntry | null>(null);
+  #loadRequest = 0;
+  #entryRequest = 0;
 
   constructor(readonly client: PublicationClient) {}
 
@@ -300,11 +302,14 @@ export class RecoveryStore {
   }
 
   async load(): Promise<void> {
+    const request = ++this.#loadRequest;
     try {
-      this.list = await this.client.journal();
+      const list = await this.client.journal();
+      if (request !== this.#loadRequest) return;
+      this.list = list;
       this.loadFailure = null;
     } catch (error) {
-      this.loadFailure = publicationFailure(error);
+      if (request === this.#loadRequest) this.loadFailure = publicationFailure(error);
     }
   }
 
@@ -351,10 +356,18 @@ export class RecoveryStore {
   }
 
   async show(operationId: string): Promise<void> {
+    const request = ++this.#entryRequest;
+    if (this.commandFailure?.operationId === operationId) this.commandFailure = null;
     try {
-      this.shown = await this.client.entry(operationId);
+      const entry = await this.client.entry(operationId);
+      if (request === this.#entryRequest) this.shown = entry;
     } catch (error) {
-      this.commandFailure = { operationId, failure: publicationFailure(error) };
+      if (request === this.#entryRequest) this.commandFailure = { operationId, failure: publicationFailure(error) };
     }
+  }
+
+  dismissEntry(): void {
+    this.#entryRequest += 1;
+    this.shown = null;
   }
 }

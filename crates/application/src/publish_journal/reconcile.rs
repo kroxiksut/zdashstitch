@@ -98,7 +98,9 @@ pub fn decide_update_reconciliation(
     }
     if let Some(update) = &entry.portable_update {
         if observed.server_version().to_string() == entry.server_version
-            && update.readback.fingerprint(observed).as_deref() == Some(&entry.expected_fingerprint)
+            && update
+                .readback
+                .matches_fingerprint(observed, &entry.expected_fingerprint)
         {
             return UpdateEvidence::ExpectedFound;
         }

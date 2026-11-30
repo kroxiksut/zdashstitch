@@ -68,7 +68,10 @@ export function compositionFindings(page: NewOfflinePage, metrics: Record<string
     const issue = unrecognized.get(id);
     if (issue?.unknown_type) add('unrecognized_widget_type', [id], { id: 'compatibility.unknown_widget_type', params: { widget_type: issue.widget_type } }, []);
     if (issue && issue.unknown_field_count > 0) add('unrecognized_widget_fields', [id], { id: 'offline_editor.check.unrecognized_fields', params: { count: issue.unknown_field_count } }, []);
-    if (widget.kind === 'preserved') { add('opaque_read_only', [id], { id: 'offline_editor.opaque' }, []); continue; }
+    if (widget.kind === 'preserved') {
+      if (!widget.patterns) add('opaque_read_only', [id], { id: 'offline_editor.opaque' }, []);
+      continue;
+    }
     const sources = widget.kind === 'graph' ? widget.metrics : [{ ...widget.metric, hosts: widget.hosts }];
     if (!sources.length) add('widget_incomplete', [id], { id: 'offline_editor.check.incomplete' });
     if (widget.kind === 'graph') {

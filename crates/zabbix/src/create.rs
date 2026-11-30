@@ -1251,6 +1251,7 @@ pub fn dashboard_content_fingerprint(snapshot: &VersionedDashboardSnapshot) -> O
     if graph_8_0::exact_version(snapshot.server_version()) {
         let supported = graph_8_0::graph_and_item_readback(raw)
             .or_else(|| graph_8_0::pattern_graph_and_item_readback(raw))
+            .or_else(|| graph_8_0::pattern_graph_and_cards_readback(raw))
             .or_else(|| graph_8_0::independent_role_pairs_readback(raw))
             .or_else(|| graph_8_0::graph_and_items_composition_readback(raw))
             .unwrap_or_else(|| {

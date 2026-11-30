@@ -11,7 +11,7 @@ use zdashstitch_application::{
     offline_pages::{OfflinePageStore, UpdatePage},
 };
 use zdashstitch_core::formats::{
-    ProjectKind, ProjectRoot, build_typed_package_bytes, read_typed_package_bytes,
+    Layout, ProjectKind, ProjectRoot, Widget, build_typed_package_bytes, read_typed_package_bytes,
 };
 use zdashstitch_zabbix::{canonical_document, is_zabbix_id};
 
@@ -19,6 +19,8 @@ use super::*;
 
 #[path = "lab_p5_04_independent.rs"]
 mod independent;
+#[path = "lab_p5_04_pattern_cards.rs"]
+mod pattern_cards;
 
 #[derive(Deserialize)]
 struct Fixture {
@@ -28,6 +30,7 @@ struct Fixture {
     hosts: [Host; 2],
     replacement_host: Option<Host>,
     pattern: Option<PatternFixture>,
+    pattern_cards: Option<pattern_cards::PatternCardFixture>,
     lld: Option<LldFixture>,
     hidden_user: Option<String>,
     hidden_group: Option<String>,
@@ -40,6 +43,7 @@ struct IndependentRoleFixture {
     role: String,
     label: String,
     item_ids: [String; 3],
+    alternate_ids: Option<[String; 3]>,
     file: String,
 }
 
@@ -48,6 +52,10 @@ struct PatternFixture {
     host_names: [String; 2],
     value: String,
     outside_id: String,
+    new_value: Option<String>,
+    new_outside_id: Option<String>,
+    #[serde(default)]
+    reverse_widgets: bool,
 }
 
 #[derive(Deserialize)]
@@ -84,9 +92,14 @@ struct MixedProxy {
     host_replacements: Option<[String; 4]>,
     detail_replacements: Option<[String; 2]>,
     outside_match: Option<String>,
+    revised_outside_match: Option<String>,
+    previous_selected_match: Option<String>,
+    second_outside_match: Option<String>,
+    revised_second_outside_match: Option<String>,
     lld_origin: Option<(String, String)>,
     alternate_lld: Option<String>,
     independent_replacements: Option<[String; 2]>,
+    independent_expanded_metric: Option<String>,
     sends: AtomicUsize,
     fault: AtomicU8,
     hide_reads: AtomicBool,
@@ -127,6 +140,14 @@ const STALE_ROLE_REPLACEMENT: u8 = 24;
 const HIDDEN_ROLE_PREDECESSOR: u8 = 25;
 const STALE_OLD_LLD_ITEM: u8 = 26;
 const STALE_NEW_LLD_ITEM: u8 = 27;
+const STALE_PREVIOUS_INDEPENDENT_ALTERNATE: u8 = 28;
+const STALE_PREVIOUS_PATTERN_ITEM: u8 = 29;
+const STALE_REVISED_OUTSIDE_MATCH: u8 = 30;
+const FULL_APPEND_TARGET: u8 = 31;
+const INVALID_APPEND_TARGET: u8 = 32;
+const STALE_SECOND_PATTERN: u8 = 33;
+const STALE_REVISED_SECOND_PATTERN: u8 = 34;
+const STALE_REFERENCE_GRAPH: u8 = 35;
 const COMPOSITION_SOURCES: [usize; 6] = [0, 1, 2, 5, 4, 3];
 const SWAPPED_COMPOSITION_SOURCES: [usize; 6] = [0, 1, 2, 3, 4, 5];
 const COMPOSITION_SLOTS: &[&str] = &["slot-0", "slot-1"];
@@ -180,6 +201,25 @@ async fn proxy_rpc(
         }
     }
     match (fault, method) {
+        (FULL_APPEND_TARGET | INVALID_APPEND_TARGET, "dashboard.get")
+            if params["selectPages"] == "extend" =>
+        {
+            if let Some(widget) = reply["result"]
+                .as_array_mut()
+                .and_then(|rows| rows.first_mut())
+                .and_then(|row| row["pages"].as_array_mut())
+                .and_then(|pages| pages.first_mut())
+                .and_then(|page| page["widgets"].as_array_mut())
+                .and_then(|widgets| widgets.first_mut())
+            {
+                if fault == FULL_APPEND_TARGET {
+                    widget["width"] = json!("72");
+                    widget["height"] = json!("64");
+                } else {
+                    widget["width"] = Value::Null;
+                }
+            }
+        }
         (STALE_DASHBOARD, "dashboard.get") if params["selectPages"] == "extend" => {
             if let Some(row) = reply["result"]
                 .as_array_mut()
@@ -195,6 +235,31 @@ async fn proxy_rpc(
         }
         (EDIT_DENIED, "dashboard.get") if params["editable"] == true => {
             reply["result"] = json!([]);
+        }
+        (STALE_REFERENCE_GRAPH, "item.get")
+            if params["itemids"]
+                .as_array()
+                .is_some_and(|ids| ids.len() == 2)
+                && params["output"]
+                    == json!([
+                        "itemid",
+                        "hostid",
+                        "key_",
+                        "value_type",
+                        "units",
+                        "status",
+                        "flags"
+                    ])
+                && params.get("selectDiscoveryData").is_some() =>
+        {
+            let item = reply["result"]
+                .as_array_mut()
+                .expect("two graph sources")
+                .iter_mut()
+                .find(|item| item["itemid"] == proxy.itemids[1])
+                .expect("one monitored graph source");
+            assert_ne!(item["units"], "changed");
+            item["units"] = json!("changed");
         }
         (
             STALE_GRAPH
@@ -295,16 +360,30 @@ async fn proxy_rpc(
                 role["rules"]["actions"] = json!([{"name":"edit_dashboards","status":"0"}]);
             }
         }
-        (STALE_OUTSIDE_MATCH | INCOMPLETE_MATCH_INVENTORY, "item.get")
-            if params["search"]["name_resolved"].is_array() =>
-        {
+        (
+            STALE_OUTSIDE_MATCH
+            | INCOMPLETE_MATCH_INVENTORY
+            | STALE_REVISED_OUTSIDE_MATCH
+            | STALE_PREVIOUS_PATTERN_ITEM
+            | STALE_SECOND_PATTERN
+            | STALE_REVISED_SECOND_PATTERN,
+            "item.get",
+        ) if params["search"]["name_resolved"].is_array() => {
             if let Some(rows) = reply["result"].as_array_mut() {
-                let outside = proxy.outside_match.as_ref().expect("outside match fixture");
+                let target = match fault {
+                    STALE_REVISED_OUTSIDE_MATCH => &proxy.revised_outside_match,
+                    STALE_PREVIOUS_PATTERN_ITEM => &proxy.previous_selected_match,
+                    STALE_SECOND_PATTERN => &proxy.second_outside_match,
+                    STALE_REVISED_SECOND_PATTERN => &proxy.revised_second_outside_match,
+                    _ => &proxy.outside_match,
+                }
+                .as_ref()
+                .expect("pattern match fixture");
                 if fault == INCOMPLETE_MATCH_INVENTORY {
-                    rows.retain(|item| item["itemid"] != outside.as_str());
+                    rows.retain(|item| item["itemid"] != target.as_str());
                 } else if let Some(item) = rows
                     .iter_mut()
-                    .find(|item| item["itemid"] == outside.as_str())
+                    .find(|item| item["itemid"] == target.as_str())
                 {
                     let name = item["name_resolved"].as_str().expect("outside name");
                     item["name_resolved"] = json!(format!("{name} changed"));
@@ -371,6 +450,20 @@ async fn proxy_rpc(
                 }) {
                     item["units"] = json!("changed source units");
                 }
+            }
+        }
+        (STALE_PREVIOUS_INDEPENDENT_ALTERNATE, "item.get")
+            if params["itemids"]
+                .as_array()
+                .is_some_and(|ids| ids.len() == 5)
+                && params.get("selectDiscoveryData").is_some() =>
+        {
+            let previous = proxy
+                .independent_expanded_metric
+                .as_deref()
+                .expect("previous third metric");
+            if let Some(rows) = reply["result"].as_array_mut() {
+                rows.retain(|row| row["itemid"] != previous);
             }
         }
         (HIDDEN_ROLE_PREDECESSOR, "item.get")
@@ -753,6 +846,22 @@ async fn start_fixture() -> RunningFixture {
             .pattern
             .as_ref()
             .map(|pattern| pattern.outside_id.clone()),
+        revised_outside_match: fixture
+            .pattern
+            .as_ref()
+            .and_then(|pattern| pattern.new_outside_id.clone()),
+        previous_selected_match: fixture.hosts[0]
+            .items
+            .get("zds.au.old")
+            .map(|item| item.itemid.clone()),
+        second_outside_match: fixture
+            .pattern_cards
+            .as_ref()
+            .map(|cards| cards.second_outside_id.clone()),
+        revised_second_outside_match: fixture
+            .pattern_cards
+            .as_ref()
+            .and_then(|cards| cards.revised_second_outside_id.clone()),
         lld_origin: fixture
             .lld
             .as_ref()
@@ -767,6 +876,11 @@ async fn start_fixture() -> RunningFixture {
             .independent_roles
             .as_ref()
             .map(|[first, second]| [first.item_ids[2].clone(), second.item_ids[2].clone()]),
+        independent_expanded_metric: fixture
+            .independent_roles
+            .as_ref()
+            .and_then(|[first, _]| first.alternate_ids.as_ref())
+            .map(|ids| ids[2].clone()),
         sends: AtomicUsize::new(0),
         fault: AtomicU8::new(CLEAN),
         hide_reads: AtomicBool::new(false),
@@ -831,11 +945,460 @@ async fn start_fixture() -> RunningFixture {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires an authorized Zabbix 8.0.0 laboratory and dedicated mixed fixtures"]
-async fn lab_p5_04_mixed_append_and_linked_update_http() {
+async fn lab_p5_04_append_auto_uses_selected_target_coordinates() {
     let RunningFixture {
         fixture,
         proxy,
         app,
+        connection,
+        proxy_task,
+    } = start_fixture().await;
+    let original = mixed_draft(&app, &proxy, false).await;
+    let mut bundle = original.bundle;
+    let ProjectRoot::Dashboard(dashboard) = &mut bundle.project.root else {
+        panic!("dashboard")
+    };
+    for widget in &mut dashboard.pages[0].widgets {
+        match widget {
+            Widget::Graph { layout, .. } => *layout = Layout::Auto { w: 18, h: 4 },
+            Widget::ItemValue { layout, .. } => *layout = Layout::Auto { w: 12, h: 4 },
+            _ => panic!("unexpected fixture widget"),
+        }
+    }
+    let draft = OfflineDashboardStore::new(app.storage.path().to_path_buf())
+        .save_imported(bundle)
+        .expect("auto draft");
+    rebind_pair(&app, &draft, &proxy.itemids).await;
+    let root = format!("/api/drafts/{}", draft.local_id);
+    for (index, key) in ["clean", "lost"].into_iter().enumerate() {
+        let panel = &fixture.panels[key];
+        let before = read_dashboard(&app, &connection, &panel.dashboardid).await;
+        let append = |widgets| {
+            json!({"kind":"append_widgets","dashboardid":panel.dashboardid,
+            "pageid":panel.pageids[0],"source_page_id":"page","widgets":widgets})
+        };
+        let prepare = async |intent: Value| {
+            app.call(
+                "POST",
+                &format!("{root}/portable-publication/update-plan"),
+                Some(json!({"connection_id":connection,"revision":draft.revision,"intent":intent})),
+            )
+            .await
+        };
+        let intent =
+            append(json!([{"widget_id":"graph","x":0,"y":4},{"widget_id":"item","x":18,"y":4}]));
+        if index == 0 {
+            for occupied in [
+                append(
+                    json!([{"widget_id":"graph","x":0,"y":0},{"widget_id":"item","x":18,"y":4}]),
+                ),
+                append(json!([{"widget_id":"graph","x":0,"y":4},{"widget_id":"item","x":0,"y":4}])),
+            ] {
+                let (status, _) = prepare(occupied).await;
+                assert_eq!(status, StatusCode::CONFLICT);
+                assert_eq!(proxy.writes(), 0);
+            }
+        }
+        let (status, plan) = prepare(intent.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{plan}");
+        let [graph, item] = proxy.widget_rows(4);
+        proxy.expect_write("dashboard.update", json!({"dashboardid":panel.dashboardid,"pages":[
+            {"dashboard_pageid":panel.pageids[0],"widgets":[{"widgetid":panel.clockids[0]},graph,item]},
+            {"dashboard_pageid":panel.pageids[1]}
+        ]}), index == 1);
+        let report = confirm_plan(&app, &root, &plan, None).await;
+        let state = if index == 1 {
+            "unknown_outcome"
+        } else {
+            "verified"
+        };
+        assert_eq!(report["state"], state, "{report}");
+        check_journal(&app, plan_id(&plan), state, 1);
+        if index == 1 {
+            reconcile(&app, &proxy, plan_id(&plan), index + 1).await;
+        }
+        assert_eq!(proxy.writes(), index + 1);
+        let after = read_dashboard(&app, &connection, &panel.dashboardid).await;
+        assert_append_readback(before, after, proxy.widget_rows(4));
+        assert_eq!(prepare(intent).await.0, StatusCode::CONFLICT);
+    }
+    let persisted = OfflineDashboardStore::new(app.storage.path().to_path_buf())
+        .get(&draft.local_id)
+        .expect("load")
+        .expect("auto draft");
+    let ProjectRoot::Dashboard(dashboard) = &persisted.bundle.project.root else {
+        panic!("dashboard")
+    };
+    assert!(
+        dashboard.pages[0]
+            .widgets
+            .iter()
+            .all(|widget| matches!(widget.layout(), Layout::Auto { .. }))
+    );
+    let _ = app
+        .call(
+            "POST",
+            &format!("/api/connections/{connection}/disconnect"),
+            Some(json!({})),
+        )
+        .await;
+    proxy_task.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires an authorized Zabbix 8.0.0 laboratory and dedicated mixed fixtures"]
+async fn lab_p5_04_append_auto_recomputes_from_fresh_target() {
+    let RunningFixture {
+        fixture,
+        proxy,
+        app,
+        connection,
+        proxy_task,
+    } = start_fixture().await;
+    let original = mixed_draft(&app, &proxy, false).await;
+    let mut bundle = original.bundle;
+    let ProjectRoot::Dashboard(dashboard) = &mut bundle.project.root else {
+        panic!("dashboard")
+    };
+    for widget in &mut dashboard.pages[0].widgets {
+        match widget {
+            Widget::Graph { layout, .. } => *layout = Layout::Auto { w: 18, h: 4 },
+            Widget::ItemValue { layout, .. } => *layout = Layout::Auto { w: 12, h: 4 },
+            _ => panic!("unexpected fixture widget"),
+        }
+    }
+    let draft = OfflineDashboardStore::new(app.storage.path().to_path_buf())
+        .save_imported(bundle)
+        .expect("auto draft");
+    rebind_pair(&app, &draft, &proxy.itemids).await;
+    let root = format!("/api/drafts/{}", draft.local_id);
+    for (index, key) in ["clean", "lost"].into_iter().enumerate() {
+        let panel = &fixture.panels[key];
+        let before = read_dashboard(&app, &connection, &panel.dashboardid).await;
+        let widgets = if index == 0 {
+            json!([{"widget_id":"graph"},{"widget_id":"item"}])
+        } else {
+            json!([{"widget_id":"graph","x":0,"y":0},{"widget_id":"item","x":0,"y":0}])
+        };
+        let intent = json!({"kind":"append_widgets","dashboardid":panel.dashboardid,
+            "pageid":panel.pageids[0],"source_page_id":"page","auto_place":true,
+            "widgets":widgets});
+        let prepare = async || {
+            app.call(
+                "POST",
+                &format!("{root}/portable-publication/update-plan"),
+                Some(json!({"connection_id":connection,"revision":draft.revision,"intent":intent})),
+            )
+            .await
+        };
+        if index == 0 {
+            for fault in [FULL_APPEND_TARGET, INVALID_APPEND_TARGET] {
+                proxy.fault.store(fault, Ordering::SeqCst);
+                let (status, _) = prepare().await;
+                proxy.fault.store(CLEAN, Ordering::SeqCst);
+                assert_ne!(status, StatusCode::OK);
+                assert_eq!(proxy.writes(), 0);
+            }
+            for invalid in [
+                json!({"kind":"append_widgets","dashboardid":panel.dashboardid,"pageid":panel.pageids[0],"source_page_id":"page",
+                    "widgets":[{"widget_id":"graph"},{"widget_id":"item"}]}),
+                json!({"kind":"append_widgets","dashboardid":panel.dashboardid,"pageid":panel.pageids[0],"source_page_id":"page","auto_place":true,
+                    "widgets":[{"widget_id":"graph","x":0},{"widget_id":"item"}]}),
+            ] {
+                let (status, _) = app.call("POST", &format!("{root}/portable-publication/update-plan"),
+                    Some(json!({"connection_id":connection,"revision":draft.revision,"intent":invalid}))).await;
+                assert_eq!(status, StatusCode::CONFLICT);
+                assert_eq!(proxy.writes(), 0);
+            }
+            check_update_faults(
+                &app,
+                &proxy,
+                &root,
+                prepare,
+                &[
+                    STALE_DASHBOARD,
+                    SHARED_TARGET,
+                    EDIT_DENIED,
+                    ROLE_CHANGED,
+                    VERSION_CHANGED,
+                ],
+            )
+            .await;
+        }
+        let (status, plan) = prepare().await;
+        assert_eq!(status, StatusCode::OK, "{plan}");
+        let [mut graph, mut item] = proxy.widget_rows(0);
+        graph["x"] = json!("12");
+        item["x"] = json!("30");
+        proxy.expect_write("dashboard.update", json!({"dashboardid":panel.dashboardid,"pages":[
+            {"dashboard_pageid":panel.pageids[0],"widgets":[{"widgetid":panel.clockids[0]},graph,item]},
+            {"dashboard_pageid":panel.pageids[1]}
+        ]}), index == 1);
+        let report = confirm_plan(&app, &root, &plan, None).await;
+        let state = if index == 1 {
+            "unknown_outcome"
+        } else {
+            "verified"
+        };
+        assert_eq!(report["state"], state, "{report}");
+        check_journal(&app, plan_id(&plan), state, 1);
+        if index == 1 {
+            reconcile(&app, &proxy, plan_id(&plan), index + 1).await;
+        }
+        assert_eq!(proxy.writes(), index + 1);
+        let after = read_dashboard(&app, &connection, &panel.dashboardid).await;
+        assert_append_readback(before, after, [graph, item]);
+    }
+    let _ = app
+        .call(
+            "POST",
+            &format!("/api/connections/{connection}/disconnect"),
+            Some(json!({})),
+        )
+        .await;
+    proxy_task.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires authorized Zabbix 8.0.0 and dedicated mixed fixtures"]
+async fn lab_p5_04_portable_history_http_after_restart() {
+    let RunningFixture {
+        fixture,
+        proxy,
+        mut app,
+        connection,
+        proxy_task,
+    } = start_fixture().await;
+    let mut draft = mixed_draft(&app, &proxy, false).await;
+    let root = format!("/api/drafts/{}", draft.local_id);
+    let title = format!("ZDashstitch history {}", fixture.tag);
+    let widgets = proxy.widget_rows(0);
+    let (status, create) = app.call("POST", &format!("{root}/portable-publication/plan"), Some(json!({
+        "connection_id":connection,"revision":draft.revision,"name":title,"create_another":false,
+    }))).await;
+    assert_eq!(status, StatusCode::OK, "{create}");
+    proxy.expect_write(
+        "dashboard.create",
+        json!({
+            "name":title,"private":"1","display_period":"30","auto_start":"1",
+            "pages":[{"name":"Metrics","display_period":"0","widgets":widgets}],
+        }),
+        false,
+    );
+    assert_eq!(
+        confirm_plan(&app, &root, &create, Some(&title)).await["state"],
+        "verified"
+    );
+
+    let panel = &fixture.panels["clean"];
+    let prepare_update = async |app: &App, root: &str, revision, intent| {
+        let (status, plan) = app
+            .call(
+                "POST",
+                &format!("{root}/portable-publication/update-plan"),
+                Some(json!({"connection_id":connection,"revision":revision,"intent":intent})),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{plan}");
+        plan
+    };
+    let append_widgets = prepare_update(&app, &root, draft.revision, json!({
+        "kind":"append_widgets","dashboardid":panel.dashboardid,"pageid":panel.pageids[0],
+        "source_page_id":"page","widgets":[{"widget_id":"graph","x":0,"y":4},{"widget_id":"item","x":18,"y":4}],
+    })).await;
+    let [graph, item] = proxy.widget_rows(4);
+    proxy.expect_write("dashboard.update", json!({"dashboardid":panel.dashboardid,"pages":[
+        {"dashboard_pageid":panel.pageids[0],"widgets":[{"widgetid":panel.clockids[0]},graph,item]},
+        {"dashboard_pageid":panel.pageids[1]},
+    ]}), false);
+    assert_eq!(
+        confirm_plan(&app, &root, &append_widgets, None).await["state"],
+        "verified"
+    );
+
+    let mut bundle = draft.bundle.clone();
+    let ProjectRoot::Dashboard(source) = bundle.project.root else {
+        panic!("dashboard fixture")
+    };
+    bundle.project.kind = ProjectKind::Page;
+    bundle.project.root = ProjectRoot::Page(source.pages.into_iter().next().expect("source page"));
+    let page = OfflinePageStore::new(app.storage.path().to_path_buf())
+        .save_imported(bundle)
+        .expect("save page fixture");
+    let page_root = format!("/api/drafts/{}", page.local_id);
+    let items = {
+        let service = app.connections.service().expect("connections");
+        service
+            .lock()
+            .await
+            .reader()
+            .expect("reader")
+            .items_by_ids(&proxy.itemids)
+            .await
+            .expect("items")
+    };
+    bind_sources(
+        &app,
+        &page.local_id,
+        page.revision,
+        &proxy.itemids[..2],
+        &items,
+        None,
+    )
+    .await;
+    bind_sources_for(
+        &app,
+        &page.local_id,
+        page.revision,
+        &proxy.itemids[2..],
+        &items,
+        None,
+        (0, 1),
+    )
+    .await;
+    let page_target = &fixture.panels["page"];
+    let before_append = read_dashboard(&app, &connection, &page_target.dashboardid).await;
+    let append_page = prepare_update(
+        &app,
+        &page_root,
+        page.revision,
+        json!({
+            "kind":"append_page","dashboardid":page_target.dashboardid,"after_pageid":page_target.pageids[0],
+        }),
+    )
+    .await;
+    proxy.expect_write(
+        "dashboard.update",
+        append_page_wire(&before_append, 1, "Metrics", &widgets),
+        false,
+    );
+    assert_eq!(
+        confirm_plan(&app, &page_root, &append_page, None).await["state"],
+        "verified"
+    );
+
+    let links_path = format!("{root}/deployments");
+    let (_, linked) = app.call("GET", &links_path, None).await;
+    let dashboardid = linked["deployments"][0]["dashboard"]["dashboardid"]
+        .as_str()
+        .expect("created dashboard");
+    let before_update = read_dashboard(&app, &connection, dashboardid).await;
+    let updated_name = format!("{title} updated");
+    draft = OfflineDashboardStore::new(app.storage.path().to_path_buf())
+        .update(
+            &draft.local_id,
+            UpdateDashboard {
+                expected_revision: draft.revision,
+                name: updated_name.clone(),
+                page_order: vec!["page".into()],
+                append_page_ids: vec![],
+                rotation: None,
+            },
+        )
+        .expect("rename draft");
+    rebind_pair(&app, &draft, &proxy.itemids).await;
+    let update = prepare_update(
+        &app,
+        &root,
+        draft.revision,
+        json!({"kind":"update_created","deployment_id":plan_id(&create)}),
+    )
+    .await;
+    let original = &before_update["pages"][0];
+    let widget_ids: Vec<_> = original["widgets"]
+        .as_array()
+        .expect("widgets")
+        .iter()
+        .map(|widget| json!({"widgetid":widget["widgetid"]}))
+        .collect();
+    proxy.expect_write(
+        "dashboard.update",
+        json!({"dashboardid":dashboardid,"name":updated_name,
+            "pages":[{"dashboard_pageid":original["dashboard_pageid"],"widgets":widget_ids}],
+        }),
+        false,
+    );
+    assert_eq!(
+        confirm_plan(&app, &root, &update, None).await["state"],
+        "verified"
+    );
+    assert_eq!(proxy.writes(), 4);
+    let _ = app
+        .call(
+            "POST",
+            &format!("/api/connections/{connection}/disconnect"),
+            Some(json!({})),
+        )
+        .await;
+
+    app.reopen().await;
+    assert_eq!(
+        app.call("GET", "/api/publication/journal", None).await.0,
+        StatusCode::OK
+    );
+    for (path, source, operations) in [
+        (
+            links_path,
+            draft.local_id,
+            vec![
+                (&update, "update_created"),
+                (&append_widgets, "append_widgets"),
+                (&create, "create_dashboard"),
+            ],
+        ),
+        (
+            format!("{page_root}/deployments"),
+            page.local_id,
+            vec![(&append_page, "append_page")],
+        ),
+    ] {
+        let (status, response) = app.call("GET", &path, None).await;
+        assert_eq!(status, StatusCode::OK, "{response}");
+        assert_eq!(response["recovery"], json!([]));
+        if operations.len() == 1 {
+            assert_eq!(response["deployments"], json!([]));
+        } else {
+            assert_eq!(
+                response["deployments"][0]["last_operation_id"],
+                plan_id(&update)
+            );
+        }
+        let history = &response["history"];
+        assert_eq!(history["damaged"], false);
+        assert!(history["next_cursor"].is_null());
+        let rows = history["items"].as_array().expect("history rows");
+        assert_eq!(rows.len(), operations.len());
+        for (row, (plan, intent)) in rows.iter().zip(operations) {
+            let operation = plan_id(plan);
+            let (status, entry) = app
+                .call(
+                    "GET",
+                    &format!("/api/publication/journal/{operation}"),
+                    None,
+                )
+                .await;
+            assert_eq!(status, StatusCode::OK, "{entry}");
+            assert_eq!(
+                row,
+                &json!({"operation_id":operation,"intent":intent,"state":"verified",
+                    "confirmed_at":entry["confirmed_at"],"target":entry["target"],
+                })
+            );
+            assert_eq!(entry["source"]["local_id"], source);
+            assert_eq!(entry["sends"], 1);
+        }
+    }
+    assert_eq!(proxy.writes(), 4);
+    proxy_task.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires an authorized Zabbix 8.0.0 laboratory and dedicated mixed fixtures"]
+async fn lab_p5_04_mixed_append_and_linked_update_http() {
+    let RunningFixture {
+        fixture,
+        proxy,
+        mut app,
         connection,
         proxy_task,
     } = start_fixture().await;
@@ -888,7 +1451,7 @@ async fn lab_p5_04_mixed_append_and_linked_update_http() {
         };
         if index == 0 {
             for rejected in [
-                append(json!([{"widget_id":"item","x":18,"y":4}])),
+                append(json!([{"widget_id":"item","x":0,"y":0}])),
                 append(json!([{"widget_id":"graph","x":0,"y":4},{"widget_id":"item","x":0,"y":4}])),
                 json!({"kind":"append_page","dashboardid":panel.dashboardid,"source_page_id":"missing-page"}),
             ] {
@@ -921,7 +1484,7 @@ async fn lab_p5_04_mixed_append_and_linked_update_http() {
             check_journal(&app, plan_id(&plan), "reconciled_verified", 1);
         }
         let after = read_dashboard(&app, connection, &panel.dashboardid).await;
-        assert_append_readback(before, after, proxy.widget_rows(4), panel);
+        assert_append_readback(before, after, proxy.widget_rows(4));
         assert_eq!(prepare(intent).await.0, StatusCode::CONFLICT);
         assert_eq!(proxy.writes(), index + 1);
     }
@@ -946,6 +1509,39 @@ async fn lab_p5_04_mixed_append_and_linked_update_http() {
     );
     let report = confirm_plan(&app, &root, &plan, Some(&title)).await;
     assert_eq!(report["state"], "verified", "{report}");
+    let entry_path = format!("/api/publication/journal/{}", plan_id(&plan));
+    let (status, entry) = app.call("GET", &entry_path, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(entry["state"], "verified");
+    assert_eq!(entry["sends"], 1);
+    let (status, stored_draft) = app.call("GET", &root, None).await;
+    assert_eq!(status, StatusCode::OK);
+    app.reopen().await;
+    assert_eq!(
+        app.call("GET", &entry_path, None).await,
+        (StatusCode::OK, entry)
+    );
+    assert_eq!(
+        app.call("GET", &root, None).await,
+        (StatusCode::OK, stored_draft)
+    );
+    let (status, connected) = app
+        .call(
+            "POST",
+            &format!("{prefix}/connect"),
+            Some(json!({"secret":env("ZDS_MIXED_AU_PASSWORD")})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{connected}");
+    assert_eq!(connected["profile"]["mode"], "read_only");
+    let (status, enabled) = app
+        .call(
+            "POST",
+            &format!("{prefix}/enable-writes"),
+            Some(json!({"confirmed":true})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{enabled}");
     let (status, links) = app.call("GET", &format!("{root}/deployments"), None).await;
     assert_eq!(status, StatusCode::OK, "{links}");
     let link = &links["deployments"][0];
@@ -959,11 +1555,15 @@ async fn lab_p5_04_mixed_append_and_linked_update_http() {
     assert_eq!(before["private"], "1");
     assert_eq!(before["users"], json!([]));
     assert_eq!(before["userGroups"], json!([]));
-    let (status, forbidden) = app.call("POST", &update_plan, Some(json!({
+    let (status, access_plan) = app.call("POST", &update_plan, Some(json!({
         "connection_id":connection,"revision":draft.revision,
         "intent":{"kind":"change_access","deployment_id":deployment_id,"access":{"private":false}},
     }))).await;
-    assert_eq!(status, StatusCode::CONFLICT, "{forbidden}");
+    assert_eq!(status, StatusCode::OK, "{access_plan}");
+    assert_eq!(
+        access_plan["plan"]["access_change"]["after"]["private"],
+        false
+    );
     assert_eq!(proxy.writes(), 3);
     for (index, suffix) in ["verified", "recovered"].into_iter().enumerate() {
         let name = format!("{title} {suffix}");
@@ -993,6 +1593,35 @@ async fn lab_p5_04_mixed_append_and_linked_update_http() {
         };
         if index == 0 {
             check_failures(&app, &proxy, &root, prepare).await;
+            let (status, held) = prepare().await;
+            assert_eq!(status, StatusCode::OK, "{held}");
+            proxy.fault.store(STALE_DASHBOARD, Ordering::SeqCst);
+            let conflict = confirm_plan(&app, &root, &held, None).await;
+            assert_eq!(conflict["state"], "conflict");
+            assert_eq!(conflict["sent"], false);
+            assert_eq!(proxy.writes(), 3);
+            let check = format!("{root}/deployments/{deployment_id}/check");
+            let (status, changed) = app.call("GET", &check, None).await;
+            assert_eq!(status, StatusCode::OK, "{changed}");
+            assert_eq!(changed["state"], "changed");
+            assert!(
+                !changed["remote"]["changes"]
+                    .as_array()
+                    .expect("remote changes")
+                    .is_empty()
+            );
+            let import = format!("/api/server/{connection}/dashboards/{dashboardid}/import");
+            let (status, copy) = app
+                .call("POST", &import, Some(json!({"scope":"dashboard"})))
+                .await;
+            assert_eq!(status, StatusCode::CREATED, "{copy}");
+            assert_ne!(copy["local_id"], draft.local_id);
+            assert_eq!(copy["name"], "Other editor changed this panel");
+            assert_eq!(proxy.writes(), 3);
+            proxy.fault.store(CLEAN, Ordering::SeqCst);
+            let (status, checked) = app.call("GET", &check, None).await;
+            assert_eq!(status, StatusCode::OK, "{checked}");
+            assert_eq!(checked["state"], "current");
         }
         let (status, plan) = prepare().await;
         assert_eq!(status, StatusCode::OK, "{plan}");
@@ -1810,7 +2439,7 @@ async fn verify_linked_mixed_item_append(hidden_acl: bool) {
     println!("Linked mixed Item: verified append and acknowledged repeat reconciled without retry");
 }
 
-fn append_page_wire(before: &Value, index: usize, name: &str, widgets: &[Value; 2]) -> Value {
+fn append_page_wire(before: &Value, index: usize, name: &str, widgets: &[Value]) -> Value {
     let mut pages: Vec<_> = before["pages"]
         .as_array()
         .expect("target pages")
@@ -1824,12 +2453,1014 @@ fn append_page_wire(before: &Value, index: usize, name: &str, widgets: &[Value; 
     json!({"dashboardid":before["dashboardid"],"pages":pages})
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires authorized Zabbix 8.0.0 and two populated private targets"]
+async fn lab_p5_04_append_selected_item_http() {
+    verify_selected_item_append(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires authorized Zabbix 8.0.0, separate private targets and inherited LLD instances"]
+async fn lab_p5_04_append_selected_lld_item_http() {
+    verify_selected_item_append(true).await;
+}
+
+async fn verify_selected_item_append(discovered: bool) {
+    let run = start_fixture().await;
+    let app = &run.app;
+    let proxy = &run.proxy;
+    let connection = &run.connection;
+    let (source, itemid, discovered_host) = if discovered {
+        let id = run
+            .fixture
+            .lld
+            .as_ref()
+            .expect("LLD fixture")
+            .chosen_id
+            .clone();
+        let (source, hostid) = mixed_lld_draft(&run, "ZDS selected LLD item", &id).await;
+        (source, id, Some(hostid))
+    } else {
+        (
+            mixed_draft(app, proxy, false).await,
+            proxy.itemids[2].clone(),
+            None,
+        )
+    };
+    let draft = OfflineDashboardStore::new(app.storage.path().to_path_buf())
+        .save_imported(source.bundle)
+        .expect("independent draft without bindings");
+    let root = &format!("/api/drafts/{}", draft.local_id);
+    let prepare = |target: &Panel, y: u32| {
+        let intent = json!({"kind":"append_widgets","dashboardid":target.dashboardid,
+            "pageid":target.pageids[0],"source_page_id":"page","widgets":[{"widget_id":"item","x":0,"y":y}]});
+        async move {
+            app.call(
+                "POST",
+                &format!("{root}/portable-publication/update-plan"),
+                Some(json!({"connection_id":connection,"revision":draft.revision,"intent":intent})),
+            )
+            .await
+        }
+    };
+    let clean = &run.fixture.panels["clean"];
+    assert_eq!(prepare(clean, 6).await.0, StatusCode::CONFLICT);
+    if let Some(hostid) = discovered_host {
+        confirm_mixed_lld_choice(&run, &draft, &hostid, &itemid).await;
+    } else {
+        let items = {
+            let service = app.connections.service().expect("connections");
+            let guard = service.lock().await;
+            guard
+                .reader()
+                .expect("reader")
+                .items_by_ids(&proxy.itemids[2..])
+                .await
+                .expect("only Item source")
+        };
+        bind_sources_for(
+            app,
+            &draft.local_id,
+            draft.revision,
+            &proxy.itemids[2..],
+            &items,
+            None,
+            (0, 1),
+        )
+        .await;
+    }
+    assert_eq!(prepare(clean, 0).await.0, StatusCode::CONFLICT);
+    assert_eq!(proxy.writes(), 0);
+    let faults: &[u8] = if discovered {
+        &[
+            STALE_DASHBOARD,
+            STALE_LLD_INSTANCE,
+            MISSING_LLD_PARENT,
+            EDIT_DENIED,
+        ]
+    } else {
+        &[STALE_DASHBOARD, STALE_ITEM, EDIT_DENIED, ROLE_CHANGED]
+    };
+    check_update_faults(app, proxy, root, || prepare(clean, 6), faults).await;
+    for (index, target) in [clean, &run.fixture.panels["lost"]].into_iter().enumerate() {
+        let before = read_dashboard(app, connection, &target.dashboardid).await;
+        let (status, plan) = prepare(target, 6).await;
+        assert_eq!(status, StatusCode::OK, "{plan}");
+        assert_eq!(
+            plan["plan"]["changes"],
+            json!([
+                {"kind":"add_widget","page":before["pages"][0]["name"],"name":"Item","x":0,"y":6}
+            ])
+        );
+        let mut item = proxy.widget_rows(6)[1].clone();
+        item["x"] = json!("0");
+        item["fields"][0]["value"] = json!(itemid);
+        let widgets = before["pages"][0]["widgets"]
+            .as_array()
+            .expect("existing rows");
+        let lost = index == 1;
+        proxy.expect_write(
+            "dashboard.update",
+            json!({"dashboardid":target.dashboardid,"pages":[
+                {"dashboard_pageid":target.pageids[0],"widgets":[
+                    {"widgetid":widgets[0]["widgetid"]},{"widgetid":widgets[1]["widgetid"]},item
+                ]},
+                {"dashboard_pageid":target.pageids[1]},
+            ]}),
+            lost,
+        );
+        let report = confirm_plan(app, root, &plan, None).await;
+        if lost {
+            assert_eq!(report["state"], "unknown_outcome", "{report}");
+            check_journal(app, plan_id(&plan), "unknown_outcome", 1);
+            assert_eq!(prepare(target, 6).await.0, StatusCode::CONFLICT);
+            reconcile(app, proxy, plan_id(&plan), 2).await;
+            check_journal(app, plan_id(&plan), "reconciled_verified", 1);
+        } else {
+            assert_eq!(report["state"], "verified", "{report}");
+            check_journal(app, plan_id(&plan), "verified", 1);
+        }
+        let after = read_dashboard(app, connection, &target.dashboardid).await;
+        assert_append_readback(before, after, [item]);
+        assert_eq!(proxy.writes(), index + 1);
+    }
+    let (_, links) = app.call("GET", &format!("{root}/deployments"), None).await;
+    assert_eq!(links["deployments"], json!([]));
+    let _ = app
+        .call(
+            "POST",
+            &format!("/api/connections/{connection}/disconnect"),
+            Some(json!({})),
+        )
+        .await;
+    run.proxy_task.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires authorized Zabbix 8.0.0, an isolated Admin owner and a separate ACL witness"]
+async fn lab_p5_05_mixed_pair_privacy_http() {
+    let run = start_fixture().await;
+    let app = &run.app;
+    let proxy = &run.proxy;
+    let connection = &run.connection;
+    let audit = HiddenAclWitness::for_fixture(true, &run.fixture, proxy).expect("ACL witness");
+    let draft = mixed_draft(app, proxy, false).await;
+    let root = &format!("/api/drafts/{}", draft.local_id);
+    let title = format!("ZDS pair privacy {}", run.fixture.tag);
+    let (status, create) = app.call(
+        "POST", &format!("{root}/portable-publication/plan"),
+        Some(json!({"connection_id":connection,"revision":draft.revision,"name":title,"create_another":false})),
+    ).await;
+    assert_eq!(status, StatusCode::OK, "{create}");
+    proxy.expect_write(
+        "dashboard.create",
+        json!({"name":title,"private":"1","display_period":"30","auto_start":"1",
+            "pages":[{"name":"Metrics","display_period":"0","widgets":proxy.widget_rows(0)}]}),
+        false,
+    );
+    assert_eq!(
+        confirm_plan(app, root, &create, Some(&title)).await["state"],
+        "verified"
+    );
+    let deployment = plan_id(&create);
+    let links = &format!("{root}/deployments");
+    let (status, original) = app.call("GET", links, None).await;
+    assert_eq!(status, StatusCode::OK, "{original}");
+    let mapping = &original["deployments"][0]["dashboard"];
+    let id = mapping["dashboardid"].as_str().expect("created dashboard");
+    let before = read_dashboard(app, connection, id).await;
+    audit.attach(id, &title, &before).await;
+    assert_eq!(read_dashboard(app, connection, id).await, before);
+
+    let prepare = |access: Value| async move {
+        app.call(
+            "POST",
+            &format!("{root}/portable-publication/update-plan"),
+            Some(json!({"connection_id":connection,"revision":draft.revision,
+                "intent":{"kind":"change_access","deployment_id":deployment,"access":access}})),
+        )
+        .await
+    };
+    for selection in [
+        json!({"private":false,"owner":run.fixture.userid}),
+        json!({"private":false,"users":[]}),
+        json!({"private":false,"groups":[]}),
+    ] {
+        assert_eq!(prepare(selection).await.0, StatusCode::CONFLICT);
+    }
+    let publish = |plan: &Value| {
+        let request = json!({"handle":plan["handle"],"plan_id":plan_id(plan),
+            "confirmed":true,"acknowledge_public_access":true});
+        async move {
+            app.call(
+                "POST",
+                &format!("{root}/publication/confirm"),
+                Some(request),
+            )
+            .await
+        }
+    };
+    let (status, public) = prepare(json!({"private":false})).await;
+    assert_eq!(status, StatusCode::OK, "{public}");
+    let (status, _) = app
+        .call(
+            "POST",
+            &format!("{root}/publication/confirm"),
+            Some(json!({
+                "handle":public["handle"],"plan_id":plan_id(&public),"confirmed":true,
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(proxy.writes(), 1);
+    let (status, public) = prepare(json!({"private":false})).await;
+    assert_eq!(status, StatusCode::OK, "{public}");
+    assert_eq!(public["plan"]["access_change"]["before"]["private"], true);
+    assert_eq!(public["plan"]["access_change"]["after"]["private"], false);
+    proxy.expect_write(
+        "dashboard.update",
+        json!({"dashboardid":id,"private":"0"}),
+        false,
+    );
+    let (status, published) = publish(&public).await;
+    assert_eq!(status, StatusCode::OK, "{published}");
+    assert_eq!(published["state"], "verified");
+    check_journal(app, plan_id(&public), "verified", 1);
+    let mut shared = before.clone();
+    shared["private"] = json!("0");
+    assert_eq!(read_dashboard(app, connection, id).await, shared);
+    audit.assert_preserved(id, &shared).await;
+
+    let restore = || prepare(json!({"private":true}));
+    check_update_faults(
+        app,
+        proxy,
+        root,
+        restore,
+        &[STALE_DASHBOARD, STALE_ITEM, EDIT_DENIED, ROLE_CHANGED],
+    )
+    .await;
+    let (status, private) = restore().await;
+    assert_eq!(status, StatusCode::OK, "{private}");
+    proxy.expect_write(
+        "dashboard.update",
+        json!({"dashboardid":id,"private":"1"}),
+        true,
+    );
+    let report = confirm_plan(app, root, &private, None).await;
+    assert_eq!(report["state"], "unknown_outcome", "{report}");
+    check_journal(app, plan_id(&private), "unknown_outcome", 1);
+    assert_eq!(restore().await.0, StatusCode::CONFLICT);
+    reconcile(app, proxy, plan_id(&private), 3).await;
+    check_journal(app, plan_id(&private), "reconciled_verified", 1);
+    assert_eq!(read_dashboard(app, connection, id).await, before);
+    audit.assert_preserved(id, &before).await;
+    let (status, updated) = app.call("GET", links, None).await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    let current = &updated["deployments"][0];
+    assert_eq!(current["dashboard"]["pages"], mapping["pages"]);
+    assert_eq!(current["last_operation_id"], plan_id(&private));
+    assert_eq!(proxy.writes(), 3);
+    let _ = app
+        .call(
+            "POST",
+            &format!("/api/connections/{connection}/disconnect"),
+            Some(json!({})),
+        )
+        .await;
+    run.proxy_task.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires an authorized Zabbix 8.0.0 laboratory and two populated private targets"]
+async fn lab_p5_04_append_populated_pair_http() {
+    let run = start_fixture().await;
+    let draft = mixed_draft(&run.app, &run.proxy, false).await;
+    let widgets = run.proxy.widget_rows(0);
+    verify_populated_pair_append(run, draft, widgets, &[STALE_DASHBOARD]).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires authorized Zabbix 8.0.0, populated private targets, and an outside match"]
+async fn lab_p5_04_append_populated_mask_pair_http() {
+    let run = start_fixture().await;
+    let draft = mixed_pattern_draft(&run, "ZDS masked pair append").await;
+    let widgets = mixed_pattern_widgets(&run);
+    verify_populated_pair_append(run, draft, widgets, &[STALE_DASHBOARD, STALE_OUTSIDE_MATCH])
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires authorized Zabbix 8.0.0, populated targets, and two inherited LLD instances"]
+async fn lab_p5_04_append_populated_lld_pair_http() {
+    let run = start_fixture().await;
+    let id = &run.fixture.lld.as_ref().expect("LLD fixture").chosen_id;
+    let (draft, _) = mixed_lld_draft(&run, "ZDS LLD pair append", id).await;
+    let mut widgets = run.proxy.widget_rows(0);
+    widgets[1]["fields"][0]["value"] = json!(id);
+    verify_populated_pair_append(
+        run,
+        draft,
+        widgets,
+        &[STALE_DASHBOARD, STALE_LLD_INSTANCE, MISSING_LLD_PARENT],
+    )
+    .await;
+}
+
+async fn verify_populated_pair_append(
+    run: RunningFixture,
+    draft: OfflineDashboard,
+    original_widgets: [Value; 2],
+    faults: &[u8],
+) {
+    let app = &run.app;
+    let proxy = &run.proxy;
+    let connection = &run.connection;
+    let root = &format!("/api/drafts/{}", draft.local_id);
+    for whole_page in [true, false] {
+        let panel = &run.fixture.panels[if whole_page {
+            "append-page-plain"
+        } else {
+            "append-widgets-plain"
+        }];
+        let before = read_dashboard(app, connection, &panel.dashboardid).await;
+        assert_eq!(before["pages"][0]["widgets"][0]["type"], "svggraph");
+        assert_eq!(before["pages"][0]["widgets"][1]["type"], "item");
+        assert_eq!(before["pages"][1]["widgets"][0]["type"], "clock");
+        let (intent, wire, expected) = if whole_page {
+            let widgets = original_widgets.clone();
+            (
+                json!({"kind":"append_page","dashboardid":panel.dashboardid,
+                    "after_pageid":panel.pageids[0],"source_page_id":"page"}),
+                append_page_wire(&before, 1, "Metrics", &widgets),
+                widgets,
+            )
+        } else {
+            let [first, second] = original_widgets.clone().map(|mut widget| {
+                widget["y"] = json!("6");
+                widget
+            });
+            (
+                json!({"kind":"append_widgets","dashboardid":panel.dashboardid,
+                "pageid":panel.pageids[0],"source_page_id":"page","widgets":[
+                    {"widget_id":"graph","x":0,"y":6},{"widget_id":"item","x":18,"y":6}
+                ]}),
+                json!({"dashboardid":panel.dashboardid,"pages":[
+                    {"dashboard_pageid":panel.pageids[0],"widgets":[
+                        {"widgetid":before["pages"][0]["widgets"][0]["widgetid"]},
+                        {"widgetid":before["pages"][0]["widgets"][1]["widgetid"]},first,second
+                    ]},
+                    {"dashboard_pageid":panel.pageids[1]},
+                ]}),
+                [first, second],
+            )
+        };
+        let plan = async || {
+            app.call(
+                "POST",
+                &format!("{root}/portable-publication/update-plan"),
+                Some(json!({"connection_id":connection,"revision":draft.revision,"intent":intent})),
+            )
+            .await
+        };
+        check_update_faults(app, proxy, root, plan, faults).await;
+        let (status, plan) = plan().await;
+        assert_eq!(status, StatusCode::OK, "{plan}");
+        proxy.expect_write("dashboard.update", wire, !whole_page);
+        let sent = confirm_plan(app, root, &plan, None).await;
+        if whole_page {
+            assert_eq!(sent["state"], "verified", "{sent}");
+            check_journal(app, plan_id(&plan), "verified", 1);
+        } else {
+            assert_eq!(sent["state"], "unknown_outcome", "{sent}");
+            check_journal(app, plan_id(&plan), "unknown_outcome", 1);
+            reconcile(app, proxy, plan_id(&plan), 2).await;
+            check_journal(app, plan_id(&plan), "reconciled_verified", 1);
+        }
+        let after = read_dashboard(app, connection, &panel.dashboardid).await;
+        if whole_page {
+            assert_append_page_readback(&before, &after, 1, "Metrics", &expected);
+        } else {
+            assert_append_readback(before, after, expected);
+        }
+        assert_eq!(proxy.writes(), if whole_page { 1 } else { 2 });
+    }
+    let _ = app
+        .call(
+            "POST",
+            &format!("/api/connections/{connection}/disconnect"),
+            Some(json!({})),
+        )
+        .await;
+    run.proxy_task.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires authorized Zabbix 8.0.0 and separate source and destination dashboards"]
+async fn lab_p5_04_append_page_from_workcopy_http() {
+    verify_append_page_from_workcopy(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires authorized Zabbix 8.0.0 and isolated source and destination with time-period references"]
+async fn lab_p5_04_append_reference_page_from_workcopy_http() {
+    verify_append_page_from_workcopy(true).await;
+}
+
+async fn verify_append_page_from_workcopy(reference_links: bool) {
+    let run = start_fixture().await;
+    let app = &run.app;
+    let proxy = &run.proxy;
+    let connection = &run.connection;
+    let source = &run.fixture.panels["source"];
+    let target = &run.fixture.panels["destination"];
+    assert_ne!(source.dashboardid, target.dashboardid);
+    let source_before = read_dashboard(app, connection, &source.dashboardid).await;
+    let target_before = read_dashboard(app, connection, &target.dashboardid).await;
+    let source_page = &source_before["pages"][1];
+    let name = source_page["name"].as_str().expect("chosen page name");
+    let (status, imported) = app
+        .call(
+            "POST",
+            &format!(
+                "/api/server/{connection}/dashboards/{}/import",
+                source.dashboardid
+            ),
+            Some(json!({"scope":"page","dashboard_pageid":source.pageids[1],"name":name})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{imported}");
+    assert_eq!(imported["kind"], "page");
+    let workcopy = format!(
+        "/api/drafts/{}",
+        imported["local_id"].as_str().expect("workcopy")
+    );
+    let (status, workcopy_before) = app.call("GET", &workcopy, None).await;
+    assert_eq!(status, StatusCode::OK, "{workcopy_before}");
+    let (status, preview) = app
+        .call("GET", &format!("{workcopy}/portable-preview"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["ready"], false, "{preview}");
+    assert_eq!(preview["blocker"], "portable_conversion_binding_required");
+    let (status, _) = app
+        .call(
+            "POST",
+            &format!("{workcopy}/make-portable"),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let items = {
+        let service = app.connections.service().expect("connections");
+        let guard = service.lock().await;
+        let reader = guard.reader().expect("reader");
+        let mut template = None;
+        let mut metrics = Vec::new();
+        let metrics_to_import = [
+            (0, "Graph source", "zds.au.graph"),
+            (2, "Item source", "zds.au.item"),
+        ];
+        for &(index, label, key) in &metrics_to_import[..if reference_links { 1 } else { 2 }] {
+            let (template_uuid, item_uuid) = reader
+                .portable_item_identity(&proxy.itemids[index])
+                .await
+                .expect("item lineage")
+                .expect("inherited ordinary item");
+            if let Some(previous) = template.replace(template_uuid) {
+                assert_eq!(template.as_ref(), Some(&previous));
+            }
+            metrics.push(json!({"uuid":item_uuid,"name":label,"key":key,"value_type":"UNSIGNED"}));
+        }
+        let export = json!({"zabbix_export":{"version":"8.0","templates":[{
+            "uuid":template.expect("template lineage"),"template":"Synthetic transfer metrics","items":metrics,
+        }]}});
+        let catalog = inspect_template_file("transfer.json", export.to_string().as_bytes())
+            .expect("JSON file format")
+            .expect("template metrics");
+        CatalogLibrary::new(app.storage.path().to_path_buf())
+            .save(catalog)
+            .expect("local template catalog");
+        reader
+            .items_by_ids(&proxy.itemids)
+            .await
+            .expect("source items")
+    };
+    let bindings = format!("{workcopy}/portable-bindings");
+    let (status, setup) = app.call("GET", &bindings, None).await;
+    assert_eq!(status, StatusCode::OK, "{setup}");
+    let mut choices = Vec::new();
+    let source_items = &proxy.itemids[..if reference_links { 2 } else { 3 }];
+    for (index, id) in source_items.iter().enumerate() {
+        let row = setup["items"]
+            .as_array()
+            .expect("source evidence")
+            .iter()
+            .find(|row| row["itemid"] == *id)
+            .expect("item entry");
+        let [candidate] = row["candidates"]
+            .as_array()
+            .expect("one catalog match")
+            .as_slice()
+        else {
+            panic!("one exact catalog match");
+        };
+        choices.push(
+            json!({"itemid":id,"catalog":candidate["catalog"],"metric":candidate["metric"],
+            "role":"targets","slot":if index == 1 { "second" } else { "first" }}),
+        );
+    }
+    let (status, converted) = app
+        .call(
+            "POST",
+            &bindings,
+            Some(json!({
+                "revision":setup["revision"],"catalogs":setup["catalogs"],"choices":choices,
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{converted}");
+    assert_eq!(converted["kind"], "page");
+    assert_ne!(converted["local_id"], imported["local_id"]);
+    let root = &format!(
+        "/api/drafts/{}",
+        converted["local_id"].as_str().expect("Page draft")
+    );
+    let (status, detail) = app.call("GET", root, None).await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(detail["storage_kind"], "offline_page");
+    assert_eq!(detail["page"]["bundle"]["project"]["kind"], "page");
+    let revision = detail["page"]["revision"].as_u64().expect("revision");
+    assert_eq!(detail["page"]["bundle"]["project"]["root"]["name"], name);
+
+    let prepare = |anchor: String| async move {
+        app.call(
+            "POST", &format!("{root}/portable-publication/update-plan"),
+            Some(json!({"connection_id":connection,"revision":revision,
+                "intent":{"kind":"append_page","dashboardid":target.dashboardid,"after_pageid":anchor}})),
+        ).await
+    };
+    let selected_target = || prepare(target.pageids[0].clone());
+    assert_eq!(selected_target().await.0, StatusCode::CONFLICT);
+    assert_eq!(proxy.writes(), 0);
+
+    let (status, sources) = app
+        .call(
+            "GET",
+            &format!("{root}/portable-sources?revision={revision}"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{sources}");
+    let sources = sources.as_array().expect("portable source fields");
+    let bindings = if reference_links {
+        vec![
+            (0, "ds.0.itemids.0", 0),
+            (0, "ds.0.itemids.1", 1),
+            (1, "ds.0.itemids.0", 1),
+            (1, "ds.0.itemids.1", 0),
+        ]
+    } else {
+        vec![
+            (0, "ds.0.itemids.0", 0),
+            (0, "ds.0.itemids.1", 1),
+            (1, "itemid.0", 2),
+        ]
+    };
+    assert_eq!(sources.len(), bindings.len());
+    for (widget_index, field, item_index) in bindings {
+        let id = &proxy.itemids[item_index];
+        let entry = sources
+            .iter()
+            .find(|entry| entry["widget_index"] == widget_index && entry["field_name"] == field)
+            .expect("named field");
+        let item = items
+            .iter()
+            .find(|item| item.itemid == *id)
+            .expect("corresponding source");
+        let review = json!({"revision":revision,"page_index":entry["page_index"],
+            "widget_index":entry["widget_index"],"field_index":entry["field_index"],"hostid":item.hostid});
+        let (status, preview) = app
+            .call(
+                "POST",
+                &format!("{root}/portable-lld-review"),
+                Some(review.clone()),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{preview}");
+        let (status, confirmed) = app
+            .call(
+                "POST",
+                &format!("{root}/portable-lld-confirm"),
+                Some(json!({"review":review,"itemid":id,"fingerprint":preview["fingerprint"]})),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{confirmed}");
+    }
+    assert_eq!(
+        prepare(source.pageids[1].clone()).await.0,
+        StatusCode::CONFLICT
+    );
+    let faults = if reference_links {
+        [
+            STALE_DASHBOARD,
+            EDIT_DENIED,
+            STALE_REFERENCE_GRAPH,
+            ROLE_CHANGED,
+        ]
+        .as_slice()
+    } else {
+        [STALE_DASHBOARD, EDIT_DENIED].as_slice()
+    };
+    check_update_faults(app, proxy, root, selected_target, faults).await;
+    let (status, plan) = selected_target().await;
+    assert_eq!(status, StatusCode::OK, "{plan}");
+    assert_eq!(
+        plan["plan"]["changes"][0],
+        json!({"kind":"add_page","name":name,"number":2})
+    );
+    let mut widgets = source_page["widgets"]
+        .as_array()
+        .expect("source widgets")
+        .clone();
+    for widget in &mut widgets {
+        widget
+            .as_object_mut()
+            .expect("widget")
+            .remove("widgetid")
+            .expect("source ID");
+    }
+    if reference_links {
+        let changes = plan["plan"]["changes"].as_array().expect("plan changes");
+        assert!(
+            changes.iter().any(|change| change["kind"] == "field"
+                && change["name"] == "reference"
+                && change["before"] == "ABCDE"
+                && change["after"] == "ZAAAA"),
+            "{plan}"
+        );
+        assert!(
+            changes.iter().any(|change| change["kind"] == "field"
+                && change["name"] == "time_period._reference"
+                && change["before"] == "ABCDE._timeperiod"
+                && change["after"] == "ZAAAA._timeperiod"),
+            "{plan}"
+        );
+        for widget in &mut widgets {
+            for field in widget["fields"].as_array_mut().expect("fields") {
+                match field["name"].as_str() {
+                    Some("reference") => field["value"] = json!("ZAAAA"),
+                    Some("time_period._reference") => field["value"] = json!("ZAAAA._timeperiod"),
+                    _ => {}
+                }
+            }
+        }
+    }
+    proxy.expect_write(
+        "dashboard.update",
+        append_page_wire(&target_before, 1, name, &widgets),
+        true,
+    );
+    let report = confirm_plan(app, root, &plan, None).await;
+    assert_eq!(report["state"], "unknown_outcome", "{report}");
+    check_journal(app, plan_id(&plan), "unknown_outcome", 1);
+    assert_eq!(selected_target().await.0, StatusCode::CONFLICT);
+    reconcile(app, proxy, plan_id(&plan), 1).await;
+    check_journal(app, plan_id(&plan), "reconciled_verified", 1);
+    let target_after = read_dashboard(app, connection, &target.dashboardid).await;
+    assert_append_page_readback(&target_before, &target_after, 1, name, &widgets);
+    assert_eq!(
+        read_dashboard(app, connection, &source.dashboardid).await,
+        source_before
+    );
+    assert_eq!(
+        app.call("GET", &workcopy, None).await,
+        (StatusCode::OK, workcopy_before)
+    );
+    assert_eq!(proxy.writes(), 1);
+    if reference_links {
+        let (status, repeat) = selected_target().await;
+        assert_eq!(status, StatusCode::OK, "{repeat}");
+        assert_eq!(repeat["plan"]["repeats_append"], true, "{repeat}");
+        let repeat_confirmation = |plan: Value, acknowledge| async move {
+            app.call(
+                "POST",
+                &format!("{root}/publication/confirm"),
+                Some(
+                    json!({"handle":plan["handle"],"plan_id":plan_id(&plan),"confirmed":true,
+                    "acknowledge_repeat_append":acknowledge}),
+                ),
+            )
+            .await
+        };
+        assert_eq!(
+            repeat_confirmation(repeat, false).await.0,
+            StatusCode::CONFLICT
+        );
+        let (status, repeat) = selected_target().await;
+        assert_eq!(status, StatusCode::OK, "{repeat}");
+        for widget in &mut widgets {
+            for field in widget["fields"].as_array_mut().expect("fields") {
+                match field["name"].as_str() {
+                    Some("reference") => field["value"] = json!("ZAAAB"),
+                    Some("time_period._reference") => field["value"] = json!("ZAAAB._timeperiod"),
+                    _ => {}
+                }
+            }
+        }
+        proxy.expect_write(
+            "dashboard.update",
+            append_page_wire(&target_after, 1, name, &widgets),
+            false,
+        );
+        let (status, report) = repeat_confirmation(repeat.clone(), true).await;
+        assert_eq!(status, StatusCode::OK, "{report}");
+        assert_eq!(report["state"], "verified", "{report}");
+        check_journal(app, plan_id(&repeat), "verified", 1);
+        let final_target = read_dashboard(app, connection, &target.dashboardid).await;
+        assert_append_page_readback(&target_after, &final_target, 1, name, &widgets);
+        assert_eq!(proxy.writes(), 2);
+    }
+    let _ = app
+        .call(
+            "POST",
+            &format!("/api/connections/{connection}/disconnect"),
+            Some(json!({})),
+        )
+        .await;
+    run.proxy_task.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires authorized Zabbix 8.0.0 and an Admin with isolated ordinary Graph sources"]
+async fn lab_p5_04_linked_pair_geometry_http() {
+    let run = start_fixture().await;
+    let app = &run.app;
+    let proxy = &run.proxy;
+    let connection = &run.connection;
+    let storage = OfflineDashboardStore::new(app.storage.path().to_path_buf());
+    let draft = mixed_draft(app, proxy, false).await;
+    let root = &format!("/api/drafts/{}", draft.local_id);
+    let title = format!("ZDS linked pair geometry {}", run.fixture.tag);
+    let (status, create) = app
+        .call(
+            "POST",
+            &format!("{root}/portable-publication/plan"),
+            Some(json!({"connection_id":connection,"revision":draft.revision,
+                "name":title,"create_another":false})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{create}");
+    proxy.expect_write(
+        "dashboard.create",
+        json!({"name":title,"private":"1","display_period":"30","auto_start":"1",
+            "pages":[{"name":"Metrics","display_period":"0","widgets":proxy.widget_rows(0)}]}),
+        false,
+    );
+    assert_eq!(
+        confirm_plan(app, root, &create, Some(&title)).await["state"],
+        "verified"
+    );
+    let deployment = plan_id(&create);
+    let links = &format!("{root}/deployments");
+    let (status, original) = app.call("GET", links, None).await;
+    assert_eq!(status, StatusCode::OK, "{original}");
+    let mapping = &original["deployments"][0]["dashboard"];
+    let dashboardid = mapping["dashboardid"].as_str().expect("server target");
+    let mut fingerprint = mapping["fingerprint"].clone();
+    let mut expected = read_dashboard(app, connection, dashboardid).await;
+    let mut draft = storage
+        .update(
+            &draft.local_id,
+            UpdateDashboard {
+                expected_revision: draft.revision,
+                name: title,
+                page_order: vec!["page".to_owned()],
+                append_page_ids: Vec::new(),
+                rotation: None,
+            },
+        )
+        .expect("align local dashboard name");
+    let mut geometry = [[0, 0, 18, 4], [18, 0, 12, 4]];
+    let labels_before = ["Metrics", "Graph", "Item"];
+    let (status, rejected) =
+        edit_pair_geometry(app, &draft, [[0, 0, 20, 4], geometry[1]], labels_before).await;
+    assert!(!status.is_success(), "{rejected}");
+    assert_eq!(
+        storage.get(&draft.local_id).expect("stored draft"),
+        Some(draft.clone())
+    );
+    assert_eq!(proxy.writes(), 1);
+    assert_eq!(read_dashboard(app, connection, dashboardid).await, expected);
+    let items = {
+        let service = app.connections.service().expect("connections");
+        let guard = service.lock().await;
+        guard
+            .reader()
+            .expect("reader")
+            .items_by_ids(&proxy.itemids)
+            .await
+            .expect("source rows")
+    };
+    for (step, (index, after)) in [(0, [2, 6, 20, 5]), (1, [30, 6, 12, 4]), (0, [3, 12, 22, 5])]
+        .into_iter()
+        .enumerate()
+    {
+        let changed_title = (step == 2).then(|| {
+            format!(
+                "{} arranged",
+                expected["name"].as_str().expect("current title")
+            )
+        });
+        let labels = if let Some(title) = &changed_title {
+            draft = storage
+                .update(
+                    &draft.local_id,
+                    UpdateDashboard {
+                        expected_revision: draft.revision,
+                        name: title.clone(),
+                        page_order: vec!["page".to_owned()],
+                        append_page_ids: Vec::new(),
+                        rotation: None,
+                    },
+                )
+                .expect("edit linked draft name");
+            ["Arranged metrics", "Moved Graph", "Item"]
+        } else {
+            labels_before
+        };
+        let before = geometry[index];
+        geometry[index] = after;
+        let (status, saved) = edit_pair_geometry(app, &draft, geometry, labels).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        draft = storage
+            .get(&draft.local_id)
+            .expect("draft file")
+            .expect("updated draft");
+        bind_sources(
+            app,
+            &draft.local_id,
+            draft.revision,
+            &proxy.itemids[..2],
+            &items,
+            None,
+        )
+        .await;
+        bind_sources_for(
+            app,
+            &draft.local_id,
+            draft.revision,
+            &proxy.itemids[2..],
+            &items,
+            None,
+            (0, 1),
+        )
+        .await;
+        let prepare = || async {
+            app.call(
+                "POST",
+                &format!("{root}/portable-publication/update-plan"),
+                Some(json!({"connection_id":connection,"revision":draft.revision,
+                    "intent":{"kind":"update_created","deployment_id":deployment}})),
+            )
+            .await
+        };
+        if step != 1 {
+            check_update_faults(
+                app,
+                proxy,
+                root,
+                prepare,
+                &[STALE_DASHBOARD, EDIT_DENIED, ROLE_CHANGED],
+            )
+            .await;
+        }
+        let (status, plan) = prepare().await;
+        assert_eq!(status, StatusCode::OK, "{plan}");
+        let mut differences = Vec::new();
+        let mut wire = json!({"dashboardid":dashboardid});
+        if let Some(title) = &changed_title {
+            differences.extend([
+                json!({"kind":"name","object":"dashboard","before":expected["name"],"after":title}),
+                json!({"kind":"name","object":"page","before":expected["pages"][0]["name"],"after":labels[0]}),
+                json!({"kind":"name","object":"widget","before":expected["pages"][0]["widgets"][index]["name"],"after":labels[index+1]}),
+            ]);
+            wire["name"] = json!(title);
+            expected["name"] = json!(title);
+        }
+        differences.push(
+            json!({"kind":"geometry","page":labels[0],"widget":labels[index+1],
+            "before":before,"after":after}),
+        );
+        assert_eq!(plan["plan"]["changes"], json!(differences));
+        let page = &mut expected["pages"][0];
+        let pageid = page["dashboard_pageid"].clone();
+        let widgets = page["widgets"].as_array_mut().expect("widgets");
+        let mut patches: Vec<_> = widgets
+            .iter()
+            .map(|widget| json!({"widgetid":widget["widgetid"]}))
+            .collect();
+        for (axis, key) in ["x", "y", "width", "height"].into_iter().enumerate() {
+            if before[axis] != after[axis] {
+                let coordinate = json!(after[axis].to_string());
+                patches[index][key] = coordinate.clone();
+                widgets[index][key] = coordinate;
+            }
+        }
+        if changed_title.is_some() {
+            patches[index]["name"] = json!(labels[index + 1]);
+            widgets[index]["name"] = patches[index]["name"].clone();
+        }
+        let mut patch = json!({"dashboard_pageid":pageid,"widgets":patches});
+        if changed_title.is_some() {
+            patch["name"] = json!(labels[0]);
+            page["name"] = patch["name"].clone();
+        }
+        wire["pages"] = json!([patch]);
+        let lost = step == 1;
+        proxy.expect_write("dashboard.update", wire, lost);
+        let result = confirm_plan(app, root, &plan, None).await;
+        if lost {
+            assert_eq!(result["state"], "unknown_outcome", "{result}");
+            check_journal(app, plan_id(&plan), "unknown_outcome", 1);
+            reconcile(app, proxy, plan_id(&plan), 3).await;
+            check_journal(app, plan_id(&plan), "reconciled_verified", 1);
+        } else {
+            assert_eq!(result["state"], "verified", "{result}");
+            check_journal(app, plan_id(&plan), "verified", 1);
+        }
+        assert_eq!(proxy.writes(), step + 2);
+        assert_eq!(read_dashboard(app, connection, dashboardid).await, expected);
+        let (status, updated) = app.call("GET", links, None).await;
+        assert_eq!(status, StatusCode::OK, "{updated}");
+        let updated_mapping = &updated["deployments"][0]["dashboard"];
+        for key in ["dashboardid", "logical_id", "pages"] {
+            assert_eq!(updated_mapping[key], mapping[key]);
+        }
+        assert_ne!(updated_mapping["fingerprint"], fingerprint);
+        fingerprint = updated_mapping["fingerprint"].clone();
+        assert_eq!(
+            updated["deployments"][0]["last_operation_id"],
+            plan_id(&plan)
+        );
+        assert_eq!(updated["deployments"][0]["source_revision"], draft.revision);
+    }
+    let _ = app
+        .call(
+            "POST",
+            &format!("/api/connections/{connection}/disconnect"),
+            Some(json!({})),
+        )
+        .await;
+    run.proxy_task.abort();
+}
+
+async fn edit_pair_geometry(
+    app: &App,
+    draft: &OfflineDashboard,
+    [graph, item]: [[u32; 4]; 2],
+    [page, graph_name, item_name]: [&str; 3],
+) -> (StatusCode, Value) {
+    let path = format!(
+        "/api/library/offline-dashboards/{}/pages/page",
+        draft.local_id
+    );
+    let (status, lease) = app
+        .call(
+            "POST",
+            &format!("{path}/edit-session"),
+            Some(json!({"take_over":false})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{lease}");
+    let token = lease["token"].as_str().expect("editor lease");
+    let layout = |[x, y, w, h]: [u32; 4]| json!({"mode":"fixed","x":x,"y":y,"w":w,"h":h});
+    let host = |slot| json!({"role":"targets","selection":"slot","slot_id":slot});
+    let result = app.editor_call(&path, token, json!({
+        "expected_revision":draft.revision,"page":{
+            "name":page,"catalogs":draft.catalog_versions,"roles":draft.bundle.project.roles,
+            "widgets":[
+                {"kind":"graph","widget_id":"graph","title":graph_name,"layout":layout(graph),"metrics":[
+                    {"catalog_id":"metric-0","metric_id":"probe","hosts":host("slot-0")},
+                    {"catalog_id":"metric-1","metric_id":"probe","hosts":host("slot-1")}
+                ]},
+                {"kind":"item_value","widget_id":"item","title":item_name,"layout":layout(item),"expansion":"single",
+                    "metric":{"catalog_id":"metric-2","metric_id":"probe"},"hosts":host("slot-0")},
+            ]
+        }
+    })).await;
+    let _ = app
+        .editor_call(&format!("{path}/edit-session/release"), token, json!({}))
+        .await;
+    result
+}
+
 fn assert_append_page_readback(
     before: &Value,
     after: &Value,
     index: usize,
     name: &str,
-    widgets: &[Value; 2],
+    widgets: &[Value],
 ) {
     let mut page_ids = BTreeSet::new();
     let mut widget_ids = BTreeSet::new();
@@ -1875,7 +3506,14 @@ fn assert_append_page_readback(
 #[ignore = "requires exact-version Zabbix 8.0.0, a dedicated owner and an outside match"]
 async fn lab_p5_04_mixed_pattern_create_http() {
     let run = start_fixture().await;
-    let title = format!("ZDS mixed pattern {}", run.fixture.tag);
+    let title = format!(
+        "ZDS mixed pattern {} {}",
+        run.fixture.tag,
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_millis()
+    );
     let draft = mixed_pattern_draft(&run, &title).await;
     check_mixed_special_create(
         &run,
@@ -1927,6 +3565,9 @@ async fn mixed_pattern_draft(run: &RunningFixture, title: &str) -> OfflineDashbo
         "registry_state":"known","layout":{"mode":"fixed","x":0,"y":0,"w":18,"h":4},"fields":fields,
     }))
     .expect("portable pattern widget");
+    if pattern.reverse_widgets {
+        dashboard.pages[0].widgets.reverse();
+    }
     let draft = OfflineDashboardStore::new(app.storage.path().to_path_buf())
         .save_imported(bundle)
         .expect("save mixed pattern draft");
@@ -1940,12 +3581,6 @@ async fn confirm_mixed_pattern_choices(
     new_title: Option<&str>,
 ) {
     let app = &run.app;
-    let pattern = run
-        .fixture
-        .pattern
-        .as_ref()
-        .expect("dynamic pattern fixture");
-    let [first, second] = &pattern.host_names;
     let items = {
         let service = app.connections.service().expect("connections");
         service
@@ -1964,7 +3599,16 @@ async fn confirm_mixed_pattern_choices(
         &run.proxy.itemids[2..],
         &items,
         None,
-        (0, 1),
+        (
+            0,
+            usize::from(
+                !run.fixture
+                    .pattern
+                    .as_ref()
+                    .expect("pattern")
+                    .reverse_widgets,
+            ),
+        ),
     )
     .await;
 
@@ -1977,6 +3621,39 @@ async fn confirm_mixed_pattern_choices(
         assert_eq!(status, StatusCode::CONFLICT);
         assert_eq!(run.proxy.writes(), sends);
     }
+
+    let pattern = run
+        .fixture
+        .pattern
+        .as_ref()
+        .expect("dynamic pattern fixture");
+    confirm_mixed_pattern_reviews(run, draft, &pattern.outside_id).await;
+}
+
+async fn confirm_mixed_pattern_reviews(
+    run: &RunningFixture,
+    draft: &OfflineDashboard,
+    outside_id: &str,
+) {
+    let app = &run.app;
+    let pattern = run
+        .fixture
+        .pattern
+        .as_ref()
+        .expect("dynamic pattern fixture");
+    let [first, second] = &pattern.host_names;
+    let items = {
+        let service = app.connections.service().expect("connections");
+        service
+            .lock()
+            .await
+            .reader()
+            .expect("reader")
+            .items_by_ids(&run.proxy.itemids[..2])
+            .await
+            .expect("fixture hosts")
+    };
+    let root = format!("/api/drafts/{}", draft.local_id);
     let targets: Vec<_> = [first, second].into_iter().enumerate().map(|(index, name)| {
         let id = &run.proxy.itemids[index];
         let item = items.iter().find(|item| item.itemid == *id).expect("pattern item");
@@ -1984,7 +3661,7 @@ async fn confirm_mixed_pattern_choices(
     }).collect();
     for field in 1..=3 {
         let review = json!({
-            "revision":draft.revision,"page_index":0,"widget_index":0,"field_index":field,"targets":targets,
+            "revision":draft.revision,"page_index":0,"widget_index":usize::from(pattern.reverse_widgets),"field_index":field,"targets":targets,
         });
         let (status, preview) = app
             .call(
@@ -2003,7 +3680,7 @@ async fn confirm_mixed_pattern_choices(
             let matches = preview["visible_matches"]
                 .as_array()
                 .expect("complete item matches");
-            assert_eq!(matches.len(), 3);
+            assert!(matches.len() >= 3, "expected an outside match");
             assert_eq!(
                 matches.iter().filter(|row| row["selected"] == true).count(),
                 2
@@ -2011,7 +3688,7 @@ async fn confirm_mixed_pattern_choices(
             assert!(
                 matches
                     .iter()
-                    .any(|row| row["itemid"] == pattern.outside_id && row["selected"] == false)
+                    .any(|row| row["itemid"] == outside_id && row["selected"] == false)
             );
             let (status, rejected) = acknowledge(false).await;
             assert_ne!(status, StatusCode::OK, "{rejected}");
@@ -2037,13 +3714,44 @@ fn mixed_pattern_widgets(run: &RunningFixture) -> [Value; 2] {
         {"name":"ds.0.items.0","type":"1","value":pattern.value},
         {"name":"ds.0.color","type":"1","value":"3366AA"},
     ]);
+    if pattern.reverse_widgets {
+        widgets.reverse();
+    }
     widgets
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires exact-version Zabbix 8.0.0 and a dedicated complete pattern inventory"]
 async fn lab_p5_04_mixed_pattern_update_http() {
+    verify_mixed_pattern_update(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires exact-version Zabbix 8.0.0 and independent old and new pattern inventory"]
+async fn lab_p5_04_mixed_pattern_expression_http() {
+    verify_mixed_pattern_update(true).await;
+}
+
+async fn verify_mixed_pattern_update(edit_expression: bool) {
     let run = start_fixture().await;
+    if edit_expression {
+        assert!(
+            run.proxy.previous_selected_match.is_some(),
+            "old selected item fixture"
+        );
+        assert!(
+            run.proxy.outside_match.is_some(),
+            "old outside item fixture"
+        );
+        assert!(
+            run.proxy.revised_outside_match.is_some(),
+            "new outside item fixture"
+        );
+        assert_ne!(
+            run.proxy.outside_match, run.proxy.revised_outside_match,
+            "old and new outside items must be distinct to prove both checks"
+        );
+    }
     let RunningFixture {
         fixture,
         proxy,
@@ -2099,24 +3807,68 @@ async fn lab_p5_04_mixed_pattern_update_http() {
             .await;
         assert_eq!(status, StatusCode::OK, "{lease}");
         let token = lease["token"].as_str().expect("edit lease");
-        let revised_title = "Revised Item";
-        let (status, edited) = app.editor_call(&path, token, json!({
+        let pattern = fixture.pattern.as_ref().expect("pattern fixture");
+        let graph_index = usize::from(pattern.reverse_widgets);
+        let item_index = 1 - graph_index;
+        let expression =
+            edit_expression.then(|| pattern.new_value.as_deref().expect("new expression"));
+        let revised_title = if edit_expression {
+            "Item"
+        } else {
+            "Revised Item"
+        };
+        let mut graph_request = json!({"kind":"preserved","widget_id":"graph"});
+        if let Some(expression) = expression {
+            graph_request["patterns"] = json!({"ds.0.items.0":expression});
+        }
+        let item_request = json!({"kind":"item_value","widget_id":"item","title":revised_title,"expansion":"single",
+                     "metric":{"catalog_id":"metric-2","metric_id":"probe"},
+                     "hosts":{"role":"targets","selection":"slot","slot_id":"slot-0"}});
+        let widgets = if pattern.reverse_widgets {
+            vec![item_request, graph_request]
+        } else {
+            vec![graph_request, item_request]
+        };
+        let request = json!({
             "expected_revision":draft.revision,
             "page":{"name":"Metrics","catalogs":draft.catalog_versions,"roles":draft.bundle.project.roles,
-                "widgets":[{"kind":"preserved","widget_id":"graph"},
-                    {"kind":"item_value","widget_id":"item","title":revised_title,"expansion":"single",
-                     "metric":{"catalog_id":"metric-2","metric_id":"probe"},
-                     "hosts":{"role":"targets","selection":"slot","slot_id":"slot-0"}}],
+                "widgets":widgets,
             },
-        })).await;
+        });
+        if edit_expression && !lost {
+            let (status, refusal) = app.call("POST", &path, Some(request.clone())).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{refusal}");
+            assert_eq!(refusal["code"], "offline_page_edit_lost");
+            let mut stale = request.clone();
+            stale["expected_revision"] = json!(draft.revision + 1);
+            let (status, refusal) = app.editor_call(&path, token, stale).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{refusal}");
+            let mut invalid = request.clone();
+            invalid["page"]["widgets"][graph_index]["patterns"] =
+                json!({"ds.0.items.999":"invented*"});
+            let (_, refusal) = app.editor_call(&path, token, invalid).await;
+            assert_eq!(refusal["code"], "offline_page_invalid");
+        }
+        let (status, edited) = app.editor_call(&path, token, request).await;
         assert_eq!(status, StatusCode::OK, "{edited}");
         let _ = app
             .editor_call(&format!("{path}/edit-session/release"), token, json!({}))
             .await;
+        let old_draft = draft;
         draft = storage
-            .get(&draft.local_id)
+            .get(&old_draft.local_id)
             .expect("stored draft")
-            .expect("renamed Item");
+            .expect("edited draft");
+        if let Some(expression) = expression {
+            let mut expected_project =
+                serde_json::to_value(old_draft.bundle.project).expect("old bundle");
+            expected_project["root"]["pages"][0]["widgets"][graph_index]["fields"][3]["value"]["value"] =
+                json!(expression);
+            assert_eq!(
+                serde_json::to_value(&draft.bundle.project).expect("saved bundle"),
+                expected_project
+            );
+        }
         let prepare = async || {
             app.call(
                 "POST",
@@ -2128,8 +3880,20 @@ async fn lab_p5_04_mixed_pattern_update_http() {
             )
             .await
         };
-        assert_eq!(prepare().await.0, StatusCode::CONFLICT);
-        confirm_mixed_pattern_choices(&run, &draft, None).await;
+        if edit_expression {
+            let sends = proxy.writes();
+            assert_eq!(prepare().await.0, StatusCode::CONFLICT);
+            assert_eq!(proxy.writes(), sends);
+            confirm_mixed_pattern_reviews(
+                &run,
+                &draft,
+                pattern
+                    .new_outside_id
+                    .as_deref()
+                    .expect("new outside match"),
+            )
+            .await;
+        }
         if !lost {
             check_update_faults(
                 app,
@@ -2146,7 +3910,11 @@ async fn lab_p5_04_mixed_pattern_update_http() {
                 ],
             )
             .await;
-            for fault in [STALE_OUTSIDE_MATCH, INCOMPLETE_MATCH_INVENTORY] {
+            let mut faults = vec![STALE_OUTSIDE_MATCH, INCOMPLETE_MATCH_INVENTORY];
+            if edit_expression {
+                faults.extend([STALE_PREVIOUS_PATTERN_ITEM, STALE_REVISED_OUTSIDE_MATCH]);
+            }
+            for fault in faults {
                 let (status, plan) = prepare().await;
                 assert_eq!(status, StatusCode::OK, "{plan}");
                 proxy.fault.store(fault, Ordering::SeqCst);
@@ -2190,22 +3958,42 @@ async fn lab_p5_04_mixed_pattern_update_http() {
         }
         let (status, plan) = prepare().await;
         assert_eq!(status, StatusCode::OK, "{plan}");
-        assert_eq!(
-            plan["plan"]["changes"],
-            json!([
-                {"kind":"name","object":"widget","before":"Item","after":revised_title}
-            ])
-        );
+        let difference = match expression {
+            Some(expression) => json!({
+                "kind":"field","page":"Metrics","widget":"Graph","name":"ds.0.items.0",
+                "before":pattern.value,"after":expression
+            }),
+            None => json!({"kind":"name","object":"widget","before":"Item","after":revised_title}),
+        };
+        assert_eq!(plan["plan"]["changes"], json!([difference]));
         let mut expected = before.clone();
-        expected["pages"][0]["widgets"][1]["name"] = json!(revised_title);
+        if let Some(expression) = expression {
+            let fields = expected["pages"][0]["widgets"][graph_index]["fields"]
+                .as_array_mut()
+                .expect("Graph fields");
+            let mask = fields
+                .iter_mut()
+                .find(|field| field["name"] == "ds.0.items.0")
+                .expect("old mask");
+            assert_eq!(mask["value"], pattern.value);
+            mask["value"] = json!(expression);
+        } else {
+            expected["pages"][0]["widgets"][item_index]["name"] = json!(revised_title);
+        }
         let page = &expected["pages"][0];
+        let mut patches = json!([
+            {"widgetid":page["widgets"][0]["widgetid"]},
+            {"widgetid":page["widgets"][1]["widgetid"]},
+        ]);
+        if edit_expression {
+            patches[graph_index]["fields"] = page["widgets"][graph_index]["fields"].clone();
+        } else {
+            patches[item_index]["name"] = json!(revised_title);
+        }
         proxy.expect_write(
             "dashboard.update",
             json!({"dashboardid":dashboardid,"pages":[
-                {"dashboard_pageid":page["dashboard_pageid"],"widgets":[
-                    {"widgetid":page["widgets"][0]["widgetid"]},
-                    {"widgetid":page["widgets"][1]["widgetid"],"name":revised_title},
-                ]}
+                {"dashboard_pageid":page["dashboard_pageid"],"widgets":patches}
             ]}),
             lost,
         );
@@ -2222,7 +4010,12 @@ async fn lab_p5_04_mixed_pattern_update_http() {
             reconcile(app, proxy, plan_id(&plan), sends).await;
             check_journal(app, plan_id(&plan), "reconciled_verified", 1);
         }
-        assert_eq!(read_dashboard(app, connection, dashboardid).await, expected);
+        let mut observed = read_dashboard(app, connection, dashboardid).await;
+        if edit_expression {
+            sort_dashboard_fields(&mut observed);
+            sort_dashboard_fields(&mut expected);
+        }
+        assert_eq!(observed, expected);
         let (status, published) = app.call("GET", &links_path, None).await;
         assert_eq!(status, StatusCode::OK, "{published}");
         assert_eq!(published["deployments"][0]["deployment_id"], deployment);
@@ -2245,9 +4038,7 @@ async fn lab_p5_04_mixed_pattern_update_http() {
         )
         .await;
     proxy_task.abort();
-    println!(
-        "Masked Graph: plain companion Item rename, full match revalidation, verified and reconciled without retry"
-    );
+    println!("Masked Graph: full match revalidation, verified and reconciled without retry");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -4248,12 +6039,34 @@ async fn verify_reference_updates(
             .expect("sources")
     };
     for (index, choices) in [[3, 4], [1, 2]].into_iter().enumerate() {
+        let moved = index == 1;
+        let page_name = if moved {
+            "Rearranged metrics"
+        } else {
+            "Metrics"
+        };
+        let graph_name = if moved { "Rearranged graph" } else { "Graph" };
+        let layout = if moved { [3, 8, 20, 5] } else { [0, 0, 18, 4] };
+        if moved {
+            draft = storage
+                .update(
+                    &draft.local_id,
+                    UpdateDashboard {
+                        expected_revision: draft.revision,
+                        name: format!("{} rearranged", draft.summary().expect("draft title").name),
+                        page_order: vec!["page".to_owned()],
+                        append_page_ids: Vec::new(),
+                        rotation: None,
+                    },
+                )
+                .expect("rename the dashboard alongside the source edit");
+        }
         let selection = |slot: usize| json!({"role":"targets","selection":"slot","slot_id":format!("slot-{slot}")});
         let request: UpdatePage = serde_json::from_value(json!({
             "expected_revision":draft.revision,"page":{
-                "name":"Metrics","catalogs":draft.catalog_versions,"roles":draft.bundle.project.roles,
+                "name":page_name,"catalogs":draft.catalog_versions,"roles":draft.bundle.project.roles,
                 "widgets":[
-                    {"kind":"graph","widget_id":"graph","title":"Graph","layout":{"mode":"fixed","x":0,"y":0,"w":18,"h":4},
+                    {"kind":"graph","widget_id":"graph","title":graph_name,"layout":{"mode":"fixed","x":layout[0],"y":layout[1],"w":layout[2],"h":layout[3]},
                         "metrics":[{"catalog_id":"metric-0","metric_id":"probe","hosts":selection(0)},
                             {"catalog_id":format!("metric-{}",choices[0]),"metric_id":"probe","hosts":selection(1)}]},
                     {"kind":"item_value","widget_id":"item","title":"Item","layout":{"mode":"fixed","x":18,"y":0,"w":12,"h":4},
@@ -4295,8 +6108,24 @@ async fn verify_reference_updates(
         };
         if index == 0 {
             check_failures(app, proxy, &root, prepare).await;
+        } else {
+            check_update_faults(
+                app,
+                proxy,
+                &root,
+                prepare,
+                &[STALE_DASHBOARD, STALE_ITEM, EDIT_DENIED],
+            )
+            .await;
         }
         let mut expected = read_dashboard(app, connection, linked.dashboardid).await;
+        let mut payload = json!({"dashboardid":linked.dashboardid});
+        if moved {
+            let title = draft.summary().expect("updated draft title").name;
+            payload["name"] = json!(title);
+            expected["name"] = json!(title);
+            expected["pages"][0]["name"] = json!(page_name);
+        }
         let pageid = expected["pages"][0]["dashboard_pageid"].clone();
         let widgets = expected["pages"][0]["widgets"]
             .as_array_mut()
@@ -4317,7 +6146,7 @@ async fn verify_reference_updates(
                 .expect("linked field");
             field["value"] = json!(sources[chosen]);
         }
-        let wire: Vec<_> = widgets
+        let mut wire: Vec<_> = widgets
             .iter()
             .enumerate()
             .map(|(index, row)| {
@@ -4336,19 +6165,36 @@ async fn verify_reference_updates(
                 json!({"widgetid":row["widgetid"], "fields":fields})
             })
             .collect();
+        let mut page_patch = json!({"dashboard_pageid":pageid});
+        if moved {
+            page_patch["name"] = json!(page_name);
+            widgets[0]["name"] = json!(graph_name);
+            wire[0]["name"] = json!(graph_name);
+            for (key, value) in ["x", "y", "width", "height"].into_iter().zip(layout) {
+                let value = json!(value.to_string());
+                widgets[0][key] = value.clone();
+                wire[0][key] = value;
+            }
+        }
+        page_patch["widgets"] = json!(wire);
+        payload["pages"] = json!([page_patch]);
         let (status, plan) = prepare().await;
         assert_eq!(status, StatusCode::OK, "{plan}");
         let changes = plan["plan"]["changes"].as_array().expect("preview fields");
-        assert_eq!(changes.len(), 2);
-        assert!(changes.iter().all(|row| row["kind"] == "field"));
-        let lost = index == 1;
-        proxy.expect_write(
-            "dashboard.update",
-            json!({"dashboardid":linked.dashboardid,
-                "pages":[{"dashboard_pageid":pageid,"widgets":wire}]
-            }),
-            lost,
-        );
+        let kinds: Vec<_> = changes
+            .iter()
+            .map(|row| row["kind"].as_str().expect("change kind"))
+            .collect();
+        if moved {
+            assert_eq!(
+                kinds,
+                ["name", "name", "name", "geometry", "field", "field"]
+            );
+        } else {
+            assert_eq!(kinds, ["field", "field"]);
+        }
+        let lost = moved;
+        proxy.expect_write("dashboard.update", payload, lost);
         let result = confirm_plan(app, &root, &plan, None).await;
         let state = if lost { "unknown_outcome" } else { "verified" };
         assert_eq!(result["state"], state, "{result}");
@@ -4421,7 +6267,34 @@ async fn check_update_faults<F, Fut>(
             )
             .await;
         proxy.fault.store(CLEAN, Ordering::SeqCst);
-        if fault == VERSION_CHANGED && status == StatusCode::CONFLICT {
+        let rejected_before_journal = match fault {
+            VERSION_CHANGED => status == StatusCode::CONFLICT,
+            STALE_OUTSIDE_MATCH
+            | STALE_PREVIOUS_PATTERN_ITEM
+            | STALE_REVISED_OUTSIDE_MATCH
+            | STALE_SECOND_PATTERN
+            | STALE_REVISED_SECOND_PATTERN
+            | INCOMPLETE_MATCH_INVENTORY => {
+                matches!(status, StatusCode::CONFLICT | StatusCode::BAD_GATEWAY)
+                    && matches!(
+                        report["code"].as_str(),
+                        Some(
+                            "portable_pattern_review_changed"
+                                | "clone_pattern_preview_read_failed"
+                                | "clone_pattern_preview_truncated"
+                        )
+                    )
+            }
+            STALE_LLD_INSTANCE | MISSING_LLD_PARENT => {
+                status == StatusCode::CONFLICT
+                    && matches!(
+                        report["code"].as_str(),
+                        Some("portable_lld_review_changed" | "portable_lld_identity_unavailable")
+                    )
+            }
+            _ => false,
+        };
+        if rejected_before_journal {
             assert!(
                 PublishJournal::new(app.storage.path().to_path_buf())
                     .entry(plan_id(&plan))
@@ -4441,28 +6314,38 @@ async fn check_update_faults<F, Fut>(
     }
 }
 
-fn assert_append_readback(before: Value, mut after: Value, expected: [Value; 2], panel: &Panel) {
+fn assert_append_readback<const COUNT: usize>(
+    before: Value,
+    mut after: Value,
+    expected: [Value; COUNT],
+) {
+    let first_new = before["pages"][0]["widgets"]
+        .as_array()
+        .expect("existing widgets")
+        .len();
+    let mut assigned = BTreeSet::new();
+    for page in before["pages"].as_array().expect("existing pages") {
+        for widget in page["widgets"].as_array().expect("existing widgets") {
+            assert!(assigned.insert(widget["widgetid"].as_str().expect("old ID").to_owned()));
+        }
+    }
     let widgets = after["pages"][0]["widgets"]
         .as_array_mut()
         .expect("appended rows");
-    let [old, graph, item] = widgets.as_mut_slice() else {
-        panic!("one Clock and two additions")
-    };
-    assert_eq!(old["widgetid"], panel.clockids[0]);
-    let mut assigned = std::collections::BTreeSet::new();
-    for (actual, expected) in [graph, item].into_iter().zip(expected) {
+    assert_eq!(widgets.len(), first_new + expected.len());
+    for (actual, expected) in widgets[first_new..].iter_mut().zip(expected) {
         let id = actual
             .as_object_mut()
             .expect("widget row")
             .remove("widgetid")
             .expect("server ID");
         assert!(id.as_str().is_some_and(|id| is_zabbix_id(id)
-            && !panel.clockids.iter().any(|old| old == id)
+            && !id.starts_with('0')
             && assigned.insert(id.to_owned())));
         let canonical =
             |widget: Value| canonical_document(&json!({"pages":[{"widgets":[widget]}]}));
         assert_eq!(canonical(actual.clone()), canonical(expected));
     }
-    widgets.truncate(1);
+    widgets.truncate(first_new);
     assert_eq!(after, before);
 }

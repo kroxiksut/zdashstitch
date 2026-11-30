@@ -551,6 +551,22 @@ pub(crate) async fn preview_clone_pattern_8_0<L: ClonePatternLookup>(
             if items.truncated {
                 return Err(truncated());
             }
+            if visible_ids.len() > MAX_HOST_SEARCH {
+                let after = lookup.visible_hosts_8_0("*").await.map_err(read_failed)?;
+                if after.truncated {
+                    return Err(truncated());
+                }
+                if after.objects.len() != host_by_id.len()
+                    || after
+                        .objects
+                        .iter()
+                        .map(|host| (host.hostid.as_str(), host))
+                        .collect::<BTreeMap<_, _>>()
+                        != host_by_id
+                {
+                    return Err(invalid());
+                }
+            }
             let mut itemids = BTreeSet::new();
             for item in items.objects {
                 let host = host_by_id.get(item.hostid.as_str()).ok_or_else(invalid)?;
@@ -579,7 +595,13 @@ pub(crate) async fn preview_clone_pattern_8_0<L: ClonePatternLookup>(
             })
         })
         .collect();
-    let digest = serde_json::to_vec(&(&selected_by_id, &visible_matches)).map_err(|_| invalid())?;
+    let digest =
+        if requirement.kind == ClonePatternKind::Item && host_by_id.len() > MAX_HOST_SEARCH {
+            serde_json::to_vec(&(&selected_by_id, &host_by_id, &visible_matches))
+        } else {
+            serde_json::to_vec(&(&selected_by_id, &visible_matches))
+        }
+        .map_err(|_| invalid())?;
     let preview = ClonePatternPreview {
         requirement,
         target_pattern,

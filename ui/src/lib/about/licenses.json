@@ -195,7 +195,7 @@
       "license": "Apache-2.0 OR MIT",
       "name": "async-executor",
       "source": "crates.io",
-      "version": "1.14.0"
+      "version": "1.14.1"
     },
     {
       "kind": "rust",
@@ -454,7 +454,7 @@
       "license": "MIT OR Apache-2.0",
       "name": "cookie",
       "source": "crates.io",
-      "version": "0.18.2"
+      "version": "0.18.3"
     },
     {
       "kind": "rust",
@@ -685,7 +685,7 @@
       "license": "MIT OR Apache-2.0",
       "name": "form_urlencoded",
       "source": "crates.io",
-      "version": "1.2.2"
+      "version": "1.2.3"
     },
     {
       "kind": "rust",
@@ -2092,7 +2092,7 @@
       "license": "MIT OR Apache-2.0",
       "name": "url",
       "source": "crates.io",
-      "version": "2.5.8"
+      "version": "2.5.9"
     },
     {
       "kind": "rust",

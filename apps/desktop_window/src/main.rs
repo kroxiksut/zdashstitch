@@ -111,6 +111,10 @@ fn run(
         .with_title(&fallback_title)
         .with_inner_size(LogicalSize::new(1280.0, 800.0))
         .with_min_inner_size(LogicalSize::new(800.0, 560.0))
+        // On Windows, let the window manager fit the first window to the
+        // chosen monitor's work area, including taskbars and DPI scaling.
+        // The normal size is retained for the user's Restore action.
+        .with_maximized(cfg!(target_os = "windows"))
         .build(&event_loop)
         .map_err(|_| "window.create.failed")?;
     set_icon(&window);

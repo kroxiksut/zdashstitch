@@ -536,6 +536,8 @@ impl MessageId {
     pub const CONNECTION_LIST_EMPTY_HELP: Self = Self("connection.list.empty_help");
     pub const CONNECTION_LIST_LOAD_FAILED: Self = Self("connection.list.load_failed");
     pub const CONNECTION_LIST_NO_SECRETS: Self = Self("connection.list.no_secrets");
+    pub const CONNECTION_LIST_SEARCH: Self = Self("connection.list.search");
+    pub const CONNECTION_LIST_SEARCH_EMPTY: Self = Self("connection.list.search_empty");
     pub const CONNECTION_LIST_SUBTITLE: Self = Self("connection.list.subtitle");
     pub const CONNECTION_LIST_TITLE: Self = Self("connection.list.title");
     pub const CONNECTION_LOGOUT_FAILED: Self = Self("connection.logout_failed");
@@ -543,6 +545,10 @@ impl MessageId {
     pub const CONNECTION_MODE_READ_ONLY_HELP: Self = Self("connection.mode.read_only_help");
     pub const CONNECTION_MODE_READ_WRITE: Self = Self("connection.mode.read_write");
     pub const CONNECTION_MODE_READ_WRITE_HELP: Self = Self("connection.mode.read_write_help");
+    pub const CONNECTION_ORDER_CHANGED: Self = Self("connection.order.changed");
+    pub const CONNECTION_ORDER_DOWN: Self = Self("connection.order.down");
+    pub const CONNECTION_ORDER_DRAG: Self = Self("connection.order.drag");
+    pub const CONNECTION_ORDER_UP: Self = Self("connection.order.up");
     pub const CONNECTION_READ_ONLY_RESTORED: Self = Self("connection.read_only_restored");
     pub const CONNECTION_RESULT_VERSION: Self = Self("connection.result.version");
     pub const CONNECTION_SAVED: Self = Self("connection.saved");
@@ -695,7 +701,9 @@ impl MessageId {
     pub const DRAFT_OVERVIEW_LOCAL_CHANGES_NOTE: Self = Self("draft.overview.local_changes_note");
     pub const DRAFT_OVERVIEW_NEEDS_CONNECTION: Self = Self("draft.overview.needs_connection");
     pub const DRAFT_OVERVIEW_NEXT_STEPS: Self = Self("draft.overview.next_steps");
+    pub const DRAFT_OVERVIEW_OPEN_STRUCTURE: Self = Self("draft.overview.open_structure");
     pub const DRAFT_OVERVIEW_ORIGIN: Self = Self("draft.overview.origin");
+    pub const DRAFT_OVERVIEW_PREVIEW_PAGE: Self = Self("draft.overview.preview_page");
     pub const DRAFT_OVERVIEW_PUBLISH_UNAVAILABLE: Self = Self("draft.overview.publish_unavailable");
     pub const DRAFT_OVERVIEW_SELECTION_NOTE: Self = Self("draft.overview.selection_note");
     pub const DRAFT_OVERVIEW_SNAPSHOT: Self = Self("draft.overview.snapshot");
@@ -714,6 +722,26 @@ impl MessageId {
     pub const DRAFT_OVERVIEW_TARGET_NONE: Self = Self("draft.overview.target.none");
     pub const DRAFT_OVERVIEW_WIDGET_HOST: Self = Self("draft.overview.widget_host");
     pub const DRAFT_OVERVIEW_WIDGET_SIZE: Self = Self("draft.overview.widget_size");
+    pub const DRAFT_PREVIEW_DRAW_BARS: Self = Self("draft.preview.draw.bars");
+    pub const DRAFT_PREVIEW_DRAW_LINE: Self = Self("draft.preview.draw.line");
+    pub const DRAFT_PREVIEW_DRAW_POINTS: Self = Self("draft.preview.draw.points");
+    pub const DRAFT_PREVIEW_DRAW_STEPS: Self = Self("draft.preview.draw.steps");
+    pub const DRAFT_PREVIEW_GRAPH_COLORS: Self = Self("draft.preview.graph_colors");
+    pub const DRAFT_PREVIEW_GRAPH_FILL: Self = Self("draft.preview.graph_fill");
+    pub const DRAFT_PREVIEW_GRAPH_HOSTS: Self = Self("draft.preview.graph_hosts");
+    pub const DRAFT_PREVIEW_GRAPH_ITEMS: Self = Self("draft.preview.graph_items");
+    pub const DRAFT_PREVIEW_GRAPH_REFERENCE: Self = Self("draft.preview.graph_reference");
+    pub const DRAFT_PREVIEW_GRAPH_REFERENCE_DASHBOARD: Self = Self("draft.preview.graph_reference_dashboard");
+    pub const DRAFT_PREVIEW_GRAPH_REFERENCE_UNKNOWN: Self = Self("draft.preview.graph_reference_unknown");
+    pub const DRAFT_PREVIEW_GRAPH_STACKED: Self = Self("draft.preview.graph_stacked");
+    pub const DRAFT_PREVIEW_GRAPH_STATS_EMPTY: Self = Self("draft.preview.graph_stats_empty");
+    pub const DRAFT_PREVIEW_GRAPH_UNRESOLVED: Self = Self("draft.preview.graph_unresolved");
+    pub const DRAFT_PREVIEW_REFERENCE_HOST: Self = Self("draft.preview.reference_host");
+    pub const DRAFT_PREVIEW_REFERENCE_ITEM: Self = Self("draft.preview.reference_item");
+    pub const DRAFT_PREVIEW_REFERENCE_OTHER: Self = Self("draft.preview.reference_other");
+    pub const DRAFT_PREVIEW_REFERENCE_TIME: Self = Self("draft.preview.reference_time");
+    pub const DRAFT_PREVIEW_REFRESH_NAMES: Self = Self("draft.preview.refresh_names");
+    pub const DRAFT_PREVIEW_REFRESH_NAMES_FAILED: Self = Self("draft.preview.refresh_names_failed");
     pub const DRAFT_PREVIEW_ROWS_SHOWN: Self = Self("draft.preview.rows_shown");
     pub const DRAFT_PREVIEW_SCREEN_WIDTH: Self = Self("draft.preview.screen_width");
     pub const DRAFT_PREVIEW_SYNTHETIC_TOGGLE: Self = Self("draft.preview.synthetic.toggle");
@@ -1157,6 +1185,9 @@ impl MessageId {
     pub const OFFLINE_EDITOR_OPAQUE: Self = Self("offline_editor.opaque");
     pub const OFFLINE_EDITOR_OPEN_ELSEWHERE: Self = Self("offline_editor.open_elsewhere");
     pub const OFFLINE_EDITOR_OWNER_UNAVAILABLE: Self = Self("offline_editor.owner_unavailable");
+    pub const OFFLINE_EDITOR_PATTERN_EXPRESSION: Self = Self("offline_editor.pattern_expression");
+    pub const OFFLINE_EDITOR_PATTERN_HELP: Self = Self("offline_editor.pattern_help");
+    pub const OFFLINE_EDITOR_PATTERN_INVALID: Self = Self("offline_editor.pattern_invalid");
     pub const OFFLINE_EDITOR_PLACE: Self = Self("offline_editor.place");
     pub const OFFLINE_EDITOR_RECOVERY: Self = Self("offline_editor.recovery");
     pub const OFFLINE_EDITOR_REMOVAL_DEPENDENCY: Self = Self("offline_editor.removal_dependency");
@@ -1520,6 +1551,11 @@ impl MessageId {
     pub const PUBLICATION_FINDING_UNKNOWN: Self = Self("publication.finding.unknown");
     pub const PUBLICATION_FINDING_WRITE_CONTRACT_UNVERIFIED: Self = Self("publication.finding.write_contract_unverified");
     pub const PUBLICATION_FINDING_WRITE_MODE_REQUIRED: Self = Self("publication.finding.write_mode_required");
+    pub const PUBLICATION_HISTORY_DAMAGED: Self = Self("publication.history.damaged");
+    pub const PUBLICATION_HISTORY_EMPTY: Self = Self("publication.history.empty");
+    pub const PUBLICATION_HISTORY_MORE: Self = Self("publication.history.more");
+    pub const PUBLICATION_HISTORY_RETENTION: Self = Self("publication.history.retention");
+    pub const PUBLICATION_HISTORY_TITLE: Self = Self("publication.history.title");
     pub const PUBLICATION_JOURNAL_CLOSE: Self = Self("publication.journal.close");
     pub const PUBLICATION_JOURNAL_DESCRIPTION: Self = Self("publication.journal.description");
     pub const PUBLICATION_JOURNAL_DISK_NOTE: Self = Self("publication.journal.disk_note");
@@ -1564,6 +1600,7 @@ impl MessageId {
     pub const PUBLICATION_PORTABLE_ACKNOWLEDGE_DELETIONS: Self = Self("publication.portable.acknowledge_deletions");
     pub const PUBLICATION_PORTABLE_ALREADY_DEPLOYED: Self = Self("publication.portable.already_deployed");
     pub const PUBLICATION_PORTABLE_APPEND_AGAIN: Self = Self("publication.portable.append_again");
+    pub const PUBLICATION_PORTABLE_APPEND_AUTO: Self = Self("publication.portable.append_auto");
     pub const PUBLICATION_PORTABLE_APPEND_PAGE: Self = Self("publication.portable.append_page");
     pub const PUBLICATION_PORTABLE_APPEND_SELECTED: Self = Self("publication.portable.append_selected");
     pub const PUBLICATION_PORTABLE_APPEND_WIDGET: Self = Self("publication.portable.append_widget");
@@ -1592,6 +1629,7 @@ impl MessageId {
     pub const PUBLICATION_PORTABLE_LOCATION_Y: Self = Self("publication.portable.location_y");
     pub const PUBLICATION_PORTABLE_MATERIALIZATION_UNSUPPORTED: Self = Self("publication.portable.materialization_unsupported");
     pub const PUBLICATION_PORTABLE_MISSING: Self = Self("publication.portable.missing");
+    pub const PUBLICATION_PORTABLE_NO_LAYOUT_SPACE: Self = Self("publication.portable.no_layout_space");
     pub const PUBLICATION_PORTABLE_OTHER_SERVER: Self = Self("publication.portable.other_server");
     pub const PUBLICATION_PORTABLE_PAGE_POSITION: Self = Self("publication.portable.page_position");
     pub const PUBLICATION_PORTABLE_POSITION_AFTER: Self = Self("publication.portable.position_after");
@@ -1878,6 +1916,15 @@ impl MessageId {
     pub const REUSABLE_UNVERIFIED: Self = Self("reusable.unverified");
     pub const REUSABLE_UNVERIFIED_BLUEPRINT_PUBLISH: Self = Self("reusable.unverified_blueprint_publish");
     pub const REUSABLE_UPDATE_PROFILE: Self = Self("reusable.update_profile");
+    pub const SEARCH_ALIAS_AUTOSAVE: Self = Self("search.alias.autosave");
+    pub const SEARCH_ALIAS_CLONE: Self = Self("search.alias.clone");
+    pub const SEARCH_ALIAS_LANGUAGE: Self = Self("search.alias.language");
+    pub const SEARCH_ALIAS_THEME: Self = Self("search.alias.theme");
+    pub const SEARCH_CATEGORY_NAVIGATION: Self = Self("search.category.navigation");
+    pub const SEARCH_EMPTY: Self = Self("search.empty");
+    pub const SEARCH_PLACEHOLDER: Self = Self("search.placeholder");
+    pub const SEARCH_SHORTCUT: Self = Self("search.shortcut");
+    pub const SEARCH_UNAVAILABLE: Self = Self("search.unavailable");
     pub const SERVER_ACTION_CLONE: Self = Self("server.action.clone");
     pub const SERVER_ACTION_COPY: Self = Self("server.action.copy");
     pub const SERVER_ACTION_OPEN_COPY: Self = Self("server.action.open_copy");
@@ -1886,6 +1933,7 @@ impl MessageId {
     pub const SERVER_ACTIONS_START_WITH_COPY: Self = Self("server.actions_start_with_copy");
     pub const SERVER_COLUMN_ACCESS: Self = Self("server.column.access");
     pub const SERVER_COLUMN_EDITABLE: Self = Self("server.column.editable");
+    pub const SERVER_COLUMN_EDITABLE_8: Self = Self("server.column.editable_8");
     pub const SERVER_COLUMN_MINE: Self = Self("server.column.mine");
     pub const SERVER_COLUMN_NAME: Self = Self("server.column.name");
     pub const SERVER_COLUMN_OWNER: Self = Self("server.column.owner");
@@ -1893,6 +1941,7 @@ impl MessageId {
     pub const SERVER_COLUMN_WIDGETS: Self = Self("server.column.widgets");
     pub const SERVER_DASHBOARDS_TITLE: Self = Self("server.dashboards.title");
     pub const SERVER_DETAILS_COPIED_AS_IS: Self = Self("server.details.copied_as_is");
+    pub const SERVER_DETAILS_EDIT_SCOPE_8: Self = Self("server.details.edit_scope_8");
     pub const SERVER_DETAILS_EDITABLE: Self = Self("server.details.editable");
     pub const SERVER_DETAILS_EXISTING_COPY: Self = Self("server.details.existing_copy");
     pub const SERVER_DETAILS_NOT_EDITABLE: Self = Self("server.details.not_editable");
@@ -1919,9 +1968,25 @@ impl MessageId {
     pub const SERVER_PAGINATION_PREVIOUS: Self = Self("server.pagination.previous");
     pub const SERVER_PREVIEW_BADGE: Self = Self("server.preview.badge");
     pub const SERVER_PREVIEW_BREADCRUMB: Self = Self("server.preview.breadcrumb");
+    pub const SERVER_PREVIEW_CLONE: Self = Self("server.preview.clone");
+    pub const SERVER_PREVIEW_CLONE_ACTION: Self = Self("server.preview.clone_action");
+    pub const SERVER_PREVIEW_CLONE_HELP: Self = Self("server.preview.clone_help");
+    pub const SERVER_PREVIEW_CLONE_IN_BINDINGS: Self = Self("server.preview.clone_in_bindings");
+    pub const SERVER_PREVIEW_COPY_OR_CLONE: Self = Self("server.preview.copy_or_clone");
+    pub const SERVER_PREVIEW_EDIT_SCOPE_8: Self = Self("server.preview.edit_scope_8");
+    pub const SERVER_PREVIEW_LAYOUT_ONLY: Self = Self("server.preview.layout_only");
     pub const SERVER_PREVIEW_LOAD_FAILED: Self = Self("server.preview.load_failed");
     pub const SERVER_PREVIEW_NOTE: Self = Self("server.preview.note");
     pub const SERVER_PREVIEW_PAGE_TO_TAKE: Self = Self("server.preview.page_to_take");
+    pub const SERVER_PREVIEW_SOURCE_EMPTY: Self = Self("server.preview.source_empty");
+    pub const SERVER_PREVIEW_SOURCE_HOST_UNKNOWN: Self = Self("server.preview.source_host_unknown");
+    pub const SERVER_PREVIEW_SOURCE_ITEM_UNKNOWN: Self = Self("server.preview.source_item_unknown");
+    pub const SERVER_PREVIEW_SOURCE_TITLE: Self = Self("server.preview.source_title");
+    pub const SERVER_PREVIEW_SOURCES: Self = Self("server.preview.sources");
+    pub const SERVER_PREVIEW_SOURCES_LOADING: Self = Self("server.preview.sources_loading");
+    pub const SERVER_PREVIEW_SOURCES_PARTIAL: Self = Self("server.preview.sources_partial");
+    pub const SERVER_PREVIEW_SOURCES_UNAVAILABLE: Self = Self("server.preview.sources_unavailable");
+    pub const SERVER_PREVIEW_WIDGET_HOSTS: Self = Self("server.preview.widget_hosts");
     pub const SERVER_SEARCH_ACTION: Self = Self("server.search.action");
     pub const SERVER_SEARCH_PLACEHOLDER: Self = Self("server.search.placeholder");
     pub const SERVER_SUBTITLE: Self = Self("server.subtitle");
@@ -1983,6 +2048,10 @@ impl MessageId {
     pub const SETTINGS_FORMATS_DATETIME: Self = Self("settings.formats.datetime");
     pub const SETTINGS_FORMATS_NUMBER: Self = Self("settings.formats.number");
     pub const SETTINGS_FORMATS_TITLE: Self = Self("settings.formats.title");
+    pub const SETTINGS_GENERAL_ABOUT_HELP: Self = Self("settings.general.about_help");
+    pub const SETTINGS_GENERAL_APPEARANCE_HELP: Self = Self("settings.general.appearance_help");
+    pub const SETTINGS_GENERAL_EDITOR_HELP: Self = Self("settings.general.editor_help");
+    pub const SETTINGS_GENERAL_HELP: Self = Self("settings.general.help");
     pub const SETTINGS_GENERAL_TITLE: Self = Self("settings.general.title");
     pub const SETTINGS_LANGUAGE_AFTER_RESTART: Self = Self("settings.language.after_restart");
     pub const SETTINGS_LANGUAGE_CURRENT: Self = Self("settings.language.current");
@@ -2000,6 +2069,7 @@ impl MessageId {
     pub const SETTINGS_MOTION_SYSTEM_STATE: Self = Self("settings.motion.system_state");
     pub const SETTINGS_MOTION_TITLE: Self = Self("settings.motion.title");
     pub const SETTINGS_NAV_NO_SECRETS: Self = Self("settings.nav.no_secrets");
+    pub const SETTINGS_NAV_PLANNED: Self = Self("settings.nav.planned");
     pub const SETTINGS_RESET_SECTION: Self = Self("settings.reset.section");
     pub const SETTINGS_SEARCH_PLACEHOLDER: Self = Self("settings.search.placeholder");
     pub const SETTINGS_SECURITY_TITLE: Self = Self("settings.security.title");
@@ -2690,6 +2760,8 @@ impl MessageId {
         Self::CONNECTION_LIST_EMPTY_HELP,
         Self::CONNECTION_LIST_LOAD_FAILED,
         Self::CONNECTION_LIST_NO_SECRETS,
+        Self::CONNECTION_LIST_SEARCH,
+        Self::CONNECTION_LIST_SEARCH_EMPTY,
         Self::CONNECTION_LIST_SUBTITLE,
         Self::CONNECTION_LIST_TITLE,
         Self::CONNECTION_LOGOUT_FAILED,
@@ -2697,6 +2769,10 @@ impl MessageId {
         Self::CONNECTION_MODE_READ_ONLY_HELP,
         Self::CONNECTION_MODE_READ_WRITE,
         Self::CONNECTION_MODE_READ_WRITE_HELP,
+        Self::CONNECTION_ORDER_CHANGED,
+        Self::CONNECTION_ORDER_DOWN,
+        Self::CONNECTION_ORDER_DRAG,
+        Self::CONNECTION_ORDER_UP,
         Self::CONNECTION_READ_ONLY_RESTORED,
         Self::CONNECTION_RESULT_VERSION,
         Self::CONNECTION_SAVED,
@@ -2849,7 +2925,9 @@ impl MessageId {
         Self::DRAFT_OVERVIEW_LOCAL_CHANGES_NOTE,
         Self::DRAFT_OVERVIEW_NEEDS_CONNECTION,
         Self::DRAFT_OVERVIEW_NEXT_STEPS,
+        Self::DRAFT_OVERVIEW_OPEN_STRUCTURE,
         Self::DRAFT_OVERVIEW_ORIGIN,
+        Self::DRAFT_OVERVIEW_PREVIEW_PAGE,
         Self::DRAFT_OVERVIEW_PUBLISH_UNAVAILABLE,
         Self::DRAFT_OVERVIEW_SELECTION_NOTE,
         Self::DRAFT_OVERVIEW_SNAPSHOT,
@@ -2868,6 +2946,26 @@ impl MessageId {
         Self::DRAFT_OVERVIEW_TARGET_NONE,
         Self::DRAFT_OVERVIEW_WIDGET_HOST,
         Self::DRAFT_OVERVIEW_WIDGET_SIZE,
+        Self::DRAFT_PREVIEW_DRAW_BARS,
+        Self::DRAFT_PREVIEW_DRAW_LINE,
+        Self::DRAFT_PREVIEW_DRAW_POINTS,
+        Self::DRAFT_PREVIEW_DRAW_STEPS,
+        Self::DRAFT_PREVIEW_GRAPH_COLORS,
+        Self::DRAFT_PREVIEW_GRAPH_FILL,
+        Self::DRAFT_PREVIEW_GRAPH_HOSTS,
+        Self::DRAFT_PREVIEW_GRAPH_ITEMS,
+        Self::DRAFT_PREVIEW_GRAPH_REFERENCE,
+        Self::DRAFT_PREVIEW_GRAPH_REFERENCE_DASHBOARD,
+        Self::DRAFT_PREVIEW_GRAPH_REFERENCE_UNKNOWN,
+        Self::DRAFT_PREVIEW_GRAPH_STACKED,
+        Self::DRAFT_PREVIEW_GRAPH_STATS_EMPTY,
+        Self::DRAFT_PREVIEW_GRAPH_UNRESOLVED,
+        Self::DRAFT_PREVIEW_REFERENCE_HOST,
+        Self::DRAFT_PREVIEW_REFERENCE_ITEM,
+        Self::DRAFT_PREVIEW_REFERENCE_OTHER,
+        Self::DRAFT_PREVIEW_REFERENCE_TIME,
+        Self::DRAFT_PREVIEW_REFRESH_NAMES,
+        Self::DRAFT_PREVIEW_REFRESH_NAMES_FAILED,
         Self::DRAFT_PREVIEW_ROWS_SHOWN,
         Self::DRAFT_PREVIEW_SCREEN_WIDTH,
         Self::DRAFT_PREVIEW_SYNTHETIC_TOGGLE,
@@ -3311,6 +3409,9 @@ impl MessageId {
         Self::OFFLINE_EDITOR_OPAQUE,
         Self::OFFLINE_EDITOR_OPEN_ELSEWHERE,
         Self::OFFLINE_EDITOR_OWNER_UNAVAILABLE,
+        Self::OFFLINE_EDITOR_PATTERN_EXPRESSION,
+        Self::OFFLINE_EDITOR_PATTERN_HELP,
+        Self::OFFLINE_EDITOR_PATTERN_INVALID,
         Self::OFFLINE_EDITOR_PLACE,
         Self::OFFLINE_EDITOR_RECOVERY,
         Self::OFFLINE_EDITOR_REMOVAL_DEPENDENCY,
@@ -3674,6 +3775,11 @@ impl MessageId {
         Self::PUBLICATION_FINDING_UNKNOWN,
         Self::PUBLICATION_FINDING_WRITE_CONTRACT_UNVERIFIED,
         Self::PUBLICATION_FINDING_WRITE_MODE_REQUIRED,
+        Self::PUBLICATION_HISTORY_DAMAGED,
+        Self::PUBLICATION_HISTORY_EMPTY,
+        Self::PUBLICATION_HISTORY_MORE,
+        Self::PUBLICATION_HISTORY_RETENTION,
+        Self::PUBLICATION_HISTORY_TITLE,
         Self::PUBLICATION_JOURNAL_CLOSE,
         Self::PUBLICATION_JOURNAL_DESCRIPTION,
         Self::PUBLICATION_JOURNAL_DISK_NOTE,
@@ -3718,6 +3824,7 @@ impl MessageId {
         Self::PUBLICATION_PORTABLE_ACKNOWLEDGE_DELETIONS,
         Self::PUBLICATION_PORTABLE_ALREADY_DEPLOYED,
         Self::PUBLICATION_PORTABLE_APPEND_AGAIN,
+        Self::PUBLICATION_PORTABLE_APPEND_AUTO,
         Self::PUBLICATION_PORTABLE_APPEND_PAGE,
         Self::PUBLICATION_PORTABLE_APPEND_SELECTED,
         Self::PUBLICATION_PORTABLE_APPEND_WIDGET,
@@ -3746,6 +3853,7 @@ impl MessageId {
         Self::PUBLICATION_PORTABLE_LOCATION_Y,
         Self::PUBLICATION_PORTABLE_MATERIALIZATION_UNSUPPORTED,
         Self::PUBLICATION_PORTABLE_MISSING,
+        Self::PUBLICATION_PORTABLE_NO_LAYOUT_SPACE,
         Self::PUBLICATION_PORTABLE_OTHER_SERVER,
         Self::PUBLICATION_PORTABLE_PAGE_POSITION,
         Self::PUBLICATION_PORTABLE_POSITION_AFTER,
@@ -4032,6 +4140,15 @@ impl MessageId {
         Self::REUSABLE_UNVERIFIED,
         Self::REUSABLE_UNVERIFIED_BLUEPRINT_PUBLISH,
         Self::REUSABLE_UPDATE_PROFILE,
+        Self::SEARCH_ALIAS_AUTOSAVE,
+        Self::SEARCH_ALIAS_CLONE,
+        Self::SEARCH_ALIAS_LANGUAGE,
+        Self::SEARCH_ALIAS_THEME,
+        Self::SEARCH_CATEGORY_NAVIGATION,
+        Self::SEARCH_EMPTY,
+        Self::SEARCH_PLACEHOLDER,
+        Self::SEARCH_SHORTCUT,
+        Self::SEARCH_UNAVAILABLE,
         Self::SERVER_ACTION_CLONE,
         Self::SERVER_ACTION_COPY,
         Self::SERVER_ACTION_OPEN_COPY,
@@ -4040,6 +4157,7 @@ impl MessageId {
         Self::SERVER_ACTIONS_START_WITH_COPY,
         Self::SERVER_COLUMN_ACCESS,
         Self::SERVER_COLUMN_EDITABLE,
+        Self::SERVER_COLUMN_EDITABLE_8,
         Self::SERVER_COLUMN_MINE,
         Self::SERVER_COLUMN_NAME,
         Self::SERVER_COLUMN_OWNER,
@@ -4047,6 +4165,7 @@ impl MessageId {
         Self::SERVER_COLUMN_WIDGETS,
         Self::SERVER_DASHBOARDS_TITLE,
         Self::SERVER_DETAILS_COPIED_AS_IS,
+        Self::SERVER_DETAILS_EDIT_SCOPE_8,
         Self::SERVER_DETAILS_EDITABLE,
         Self::SERVER_DETAILS_EXISTING_COPY,
         Self::SERVER_DETAILS_NOT_EDITABLE,
@@ -4073,9 +4192,25 @@ impl MessageId {
         Self::SERVER_PAGINATION_PREVIOUS,
         Self::SERVER_PREVIEW_BADGE,
         Self::SERVER_PREVIEW_BREADCRUMB,
+        Self::SERVER_PREVIEW_CLONE,
+        Self::SERVER_PREVIEW_CLONE_ACTION,
+        Self::SERVER_PREVIEW_CLONE_HELP,
+        Self::SERVER_PREVIEW_CLONE_IN_BINDINGS,
+        Self::SERVER_PREVIEW_COPY_OR_CLONE,
+        Self::SERVER_PREVIEW_EDIT_SCOPE_8,
+        Self::SERVER_PREVIEW_LAYOUT_ONLY,
         Self::SERVER_PREVIEW_LOAD_FAILED,
         Self::SERVER_PREVIEW_NOTE,
         Self::SERVER_PREVIEW_PAGE_TO_TAKE,
+        Self::SERVER_PREVIEW_SOURCE_EMPTY,
+        Self::SERVER_PREVIEW_SOURCE_HOST_UNKNOWN,
+        Self::SERVER_PREVIEW_SOURCE_ITEM_UNKNOWN,
+        Self::SERVER_PREVIEW_SOURCE_TITLE,
+        Self::SERVER_PREVIEW_SOURCES,
+        Self::SERVER_PREVIEW_SOURCES_LOADING,
+        Self::SERVER_PREVIEW_SOURCES_PARTIAL,
+        Self::SERVER_PREVIEW_SOURCES_UNAVAILABLE,
+        Self::SERVER_PREVIEW_WIDGET_HOSTS,
         Self::SERVER_SEARCH_ACTION,
         Self::SERVER_SEARCH_PLACEHOLDER,
         Self::SERVER_SUBTITLE,
@@ -4137,6 +4272,10 @@ impl MessageId {
         Self::SETTINGS_FORMATS_DATETIME,
         Self::SETTINGS_FORMATS_NUMBER,
         Self::SETTINGS_FORMATS_TITLE,
+        Self::SETTINGS_GENERAL_ABOUT_HELP,
+        Self::SETTINGS_GENERAL_APPEARANCE_HELP,
+        Self::SETTINGS_GENERAL_EDITOR_HELP,
+        Self::SETTINGS_GENERAL_HELP,
         Self::SETTINGS_GENERAL_TITLE,
         Self::SETTINGS_LANGUAGE_AFTER_RESTART,
         Self::SETTINGS_LANGUAGE_CURRENT,
@@ -4154,6 +4293,7 @@ impl MessageId {
         Self::SETTINGS_MOTION_SYSTEM_STATE,
         Self::SETTINGS_MOTION_TITLE,
         Self::SETTINGS_NAV_NO_SECRETS,
+        Self::SETTINGS_NAV_PLANNED,
         Self::SETTINGS_RESET_SECTION,
         Self::SETTINGS_SEARCH_PLACEHOLDER,
         Self::SETTINGS_SECURITY_TITLE,
