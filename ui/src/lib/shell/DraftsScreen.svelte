@@ -1,12 +1,11 @@
 <script lang="ts">
   import type { I18n } from '../i18n';
-  import { Button, EmptyState, Icon, RadioGroup, Skeleton, nextRovingIndex, resolveText } from '../components';
+  import { EmptyState, Icon, RadioGroup, Skeleton, nextRovingIndex, resolveText } from '../components';
   import { workcopyCodeText } from '../workcopy/messages';
   import OfflinePageBuilder from '../library/OfflinePageBuilder.svelte';
   import OfflineDashboardBuilder from '../library/OfflineDashboardBuilder.svelte';
   import PackageImport from '../library/PackageImport.svelte';
   import type { PageClipboard } from '../library/editor-clipboard';
-  import ComingLater from './ComingLater.svelte';
   import DraftDetails from './DraftDetails.svelte';
   import {
     duplicateNames,
@@ -45,6 +44,7 @@
   let query = $state('');
   let selectedId = $state<string | null>(null);
   let focusedId = $state<string | null>(null);
+  let pageSourcesRevision = $state(0);
 
   const all = $derived(drafts?.status === 'ready' ? sortByUpdated(drafts.drafts) : []);
   const damaged = $derived(drafts?.status === 'ready' ? (drafts.damaged ?? []) : []);
@@ -91,11 +91,10 @@
       <h1>{i18n.t('drafts.title')}</h1>
       <p class="lead">{i18n.t('drafts.subtitle')}</p>
     </div>
-    <ComingLater {i18n} id="drafts-create-actions">
-      <Button {i18n} variant="primary" label={{ id: 'drafts.action.create' }} disabled>
-        {#snippet leadingIcon()}<Icon name="plus" size={18} />{/snippet}
-      </Button>
-    </ComingLater>
+    <div class="actions">
+      <a class="button-link primary" href="/drafts" data-search-target="offline-builder-title">{i18n.t('startup.action.new_page')}</a>
+      <a class="button-link" href="/drafts" data-search-target="offline-dashboard-title">{i18n.t('startup.action.new_dashboard')}</a>
+    </div>
     <a href="/library">{i18n.t('startup.action.import_files')}</a>
   </header>
   <PackageImport {i18n} {onchanged} />
@@ -204,5 +203,5 @@
     <p class="visually-hidden" role="status">{resolveText(i18n, { id: 'common.filter.with_count', params: { label: i18n.t('drafts.title'), count: visible.length } })}</p>
   {/if}
 </div>
-<div class="screen"><OfflinePageBuilder {i18n} {clipboard} onchanged={() => onchanged?.()} /></div>
-<div class="screen"><OfflineDashboardBuilder {i18n} onchanged={() => onchanged?.()} /></div>
+<div class="screen"><OfflinePageBuilder {i18n} {clipboard} onchanged={() => { pageSourcesRevision += 1; onchanged?.(); }} /></div>
+<div class="screen"><OfflineDashboardBuilder {i18n} {pageSourcesRevision} onchanged={() => onchanged?.()} /></div>

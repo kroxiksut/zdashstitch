@@ -31,7 +31,10 @@ use crate::workcopy::{DraftKind, WorkcopyError, WorkcopyService};
 mod growth;
 mod lld;
 mod patterns;
-pub use growth::{CloneGrowthPreview, CloneSeriesOption};
+pub use growth::{
+    CloneGrowthEdit, CloneGrowthEditRequest, CloneGrowthHost, CloneGrowthHosts, CloneGrowthPreview, CloneSeriesOption,
+    SavedCloneGrowth,
+};
 use growth::{CloneGrowthRequest, Growth, GrowthSelection};
 use lld::CloneLldChoice;
 pub use lld::CloneLldRow;
@@ -45,6 +48,7 @@ pub struct CloneSetup {
     pub patterns: Vec<ClonePatternRequirement>,
     pub growth_samples: Vec<CloneSeriesOption>,
     pub review_visible_patterns: bool,
+    pub keep_pair_growth: bool,
 }
 
 #[derive(Deserialize)]
@@ -174,6 +178,7 @@ impl WorkcopyService {
             patterns: pattern_requirements(&model),
             growth_samples: growth::samples(&local, &model, &facts),
             review_visible_patterns: model.profile == AdapterProfile::V8_0,
+            keep_pair_growth: local.server_version().to_string() == "8.0.0",
         })
     }
 
@@ -283,7 +288,7 @@ impl WorkcopyService {
         let mut growth_preview = None;
         if let Some(growth) = growth {
             let Growth { transform, preview } = growth.plan(&mappings)?;
-            cardinalities.push(transform);
+            cardinalities.extend(transform);
             growth_preview = Some(preview);
         }
         complete_clone_series_colors(&source, &mut cardinalities, &[])
@@ -294,7 +299,7 @@ impl WorkcopyService {
             .map_err(|error| WorkcopyError::new(error.code()))?;
         validate_clone_references(&local)?;
         if let Some(preview) = &mut growth_preview {
-            preview.bind_to(request, local.fingerprint())?;
+            preview.bind_to(request, local.fingerprint(), &mappings)?;
         }
         Ok(PreparedSetup {
             mappings,
@@ -338,7 +343,7 @@ impl WorkcopyService {
             return Err(WorkcopyError::new("clone_mapping_incomplete"));
         }
         let target_ids: Vec<_> = request.hosts.values().flatten().collect();
-        if target_ids.is_empty()
+        if (target_ids.is_empty() && request.growth.is_none())
             || target_ids.iter().any(|id| !is_zabbix_id(id))
             || target_ids.iter().collect::<BTreeSet<_>>().len() != target_ids.len()
         {
@@ -357,6 +362,13 @@ impl WorkcopyService {
             let comparison = target_id
                 .as_ref()
                 .or_else(|| target_ids.iter().copied().find(|id| *id != source_id))
+                .or_else(|| {
+                    request
+                        .growth
+                        .as_ref()
+                        .map(|growth| &growth.target_hostid)
+                        .filter(|id| *id != source_id)
+                })
                 .or_else(|| {
                     inventory
                         .hosts
@@ -421,6 +433,7 @@ impl WorkcopyService {
                 })
                 .collect();
             mappings.push(SourceHostMapping {
+                added_series: None,
                 role_id: SourceRoleId(format!("host-{source_id}")),
                 source_host: resolved.source_host,
                 decision,

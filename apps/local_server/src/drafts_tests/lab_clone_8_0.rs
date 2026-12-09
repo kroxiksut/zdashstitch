@@ -60,7 +60,18 @@ async fn proxy(
             .is_some_and(|fixture| fixture.get("mode").is_some());
         assert_eq!(
             params["pages"].as_array().map(Vec::len),
-            Some(if restoring && !composite { 1 } else { 2 })
+            Some(
+                if lab
+                    .extended
+                    .as_ref()
+                    .is_some_and(|f| f["kept_pair"] == true && f.get("source_pages").is_none())
+                    || (restoring && !composite)
+                {
+                    1
+                } else {
+                    2
+                }
+            )
         );
         for page in params["pages"]
             .as_array()
@@ -73,6 +84,106 @@ async fn proxy(
             {
                 assert!(widget.get("widgetid").is_none());
             }
+        }
+        if let Some(fixture) = lab.extended.as_ref().filter(|f| f["kept_pair"] == true) {
+            if let Some(auto_start) = fixture.get("auto_start") {
+                assert_eq!(params["auto_start"], *auto_start);
+                assert_eq!(params["private"], 1);
+                assert_eq!(params["users"], json!([]));
+                assert_eq!(params["userGroups"], json!([]));
+            }
+            let widget_index = fixture["grow_widget_index"].as_u64().unwrap_or(0) as usize;
+            let fields = params["pages"][0]["widgets"][widget_index]["fields"]
+                .as_array()
+                .unwrap_or_else(|| panic!("outgoing fields"));
+            for (index, expected) in fixture["items"]
+                .as_array()
+                .unwrap_or_else(|| panic!("expected items"))
+                .iter()
+                .enumerate()
+            {
+                assert!(fields.iter().any(
+                    |f| f["name"] == format!("ds.0.itemids.{index}") && f["value"] == *expected
+                ));
+            }
+            if let Some(source_pages) = fixture.get("source_pages") {
+                assert_eq!(fields.len(), 7);
+                assert_eq!(
+                    fields
+                        .iter()
+                        .filter(|f| f["name"] == "ds.0.color.2")
+                        .count(),
+                    1
+                );
+                let mut actual = params["pages"].clone();
+                let mut expected = source_pages.clone();
+                actual[0]["widgets"][widget_index]["fields"]
+                    .as_array_mut()
+                    .unwrap_or_else(|| panic!("grown fields"))
+                    .retain(|f| {
+                        !matches!(f["name"].as_str(), Some("ds.0.itemids.2" | "ds.0.color.2"))
+                    });
+                for pages in [&mut actual, &mut expected] {
+                    pages[0]["widgets"][widget_index]["fields"]
+                        .as_array_mut()
+                        .unwrap_or_else(|| panic!("retained fields"))
+                        .sort_by(|left, right| left["name"].as_str().cmp(&right["name"].as_str()));
+                }
+                assert!(
+                    actual == expected,
+                    "dashboard.create changed retained content"
+                );
+            }
+        }
+        if let Some(fixture) = lab.extended.as_ref().filter(|f| f["two_growths"] == true) {
+            assert_eq!(params["auto_start"], "0");
+            assert_eq!(params["private"], 1);
+            assert_eq!(params["users"], json!([]));
+            assert_eq!(params["userGroups"], json!([]));
+            let mut retained = params["pages"].clone();
+            let mut source = fixture["source_pages"].clone();
+            for (index, group) in fixture["growth_groups"]
+                .as_array()
+                .unwrap_or_else(|| panic!("two groups"))
+                .iter()
+                .enumerate()
+            {
+                let fields = retained[0]["widgets"][index]["fields"]
+                    .as_array_mut()
+                    .unwrap_or_else(|| panic!("grown fields"));
+                assert_eq!(fields.len(), 7);
+                for (slot, item) in group["items"]
+                    .as_array()
+                    .unwrap_or_else(|| panic!("ordered items"))
+                    .iter()
+                    .enumerate()
+                {
+                    assert!(
+                        fields
+                            .iter()
+                            .any(|field| field["name"] == format!("ds.0.itemids.{slot}")
+                                && field["value"] == *item)
+                    );
+                }
+                assert!(fields.iter().any(|field| field["name"] == "ds.0.color.2"
+                    && field["value"] == group["added_color"]));
+                fields.retain(|field| {
+                    !matches!(
+                        field["name"].as_str(),
+                        Some("ds.0.itemids.2" | "ds.0.color.2")
+                    )
+                });
+                let source_fields = source[0]["widgets"][index]["fields"]
+                    .as_array_mut()
+                    .unwrap_or_else(|| panic!("retained fields"));
+                for fields in [fields, source_fields] {
+                    fields.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+                }
+            }
+            assert!(
+                retained == source,
+                "unchanged original pages and retained fields"
+            );
         }
         lab.sends.fetch_add(1, Ordering::SeqCst);
     } else if dashboard_update {
@@ -153,6 +264,15 @@ async fn proxy(
             .is_some_and(|fixture| body["params"]["dashboardids"] == json!([fixture["simple"]]))
         {
             source["private"] = json!("0");
+        } else if lab
+            .extended
+            .as_ref()
+            .is_some_and(|fixture| fixture.get("source_pages").is_some())
+            && let Some(second_page) = source["pages"]
+                .as_array_mut()
+                .and_then(|pages| pages.get_mut(1))
+        {
+            second_page["name"] = json!("Changed second page observation");
         } else {
             source["name"] = json!("Changed source observation");
         }
@@ -164,6 +284,62 @@ async fn proxy(
     }
     if let Some(fixture) = &lab.extended {
         match (lab.changed_evidence.load(Ordering::SeqCst), method) {
+            (24, "dashboard.get")
+                if fixture.get("source_pages").is_some()
+                    && body["params"]["dashboardids"] == json!([lab.source])
+                    && body["params"]["selectPages"] == "extend" =>
+            {
+                if let Some(source) = envelope["result"]
+                    .as_array_mut()
+                    .and_then(|rows| rows.first_mut())
+                {
+                    source["pages"][1]["widgets"][0]["type"] = json!("synthetic_unknown");
+                }
+            }
+            (21..=23, "item.get") if fixture["kept_pair"] == true => {
+                let index = lab.changed_evidence.load(Ordering::SeqCst) - 21;
+                for row in envelope["result"]
+                    .as_array_mut()
+                    .into_iter()
+                    .flatten()
+                    .filter(|row| row["itemid"] == fixture["items"][index])
+                {
+                    row["status"] = json!("1");
+                }
+            }
+            (change @ 25..=29, "item.get") if fixture.get("neighbor_item").is_some() => {
+                let id = if change <= 27 {
+                    &fixture["items"][2]
+                } else {
+                    &fixture["neighbor_item"]
+                };
+                if let Some(items) = envelope["result"].as_array_mut() {
+                    if matches!(change, 25 | 28) {
+                        items.retain(|item| item["itemid"] != *id);
+                    } else if let Some(item) = items.iter_mut().find(|item| item["itemid"] == *id) {
+                        let (field, observed) = match change {
+                            26 | 29 => ("units", "changed unit"),
+                            _ => ("value_type", "0"),
+                        };
+                        item[field] = json!(observed);
+                    }
+                }
+            }
+            (change @ 30..=37, "item.get") if fixture["two_growths"] == true => {
+                let slot = (change - 30).min(5);
+                let id = &fixture["growth_groups"][slot / 3]["items"][slot % 3];
+                if let Some(rows) = envelope["result"].as_array_mut() {
+                    if change == 36 {
+                        rows.retain(|row| row["itemid"] != *id);
+                    } else if let Some(row) = rows.iter_mut().find(|row| row["itemid"] == *id) {
+                        if change == 37 {
+                            row["units"] = json!("changed unit");
+                        } else {
+                            row["status"] = json!("1");
+                        }
+                    }
+                }
+            }
             (1 | 9, "item.get")
                 if body["params"]["selectDiscoveryData"]
                     .as_array()
@@ -286,15 +462,25 @@ async fn restart(app: &mut App, connection: &str) {
     assert_eq!(profile["profile"]["mode"], "read_only");
 }
 
-async fn stage(app: &App, path: &str, name: &str, fixture: &Value) -> (String, Value) {
-    let (status, setup) = app.call("GET", path, None).await;
-    assert_eq!(status, StatusCode::OK, "clone setup: {}", setup["code"]);
-    let sample = setup["growth_samples"]
+fn growth_sample<'a>(setup: &'a Value, fixture: &Value) -> &'a Value {
+    setup["growth_samples"]
         .as_array()
         .into_iter()
         .flatten()
-        .find(|sample| sample["hostid"] == fixture["grow_source"])
-        .unwrap_or_else(|| panic!("two-row Graph growth sample"));
+        .find(|sample| {
+            sample["hostid"] == fixture["grow_source"]
+                && fixture.get("grow_widget_index").is_none_or(|index| {
+                    sample["field"]["widget"]["page_index"] == 0
+                        && sample["field"]["widget"]["widget_index"] == *index
+                })
+        })
+        .unwrap_or_else(|| panic!("two-row Graph growth sample"))
+}
+
+async fn save_growth(app: &App, path: &str, name: &str, fixture: &Value) -> Value {
+    let (status, setup) = app.call("GET", path, None).await;
+    assert_eq!(status, StatusCode::OK, "clone setup: {}", setup["code"]);
+    let sample = growth_sample(&setup, fixture);
     let mut setup_input = json!({
         "revision":setup["revision"], "source_fingerprint":setup["source_fingerprint"],
         "name":name,"hosts":fixture["mapping"],
@@ -357,9 +543,19 @@ async fn stage(app: &App, path: &str, name: &str, fixture: &Value) -> (String, V
         .await;
     assert_eq!(status, StatusCode::OK, "clone growth: {}", growth["code"]);
     assert_eq!(growth["after"].as_array().map(Vec::len), Some(3));
+    if fixture.get("source_pages").is_some() {
+        assert_eq!(growth["before"].as_array().map(Vec::len), Some(2));
+        assert_eq!(growth["after"][0], growth["before"][0]);
+        assert_eq!(growth["after"][1], growth["before"][1]);
+    }
     setup_input["growth_fingerprint"] = growth["fingerprint"].clone();
     let (status, branch) = app.call("POST", path, Some(setup_input)).await;
     assert_eq!(status, StatusCode::OK, "clone save: {}", branch["code"]);
+    branch
+}
+
+async fn stage(app: &App, path: &str, name: &str, fixture: &Value) -> (String, Value) {
+    let branch = save_growth(app, path, name, fixture).await;
     assert!(
         branch["blocked"].is_null(),
         "clone blocked: {}",
@@ -379,6 +575,10 @@ enum FixtureKind {
     Composite,
     MultiWorkcopy,
     ReplaceHost,
+    KeptPair,
+    KeptPairMultipage,
+    KeptPairIndependent,
+    KeptPairTwoGrowths,
 }
 
 async fn connect_lab(
@@ -394,6 +594,19 @@ async fn connect_lab(
         FixtureKind::Extended => (
             "exact-8.0.0-extended-clone-fixture",
             "ZDashstitch Clone Extended ",
+        ),
+        FixtureKind::KeptPair => ("exact-8.0.0-kept-pair-fixture", "ZDashstitch Keep Pair "),
+        FixtureKind::KeptPairMultipage => (
+            "exact-8.0.0-kept-pair-multipage-fixture",
+            "ZDashstitch Keep Multipage ",
+        ),
+        FixtureKind::KeptPairIndependent => (
+            "exact-8.0.0-kept-pair-independent-fixture",
+            "ZDashstitch Keep Independent ",
+        ),
+        FixtureKind::KeptPairTwoGrowths => (
+            "exact-8.0.0-kept-pair-two-growths-fixture",
+            "ZDashstitch Keep Two Growths ",
         ),
         FixtureKind::Basic => ("exact-8.0.0-clone-fixture", "ZDashstitch clone 8.0 "),
         FixtureKind::Composite => (
@@ -474,6 +687,15 @@ async fn connect_lab(
         )
         .await;
     assert_eq!(status, StatusCode::OK, "connect: {}", response["code"]);
+    assert_eq!(
+        response["profile"]["mode"],
+        "read_only",
+        "connection checks: {:?}",
+        response["report"]["steps"].as_array().map(|steps| steps
+            .iter()
+            .filter_map(|step| step["code"].as_str())
+            .collect::<Vec<_>>())
+    );
     (app, lab, proxy_task, connection, fixture)
 }
 
@@ -1395,5 +1617,433 @@ async fn lab_z80_multi_clone_http() {
         assert_eq!(result["clone_source_check"], "current");
     }
     assert_eq!(lab.sends.load(Ordering::SeqCst), 1);
+    proxy_task.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires the authorized exact 8.0.0 two-row memory fixture"]
+async fn lab_z80_keep_pair_growth_http() {
+    keep_pair_growth_http(FixtureKind::KeptPair).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires the authorized exact 8.0.0 two-page memory fixture"]
+async fn lab_z80_keep_pair_growth_multipage_http() {
+    reject_unknown_widget_in_source(FixtureKind::KeptPairMultipage).await;
+    keep_pair_growth_http(FixtureKind::KeptPairMultipage).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires the authorized exact 8.0.0 independent two-Graph fixture"]
+async fn lab_z80_keep_pair_growth_independent_graphs_http() {
+    reject_unknown_widget_in_source(FixtureKind::KeptPairIndependent).await;
+    keep_pair_growth_http(FixtureKind::KeptPairIndependent).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires the authorized exact 8.0.0 independent two-growth fixture"]
+async fn lab_z80_clone_growth_hosts_after_reopen() {
+    let (mut app, lab, proxy_task, connection, fixture) = connect_lab(FixtureKind::KeptPairTwoGrowths).await;
+    let (status, imported) = app.call("POST", &format!("/api/server/{connection}/dashboards/{}/import", lab.source), Some(json!({"scope":"dashboard"}))).await;
+    assert_eq!(status, StatusCode::CREATED, "import {}", imported["code"]);
+    let local = imported["local_id"].as_str().unwrap_or_else(|| panic!("source draft"));
+    let path = format!("/api/drafts/{local}/clone");
+    let (status, setup) = app.call("GET", &path, None).await;
+    assert_eq!(status, StatusCode::OK, "setup {}", setup["code"]);
+    let source_id = fixture["grow_source"].as_str().unwrap_or_else(|| panic!("source host"));
+    let source_name = setup["hosts"].as_array().into_iter().flatten().find(|h| h["hostid"] == source_id)
+        .and_then(|h| h["name"].as_str()).unwrap_or_else(|| panic!("source name"));
+    let saved = save_growth(&app, &path, &lab.title, &fixture).await;
+    let id = saved["clone_id"].as_str().unwrap_or_else(|| panic!("clone"));
+    restart(&mut app, &connection).await;
+    let (status, reopened) = app.call("GET", &format!("{path}/{id}"), None).await;
+    assert_eq!(status, StatusCode::OK, "reopen {}", reopened["code"]);
+    let fingerprint = reopened["local_fingerprint"].as_str().unwrap_or_else(|| panic!("fingerprint"));
+    for (host_id, name, reason) in [
+        (&fixture["grow_source"], source_name, Some("source")),
+        (&fixture["grow_target"], fixture["target_name"].as_str().unwrap_or_else(|| panic!("target name")), Some("selected")),
+        (&fixture["growth_groups"][1]["grow_target"], fixture["growth_groups"][1]["target_name"].as_str().unwrap_or_else(|| panic!("free name")), None),
+    ] {
+        let mut query = reqwest::Url::parse("http://localhost/").unwrap_or_else(|_| panic!("url"));
+        query.query_pairs_mut().append_pair("search", name).append_pair("expected_local_fingerprint", fingerprint);
+        let uri = format!("{path}/{id}/growth/hosts?{}", query.query().unwrap_or_default());
+        let (status, found) = app.call("GET", &uri, None).await;
+        assert_eq!(status, StatusCode::OK, "search {}", found["code"]);
+        let row = found["hosts"].as_array().into_iter().flatten().find(|row| row["hostid"] == *host_id).unwrap_or_else(|| panic!("expected host missing"));
+        assert_eq!(row["unavailable_reason"].as_str(), reason);
+    }
+    let stale = format!("{path}/{id}/growth/hosts?search=&expected_local_fingerprint={}", "0".repeat(64));
+    assert_eq!(app.call("GET", &stale, None).await.0, StatusCode::CONFLICT);
+    assert_eq!(lab.sends.load(Ordering::SeqCst), 0);
+    proxy_task.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires the authorized exact 8.0.0 independent two-growth fixture"]
+async fn lab_z80_keep_pair_two_growths_same_clone_http() {
+    let kind = FixtureKind::KeptPairTwoGrowths;
+    reject_unknown_widget_in_source(kind).await;
+    let (mut app, lab, proxy_task, connection, fixture) = connect_lab(kind).await;
+    let (status, imported) = app
+        .call(
+            "POST",
+            &format!("/api/server/{connection}/dashboards/{}/import", lab.source),
+            Some(json!({"scope":"dashboard"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "import {}", imported["code"]);
+    let local = imported["local_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("source draft"));
+    let path = format!("/api/drafts/{local}/clone");
+    let saved = save_growth(&app, &path, &lab.title, &fixture).await;
+    assert_eq!(saved["blocked"], Value::Null);
+    assert_eq!(saved["can_extend_growth"], true);
+    assert_eq!(saved["growth"].as_array().map(Vec::len), Some(1));
+    let clone_id = saved["clone_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("clone ID"));
+    let branch = format!("{path}/{clone_id}");
+    let growth_path = format!("{branch}/growth");
+    let plan_path = format!("{branch}/plan");
+    let confirm_path = format!("/api/drafts/{local}/publication/confirm");
+    let enable_path = format!("/api/connections/{connection}/enable-writes");
+
+    restart(&mut app, &connection).await;
+    let (status, reopened) = app.call("GET", &branch, None).await;
+    assert_eq!(status, StatusCode::OK, "reopen 3+2 {}", reopened["code"]);
+    assert_eq!(reopened["growth"], saved["growth"]);
+    let (status, enabled) = app
+        .call("POST", &enable_path, Some(json!({"confirmed":true})))
+        .await;
+    assert_eq!(status, StatusCode::OK, "enable {}", enabled["code"]);
+    let old_request = json!({"kept_digest":saved["kept_digest"],"copy_source_access":true});
+    let old_plan = composite_plan(&app, &plan_path, &old_request).await;
+
+    let (status, options) = app.call("GET", &growth_path, None).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "extension options {}",
+        options["code"]
+    );
+    assert_eq!(options.as_array().map(Vec::len), Some(2));
+    let second = &fixture["growth_groups"][1];
+    let sample = options
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|sample| sample["hostid"] == second["grow_source"])
+        .unwrap_or_else(|| panic!("sample from the second graph"));
+    assert_eq!(sample["field"]["widget"]["widget_index"], 1);
+    let input = json!({"expected_local_fingerprint":reopened["local_fingerprint"],"growth":{
+        "sample":sample["field"],"target_hostid":second["grow_target"]}});
+    for host in [&fixture["grow_target"], &second["grow_source"]] {
+        let mut invalid = input.clone();
+        invalid["growth"]["target_hostid"] = host.clone();
+        assert_ne!(
+            app.call("POST", &growth_path, Some(invalid)).await.0,
+            StatusCode::OK
+        );
+    }
+    let (status, preview) = app.call("POST", &growth_path, Some(input.clone())).await;
+    assert_eq!(status, StatusCode::OK, "preview 3+3 {}", preview["code"]);
+    assert_eq!(preview["before"].as_array().map(Vec::len), Some(2));
+    assert_eq!(preview["after"].as_array().map(Vec::len), Some(3));
+    assert_eq!(preview["before"][0], preview["after"][0]);
+    assert_eq!(preview["before"][1], preview["after"][1]);
+    assert_eq!(preview["after"][2]["key"], second["key"]);
+    assert_eq!(preview["after"][2]["host"], second["target_name"]);
+    let mut stale_preview = input.clone();
+    stale_preview["growth_fingerprint"] = json!("old preview");
+    let (status, refused) = app.call("POST", &growth_path, Some(stale_preview)).await;
+    assert_ne!(status, StatusCode::OK);
+    assert_eq!(refused["code"], "clone_growth_preview_required");
+
+    let mut commit = input;
+    commit["growth_fingerprint"] = preview["fingerprint"].clone();
+    let (status, saved_twice) = app.call("POST", &growth_path, Some(commit.clone())).await;
+    assert_eq!(status, StatusCode::OK, "save 3+3 {}", saved_twice["code"]);
+    assert_eq!(saved_twice["clone_id"], clone_id);
+    assert_eq!(saved_twice["blocked"], Value::Null);
+    assert_eq!(saved_twice["can_extend_growth"], false);
+    assert_eq!(saved_twice["growth"].as_array().map(Vec::len), Some(2));
+    assert_eq!(saved_twice["growth"][0], saved["growth"][0]);
+    assert_eq!(saved_twice["growth"][1]["before"], preview["before"]);
+    assert_eq!(saved_twice["growth"][1]["after"], preview["after"]);
+    assert_ne!(
+        saved_twice["local_fingerprint"],
+        reopened["local_fingerprint"]
+    );
+    assert_ne!(
+        app.call("POST", &growth_path, Some(commit)).await.0,
+        StatusCode::OK
+    );
+    let confirmation = |plan: &Value, saved: &Value| {
+        json!({"handle":plan["handle"],"plan_id":plan["plan_id"],"name":plan["name"],
+        "kept_digest":saved["kept_digest"],"confirmed":true,"acknowledge_public_access":false})
+    };
+    let (_, stale_plan) = app
+        .call("POST", &confirm_path, Some(confirmation(&old_plan, &saved)))
+        .await;
+    assert_ne!(stale_plan["sent"], true);
+    assert_eq!(lab.sends.load(Ordering::SeqCst), 0, "old plan invalidated");
+
+    restart(&mut app, &connection).await;
+    let (status, reopened) = app.call("GET", &branch, None).await;
+    assert_eq!(status, StatusCode::OK, "reopen 3+3 {}", reopened["code"]);
+    for key in [
+        "clone_id",
+        "local_fingerprint",
+        "growth",
+        "targets",
+        "pages",
+        "widgets",
+    ] {
+        assert_eq!(reopened[key], saved_twice[key]);
+    }
+    assert_eq!(reopened["pages"], 2);
+    assert_eq!(reopened["widgets"], 3);
+    assert_eq!(
+        app.call("POST", &enable_path, Some(json!({"confirmed":true})))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let request = json!({"kept_digest":reopened["kept_digest"],"copy_source_access":true});
+    for change in [24, 30, 31, 32, 33, 34, 35, 36, 37] {
+        lab.changed_evidence.store(change, Ordering::SeqCst);
+        assert_ne!(
+            app.call("POST", &plan_path, Some(request.clone())).await.0,
+            StatusCode::OK,
+            "plan drift {change}"
+        );
+        lab.changed_evidence.store(0, Ordering::SeqCst);
+        let plan = composite_plan(&app, &plan_path, &request).await;
+        lab.changed_evidence.store(change, Ordering::SeqCst);
+        let (_, refused) = app
+            .call("POST", &confirm_path, Some(confirmation(&plan, &reopened)))
+            .await;
+        assert_ne!(refused["sent"], true, "send drift {change}");
+        assert_eq!(lab.sends.load(Ordering::SeqCst), 0);
+        lab.changed_evidence.store(0, Ordering::SeqCst);
+    }
+    for fault in [&lab.stale, &lab.role_revoked] {
+        fault.store(true, Ordering::SeqCst);
+        assert_ne!(
+            app.call("POST", &plan_path, Some(request.clone())).await.0,
+            StatusCode::OK
+        );
+        fault.store(false, Ordering::SeqCst);
+        let plan = composite_plan(&app, &plan_path, &request).await;
+        fault.store(true, Ordering::SeqCst);
+        let (_, refused) = app
+            .call("POST", &confirm_path, Some(confirmation(&plan, &reopened)))
+            .await;
+        assert_ne!(refused["sent"], true);
+        assert_eq!(lab.sends.load(Ordering::SeqCst), 0);
+        fault.store(false, Ordering::SeqCst);
+    }
+    let plan = composite_plan(&app, &plan_path, &request).await;
+    let (_, sent) = app
+        .call("POST", &confirm_path, Some(confirmation(&plan, &reopened)))
+        .await;
+    assert_eq!(
+        sent["state"], "verified",
+        "create/read-back {}",
+        sent["code"]
+    );
+    assert_eq!(sent["clone_source_check"], "current");
+    assert_eq!(lab.sends.load(Ordering::SeqCst), 1);
+    let _ = app
+        .call("POST", &confirm_path, Some(confirmation(&plan, &reopened)))
+        .await;
+    assert_eq!(lab.sends.load(Ordering::SeqCst), 1);
+    proxy_task.abort();
+}
+
+async fn reject_unknown_widget_in_source(kind: FixtureKind) {
+    let (app, lab, proxy_task, connection, fixture) = connect_lab(kind).await;
+    lab.changed_evidence.store(24, Ordering::SeqCst);
+    let (status, imported) = app
+        .call(
+            "POST",
+            &format!("/api/server/{connection}/dashboards/{}/import", lab.source),
+            Some(json!({"scope":"dashboard"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "import {}", imported["code"]);
+    let local = imported["local_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("source draft"));
+    let path = format!("/api/drafts/{local}/clone");
+    let branch = save_growth(&app, &path, &format!("{} unknown", lab.title), &fixture).await;
+    assert_eq!(branch["pages"], 2);
+    assert_eq!(branch["widgets"], 3);
+    assert_eq!(branch["blocked"], "write_contract_unverified");
+    let (status, _) = app
+        .call(
+            "POST",
+            &format!("/api/connections/{connection}/enable-writes"),
+            Some(json!({"confirmed":true})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let id = branch["clone_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("saved clone identifier"));
+    let (status, plan) = app
+        .call(
+            "POST",
+            &format!("{path}/{id}/plan"),
+            Some(json!({"copy_source_access":true})),
+        )
+        .await;
+    assert_ne!(status, StatusCode::OK);
+    assert_eq!(plan["code"], "write_contract_unverified");
+    assert_eq!(lab.sends.load(Ordering::SeqCst), 0);
+    proxy_task.abort();
+}
+
+async fn keep_pair_growth_http(kind: FixtureKind) {
+    let (mut app, lab, proxy_task, connection, fixture) = connect_lab(kind).await;
+    let independent = matches!(kind, FixtureKind::KeptPairIndependent);
+    let multipage = independent || matches!(kind, FixtureKind::KeptPairMultipage);
+    let (status, imported) = app
+        .call(
+            "POST",
+            &format!("/api/server/{connection}/dashboards/{}/import", lab.source),
+            Some(json!({"scope":"dashboard"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "import {}", imported["code"]);
+    let local = imported["local_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("source draft"));
+    let path = format!("/api/drafts/{local}/clone");
+    let confirm = format!("/api/drafts/{local}/publication/confirm");
+    let (_, setup) = app.call("GET", &path, None).await;
+    assert_eq!(setup["keep_pair_growth"], true);
+    if multipage {
+        assert_eq!(setup["growth_samples"].as_array().map(Vec::len), Some(4));
+    }
+    let sample = growth_sample(&setup, &fixture);
+    for duplicate in fixture["mapping"]
+        .as_object()
+        .unwrap_or_else(|| panic!("kept hosts"))
+        .keys()
+    {
+        let input = json!({"revision":setup["revision"],"source_fingerprint":setup["source_fingerprint"],
+            "name":lab.title,"hosts":fixture["mapping"],"growth":{"sample":sample["field"],"target_hostid":duplicate}});
+        assert_ne!(
+            app.call("POST", &format!("{path}/preview-growth"), Some(input))
+                .await
+                .0,
+            StatusCode::OK
+        );
+    }
+    if independent {
+        let input = json!({"revision":setup["revision"],"source_fingerprint":setup["source_fingerprint"],
+            "name":lab.title,"hosts":fixture["mapping"],"growth":{"sample":sample["field"],"target_hostid":fixture["incompatible_host"]}});
+        let (status, rejected) = app
+            .call("POST", &format!("{path}/preview-growth"), Some(input))
+            .await;
+        assert_ne!(status, StatusCode::OK);
+        assert_eq!(rejected["code"], "clone_growth_metric_incompatible");
+        assert_eq!(lab.sends.load(Ordering::SeqCst), 0);
+    }
+    let (plan_path, kept) = stage(&app, &path, &lab.title, &fixture).await;
+    restart(&mut app, &connection).await;
+    let branch_path = plan_path
+        .strip_suffix("/plan")
+        .unwrap_or_else(|| panic!("clone plan path"));
+    let (status, reopened) = app.call("GET", branch_path, None).await;
+    assert_eq!(status, StatusCode::OK, "reopen {}", reopened["code"]);
+    assert_eq!(reopened["name"], lab.title);
+    assert_eq!(reopened["kept_digest"], kept);
+    assert_eq!(reopened["blocked"], Value::Null);
+    if multipage {
+        assert_eq!(reopened["pages"], 2);
+        assert_eq!(reopened["widgets"], 3);
+    }
+    let (status, enabled) = app
+        .call(
+            "POST",
+            &format!("/api/connections/{connection}/enable-writes"),
+            Some(json!({"confirmed":true})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "enable {}", enabled["code"]);
+    let rotation_off = fixture["auto_start"] == "0";
+    let request = json!({"kept_digest":kept,"copy_source_access":rotation_off});
+    let confirmation = |plan: &Value| json!({"handle":plan["handle"],"plan_id":plan["plan_id"],"name":plan["name"],"kept_digest":kept,"confirmed":true,"acknowledge_public_access":false});
+    let last_change = if independent {
+        29
+    } else if multipage {
+        24
+    } else {
+        23
+    };
+    for change in 21..=last_change {
+        lab.changed_evidence.store(change, Ordering::SeqCst);
+        assert_ne!(
+            app.call("POST", &plan_path, Some(request.clone())).await.0,
+            StatusCode::OK,
+            "plan allowed changed evidence {change}"
+        );
+        assert_eq!(lab.sends.load(Ordering::SeqCst), 0);
+        lab.changed_evidence.store(0, Ordering::SeqCst);
+        let (status, plan) = app.call("POST", &plan_path, Some(request.clone())).await;
+        assert_eq!(status, StatusCode::OK, "fresh plan {}", plan["code"]);
+        lab.changed_evidence.store(change, Ordering::SeqCst);
+        let (_, rejected) = app.call("POST", &confirm, Some(confirmation(&plan))).await;
+        assert_ne!(
+            rejected["sent"], true,
+            "sent with changed evidence {change}"
+        );
+        assert_eq!(lab.sends.load(Ordering::SeqCst), 0);
+        lab.changed_evidence.store(0, Ordering::SeqCst);
+    }
+    if rotation_off {
+        for (issue, fault) in [
+            ("changed source", &lab.stale),
+            ("revoked role", &lab.role_revoked),
+        ] {
+            fault.store(true, Ordering::SeqCst);
+            assert_ne!(
+                app.call("POST", &plan_path, Some(request.clone())).await.0,
+                StatusCode::OK,
+                "plan allowed {issue}"
+            );
+            assert_eq!(lab.sends.load(Ordering::SeqCst), 0);
+            fault.store(false, Ordering::SeqCst);
+
+            let (status, plan) = app.call("POST", &plan_path, Some(request.clone())).await;
+            assert_eq!(status, StatusCode::OK, "before {issue} {}", plan["code"]);
+            fault.store(true, Ordering::SeqCst);
+            let (_, rejected) = app.call("POST", &confirm, Some(confirmation(&plan))).await;
+            assert_ne!(rejected["sent"], true, "sent with {issue}");
+            assert_eq!(lab.sends.load(Ordering::SeqCst), 0);
+            fault.store(false, Ordering::SeqCst);
+        }
+    }
+    let (status, plan) = app.call("POST", &plan_path, Some(request.clone())).await;
+    assert_eq!(status, StatusCode::OK, "final plan {}", plan["code"]);
+    let (_, sent) = app.call("POST", &confirm, Some(confirmation(&plan))).await;
+    assert_eq!(
+        sent["state"], "verified",
+        "create/read-back {}",
+        sent["code"]
+    );
+    assert_eq!(sent["clone_source_check"], "current");
+    assert_eq!(lab.sends.load(Ordering::SeqCst), 1);
+    let (status, collision) = app.call("POST", &plan_path, Some(request)).await;
+    assert_ne!(status, StatusCode::OK);
+    assert_eq!(
+        lab.sends.load(Ordering::SeqCst),
+        1,
+        "duplicate {}",
+        collision["code"]
+    );
     proxy_task.abort();
 }

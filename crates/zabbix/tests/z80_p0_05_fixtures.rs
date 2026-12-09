@@ -84,6 +84,11 @@ fn synthetic_dashboard_preserves_new_and_opaque_fields_without_authority() {
         .find("svggraph")
         .unwrap_or_else(|| panic!("svggraph"));
     assert!(graph.knows_field("show_hostnames", WidgetFieldType::Integer));
+    assert!(graph.knows_field("legend", WidgetFieldType::Integer));
+    assert!(!graph.flags.create && !graph.flags.edit);
+    assert!(!graph.knows_field("legend", WidgetFieldType::String));
+    assert!(!graph.knows_field("legend_lines", WidgetFieldType::Integer));
+    assert!(!graph.field_editable("legend", WidgetFieldType::Integer));
     assert!(graph.knows_field("ds.12.item_tags.4.tag", WidgetFieldType::String));
     assert!(!graph.knows_field("ds.12.item_tags.4.tag", WidgetFieldType::Item));
     assert!(!graph.field_editable("show_hostnames", WidgetFieldType::Integer));

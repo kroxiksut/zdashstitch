@@ -285,6 +285,8 @@ def project_schema_name(project):
         return 'project-v2.schema.json'
     if fmt == 'zdashstitch.project/v3':
         return 'project-v3.schema.json'
+    if fmt == 'zdashstitch.project/v4':
+        return 'project-v4.schema.json'
     raise ProjectValidationError('project_format', f'unsupported project format: {fmt!r}')
 
 
@@ -413,7 +415,7 @@ def validate_project_shape(project, expected_format=None):
     if root_kind != kind:
         raise ProjectValidationError('project_kind_root', 'project kind does not match root object')
     if kind == 'dashboard':
-        if ('rotation' in root) != (fmt == 'zdashstitch.project/v3'):
+        if fmt != 'zdashstitch.project/v4' and ('rotation' in root) != (fmt == 'zdashstitch.project/v3'):
             raise ProjectValidationError('dashboard_rotation', 'rotation is required in project/v3 and forbidden in project/v2')
         if 'rotation' in root:
             rotation = root['rotation']
@@ -422,6 +424,17 @@ def validate_project_shape(project, expected_format=None):
                     or type(rotation['display_period']) is not int
                     or rotation['display_period'] not in {10, 30, 60, 120, 600, 1800, 3600}):
                 raise ProjectValidationError('dashboard_rotation', 'invalid dashboard rotation settings')
+    pages = root['pages'] if kind == 'dashboard' else [root]
+    if isinstance(pages, list):
+        for page in pages:
+            if not isinstance(page, dict) or 'display_period' not in page:
+                continue
+            period = page['display_period']
+            if (fmt != 'zdashstitch.project/v4' or type(period) is not int
+                    or period not in {0, 10, 30, 60, 120, 600, 1800, 3600}):
+                raise ProjectValidationError(
+                    'page_display_period', 'page display period must be a supported interval in project/v4'
+                )
     if provenance_kind == 'migrated_v1':
         has_page = 'source_page_id' in provenance
         if kind == 'dashboard' and has_page:

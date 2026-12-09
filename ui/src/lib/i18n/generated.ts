@@ -52,6 +52,23 @@ export const catalogs = {
     "about.third_party.subtitle": "The list is built with the program; license texts are embedded in it.",
     "about.third_party.title": "Third-party components",
     "about.title": "About and licenses",
+    "binding_review.check": "Check bindings with selected hosts",
+    "binding_review.choice_required": "Several items match. Select the item for this field.",
+    "binding_review.clear_selections": "Clear new selections",
+    "binding_review.confirm_ready": "Confirm ready bindings ({count})",
+    "binding_review.empty_mask": "No matches are visible. Review this mask separately.",
+    "binding_review.host": "Host",
+    "binding_review.host_id": "Host ID {id}",
+    "binding_review.lld": "Discovered item (LLD)",
+    "binding_review.mask": "Mask",
+    "binding_review.metric": "Item",
+    "binding_review.ready": "Ready to confirm",
+    "binding_review.reopen": "Recheck saved bindings",
+    "binding_review.review_again": "Review this binding again",
+    "binding_review.revision_changed": "The draft changed. Reload it and check the binding again.",
+    "binding_review.saved": "Confirmed",
+    "binding_review.targets": "Target hosts",
+    "binding_review.unchecked": "Awaiting review",
     "bindings.a11y.steps": "Wizard steps",
     "bindings.action.back": "Back",
     "bindings.action.check_all": "Check all",
@@ -324,6 +341,7 @@ export const catalogs = {
     "clone.confirm_kept": "I confirm this list.",
     "clone.confirm_title": "Create a dashboard copy",
     "clone.copied_access_visible_part": "The copy includes only recipients visible to your account.",
+    "clone.copy_and_configure": "Copy and configure clone",
     "clone.copy_source_access": "Copy access from the source dashboard",
     "clone.edit": "Change clone settings",
     "clone.error.growth_color": "The sample series needs a saved color before it can be copied.",
@@ -346,11 +364,22 @@ export const catalogs = {
     "clone.growth.added": "Added",
     "clone.growth.after": "Series in the clone",
     "clone.growth.before": "Source series",
+    "clone.growth.extend": "Add a series to the other graph",
+    "clone.growth.extension_invalid": "This selection cannot be used. Choose a different host that is not already in the source or clone, or reopen the graph selection.",
+    "clone.growth.help": "Choose an existing series and the host to add. The preview will compare the source and clone.",
     "clone.growth.host": "Host for the new series",
+    "clone.growth.host_selected_used": "already selected for this clone",
+    "clone.growth.host_source_used": "already in the source dashboard",
+    "clone.growth.keep_or_replace_pair": "Keep both existing hosts or select replacements for both series.",
+    "clone.growth.metric_key": "Item key",
+    "clone.growth.no_eligible": "No independent two-series graphs are available for this clone.",
     "clone.growth.none": "Keep the current number of series",
     "clone.growth.option": "Page {page}, widget {widget}, data set {dataset}, row {row} — {host} · {item}",
     "clone.growth.preview": "Preview series",
+    "clone.growth.replace_pair": "To add a series, choose replacement hosts for both existing series in its data set.",
+    "clone.growth.review_location": "{name} · page {page}, widget {widget}, data set {dataset}",
     "clone.growth.sample": "Series to copy",
+    "clone.growth.simple_option": "Page {page} · {widget} — {host} · {item}",
     "clone.growth.title": "Expand an SVG graph from two to three series",
     "clone.keep_patterns": "Keep these patterns. The copy can show data from the source area.",
     "clone.keep_source": "Keep the source host",
@@ -359,6 +388,19 @@ export const catalogs = {
     "clone.lld.prototype": "Discovery prototype",
     "clone.lld.review": "Check metric mappings",
     "clone.lld.row": "Page {page}, widget {widget} — discovered item on {host}",
+    "clone.mapping.check_required": "Check the metric mappings before saving.",
+    "clone.mapping.choose_change": "Choose at least one replacement or add a host to a graph.",
+    "clone.mapping.choose_hosts": "Choose a destination or keep the source for every host.",
+    "clone.mapping.connect_required": "Connect to the source Zabbix to check the mappings.",
+    "clone.mapping.help": "Choose a destination for each source host, then check the metric matches. Review the graph patterns below before saving.",
+    "clone.mapping.name_required": "Enter a name for the new dashboard.",
+    "clone.mapping.preview_help": "Original layout without values. The host choices on this screen are not reflected here yet.",
+    "clone.mapping.preview_title": "Source dashboard",
+    "clone.mapping.review_growth": "Check the selected graph and host, then review the changes.",
+    "clone.mapping.review_patterns": "Choose and review an action for each graph pattern.",
+    "clone.mapping.select_instances": "Choose an instance for each discovered metric.",
+    "clone.mapping.technical": "Technical details",
+    "clone.mapping.unsupported_sources": "Some widget sources cannot yet be mapped safely. Review the unsupported sources before continuing.",
     "clone.name": "Name of the new dashboard",
     "clone.narrow_search": "Narrow the search to see more relevant hosts.",
     "clone.open": "Set up a clone",
@@ -371,7 +413,7 @@ export const catalogs = {
     "clone.pattern.preview": "Preview matches",
     "clone.pattern.replace": "Use a new pattern",
     "clone.pattern.scope": "Matches are checked only on the selected target hosts visible to this account. The same mask may match other hosts in Zabbix.",
-    "clone.pattern.title": "Graph patterns",
+    "clone.pattern.title": "Graph host and metric patterns",
     "clone.pattern.truncated": "Only the first matches are shown. Narrow the mask before continuing.",
     "clone.pattern.value": "New pattern",
     "clone.pattern.visible_scope": "This preview checks this mask against data visible to the connected account. Other graph fields may narrow the result. Hosts hidden by permissions are outside this check.",
@@ -615,6 +657,22 @@ export const catalogs = {
     "connection.test.subtitle": "Steps run in order; a step starts only after the previous one passed.",
     "connection.test.title": "Check connection {profile}",
     "connection.warning.http": "HTTP without encryption: sign-in data is sent in clear text",
+    "copied_graph.add": "Add row",
+    "copied_graph.blocked": "{reason, select, version {Row editing requires a graph copied from a confirmed Zabbix 8.0.0 snapshot. Prepare the draft again from that connection.} unknown {Row editing is unavailable because the graph has unrecognized settings.} ambiguous {Row editing requires unique rows and one indexed color per item. Check for duplicates and gaps.} links {Row editing is unavailable because the graph depends on a widget link or a source override.} patterns {Row editing is unavailable because the graph uses a host or item pattern.} lld {Row editing is unavailable because the graph uses an item from low-level discovery.} source {Each row needs a specific host position and a numeric item with an exact key.} other {Row editing is unavailable for this graph.}}",
+    "copied_graph.color": "Color",
+    "copied_graph.dataset": "Data set {number}",
+    "copied_graph.down": "Move row {number} down",
+    "copied_graph.help": "Rows are shown in the order they will be saved. Move rows within their data set. Before publishing, verify the Zabbix hosts and items in source bindings.",
+    "copied_graph.host": "Host position",
+    "copied_graph.metric": "Item",
+    "copied_graph.metric_search": "Find a numeric item by name, key or catalogue",
+    "copied_graph.metric_search_more": "The list shows the first 80 matches. Narrow your search to see other items.",
+    "copied_graph.publication_shape": "You can save these rows locally. To publish a copied graph in a new private Zabbix 8.0.0 dashboard, use 2–6 explicit numeric rows on 2–3 monitored hosts. Use one data set or two data sets of up to 3 rows each. Host names in labels and a hidden legend can be retained.",
+    "copied_graph.publish_blocked": "{reason, select, version {A copied graph could not be matched to a confirmed Zabbix 8.0.0 snapshot. Prepare the draft again from that source.} unknown {A copied graph has unrecognized settings. Check the graph settings in the draft.} ambiguous {Check for missing, repeated or unpaired rows and colors in the copied graph.} links {A copied graph uses a widget link or a source override. Use direct item bindings to publish this composition.} patterns {A copied graph uses a host or item pattern. Use explicit rows to publish this composition.} lld {A copied graph uses an item from low-level discovery. Use ordinary numeric items to publish this composition.} source {A copied graph needs specific host positions and numeric items with exact keys. Check its rows and source bindings.} other {This copied graph configuration cannot be published. Check its rows and settings in the draft.}}",
+    "copied_graph.remove": "Remove row {number}",
+    "copied_graph.source_host": "{name} at copy time · {place}",
+    "copied_graph.title": "Copied graph rows",
+    "copied_graph.up": "Move row {number} up",
     "copy.action.new_copy": "New copy",
     "copy.action.open_mine": "Open my copy",
     "copy.breadcrumb": "Copying",
@@ -724,13 +782,16 @@ export const catalogs = {
     "draft.preview.graph_colors": "Graph series colors",
     "draft.preview.graph_fill": "Fill: {value}",
     "draft.preview.graph_hosts": "Hosts: {patterns}",
+    "draft.preview.graph_inverted_rows": "Invert values in graph rows matching {pattern}",
     "draft.preview.graph_items": "Metrics: {patterns}",
+    "draft.preview.graph_problem_host": "Show problems for graph items on {host} in the selected time period",
     "draft.preview.graph_reference": "Linked widget: {name}",
     "draft.preview.graph_reference_dashboard": "Dashboard selector",
     "draft.preview.graph_reference_unknown": "Linked source not identified",
     "draft.preview.graph_stacked": "Stacked",
     "draft.preview.graph_stats_empty": "Min/avg/max: no data",
     "draft.preview.graph_unresolved": "Items without names: {count}",
+    "draft.preview.open_clone_bindings": "Configure host changes for the copy",
     "draft.preview.reference_host": "Host: {name}",
     "draft.preview.reference_item": "Item: {name}",
     "draft.preview.reference_other": "Reference: {name}",
@@ -738,9 +799,47 @@ export const catalogs = {
     "draft.preview.refresh_names": "Load host and metric names",
     "draft.preview.refresh_names_failed": "Could not load names. Check the connection to the source server and your access rights.",
     "draft.preview.rows_shown": "Showing {shown} of 64 rows",
+    "draft.preview.schematic": "Illustrative layout; settings and data are not shown",
     "draft.preview.screen_width": "Screen width: {width} px",
+    "draft.preview.static_12_hour": "12-hour format",
+    "draft.preview.static_24_hour": "24-hour format",
+    "draft.preview.static_active": "Problems",
+    "draft.preview.static_analog": "Analog clock",
+    "draft.preview.static_bottom": "Bottom N",
+    "draft.preview.static_column_host_name": "Host name",
+    "draft.preview.static_column_processes": "Processes",
+    "draft.preview.static_column_utilization": "Utilization",
+    "draft.preview.static_columns_partial": "Only standard column headings are shown",
+    "draft.preview.static_digital": "Digital clock",
+    "draft.preview.static_groups": "Host groups",
+    "draft.preview.static_ha_nodes": "High availability nodes",
+    "draft.preview.static_history": "History",
+    "draft.preview.static_horizontal": "Horizontal layout",
+    "draft.preview.static_host_limit": "Host limit: {count}",
+    "draft.preview.static_host_time": "Host time",
+    "draft.preview.static_interfaces": "By interface",
+    "draft.preview.static_local_time": "Local time",
+    "draft.preview.static_no_seconds": "Hide seconds",
+    "draft.preview.static_no_timeline": "Hide timeline",
+    "draft.preview.static_no_update_details": "Hide software update check details",
+    "draft.preview.static_note": "Illustrative cards show available settings from the snapshot. No live values are shown.",
+    "draft.preview.static_recent": "Recent problems",
+    "draft.preview.static_row_limit": "Row limit: {count}",
+    "draft.preview.static_seconds": "Show seconds",
+    "draft.preview.static_server_time": "Server time",
+    "draft.preview.static_settings": "Illustrative layout with selected settings from the snapshot",
+    "draft.preview.static_system_stats": "System stats",
+    "draft.preview.static_tags": "Tags shown: {count}",
+    "draft.preview.static_timeline": "Show timeline",
+    "draft.preview.static_top": "Top N",
+    "draft.preview.static_totals": "Totals",
+    "draft.preview.static_unknown_column": "Heading unavailable at position {position}",
+    "draft.preview.static_update_details": "Show software update check details",
+    "draft.preview.static_vertical": "Vertical layout",
     "draft.preview.synthetic.toggle": "Show synthetic data",
     "draft.preview.title": "Page preview",
+    "draft.preview.widget_sources": "Data sources",
+    "draft.preview.widget_sources_unbound": "Sources awaiting bindings: {count}",
     "draft.provenance.assembled": "{count, plural, one {Built from # page} other {Built from # pages}}",
     "draft.provenance.assembled_with_sources": "{count, plural, one {Built from # page: {sources}} other {Built from # pages: {sources}}}",
     "draft.provenance.created_here": "Created here",
@@ -772,6 +871,7 @@ export const catalogs = {
     "drafts.column.origin": "Origin",
     "drafts.column.source": "Source",
     "drafts.column.state": "State",
+    "drafts.copy_dated": "{name} — copy {date}",
     "drafts.copy_name": "{name} (copy {number})",
     "drafts.created_from_copy": "Created from this copy",
     "drafts.created_from_draft": "Created from this draft",
@@ -786,6 +886,11 @@ export const catalogs = {
     "drafts.details.freshness": "Freshness",
     "drafts.details.local": "Locally",
     "drafts.details.source": "Source",
+    "drafts.editor.add_from_library": "Add a widget from the library…",
+    "drafts.editor.add_from_library_help": "In Structure, select a page and insert a supported widget blueprint from the library. Other widget types may not be editable yet.",
+    "drafts.editor.prepare_action": "Check editing options…",
+    "drafts.editor.prepare_help": "Check which widgets and sources can be transferred to an editable local draft. The server dashboard is not changed.",
+    "drafts.editor.prepare_title": "Prepare a copy for editing",
     "drafts.filter.any_origin": "Any origin",
     "drafts.filter.dashboards": "Dashboards",
     "drafts.filter.local": "Local",
@@ -812,6 +917,7 @@ export const catalogs = {
     "drafts.portable.blocker.graph_binding_required": "Graph fields need a portable mapping before this copy can be converted.",
     "drafts.portable.blocker.host_binding_required": "Host fields need to be assigned to portable roles before this copy can be converted.",
     "drafts.portable.blocker.item_binding_required": "Item fields need to be assigned to portable metrics before this copy can be converted.",
+    "drafts.portable.blocker.page_period_unsupported": "This page’s display period cannot be transferred from the source server.",
     "drafts.portable.blocker.reference_required": "Widget references need to be resolved before this copy can be converted.",
     "drafts.portable.blocker.scope_unsupported": "This copy scope cannot be converted to a portable draft.",
     "drafts.portable.blocker.unknown_data": "Unknown fields or widgets must be resolved before this copy can be converted.",
@@ -1022,9 +1128,11 @@ export const catalogs = {
     "object.page.widget_count": "{count, plural, one {# widget} other {# widgets}}",
     "offline_builder.add_graph": "Add graph with selected numeric metrics",
     "offline_builder.add_item": "Add item value for selected metric",
-    "offline_builder.add_metric_slot": "Add graph row for another slot",
+    "offline_builder.add_metric_slot": "Add a graph row for another host position",
     "offline_builder.add_repeat": "Add item value for each host",
     "offline_builder.add_role": "Add role",
+    "offline_builder.add_slot": "Add a host slot",
+    "offline_builder.add_slot_help": "A slot is a placeholder. Choose the actual Zabbix host later in Source bindings.",
     "offline_builder.apply_graph": "Apply graph changes",
     "offline_builder.apply_item": "Apply single item value changes",
     "offline_builder.apply_repeat": "Apply repeated item value changes",
@@ -1033,19 +1141,36 @@ export const catalogs = {
     "offline_builder.catalog_in_use": "Remove widgets that use this catalog before changing its version or deselecting it.",
     "offline_builder.choose_catalogs": "Metric catalogs",
     "offline_builder.choose_metrics": "Metrics for this page",
-    "offline_builder.choose_slot": "Choose a slot",
+    "offline_builder.choose_slot": "Choose a position",
     "offline_builder.conflict": "Another save changed this page. Your form is preserved; reload the saved version to continue. Changes were not overwritten.",
+    "offline_builder.create_unknown": "Creation could not be confirmed. The page may already exist. Check your drafts before trying again.",
+    "offline_builder.dashboard_role_blocked": "For widgets that use every host in this role, use the host-slot preview to see which pages will change.",
+    "offline_builder.dashboard_sources_conflict": "The host group cannot be changed because it may affect other widgets or pages. Your edits are still here; review the other pages or use a separate local page.",
+    "offline_builder.discard_catalog_sources": "Changing this catalog will remove its selected metrics from the unfinished widget. Continue?",
+    "offline_builder.discard_role_input": "Discard the unfinished host role changes?",
+    "offline_builder.discard_role_sources": "Removing this host role will remove its selected metrics from the unfinished widget. Continue?",
+    "offline_builder.discard_widget_input": "Discard the unfinished widget changes?",
     "offline_builder.drafts_empty": "No drafts yet",
     "offline_builder.edit_role": "Edit role {role}",
     "offline_builder.edit_title": "Edit local page composition",
     "offline_builder.edit_widget": "Edit widget {widget}",
     "offline_builder.embedded_catalog": "Stored in this draft",
     "offline_builder.empty": "No local pages saved yet.",
-    "offline_builder.error": "The page operation failed. Check the selected metrics and try again.",
+    "offline_builder.error": "The page operation failed. Try again.",
     "offline_builder.export": "Export page package",
     "offline_builder.export_failed": "The page package could not be prepared. The saved page was not changed.",
+    "offline_builder.export_tools": "Export and sensitive data",
     "offline_builder.go_to_drafts": "Create a local page",
+    "offline_builder.graph_choose_role_first": "Add a host role to choose metrics.",
+    "offline_builder.graph_metric_numeric": "Graphs require numeric metrics",
+    "offline_builder.graph_no_free_places": "This role has no unused host positions for this metric. Check the other rows or choose a different role.",
+    "offline_builder.graph_place_used": "{place} · already used for this metric",
+    "offline_builder.graph_result": "Graph rows in display order",
+    "offline_builder.graph_result_help": "Check the order before applying the graph. Choose the Zabbix hosts and items in source bindings before publishing.",
     "offline_builder.graph_rows": "Logical rows in this graph: {count} (one widget).",
+    "offline_builder.graph_series_limit": "All {count} source selections are in use. Remove a row to add another source.",
+    "offline_builder.graph_source_number": "{number}. {metric}",
+    "offline_builder.graph_sources_incomplete": "Choose a host role and position for each incomplete source.",
     "offline_builder.help": "Choose catalog versions and metrics, add a graph or item value, then save a local page. Server hosts are assigned later.",
     "offline_builder.leave_dirty": "The form has unsaved changes. Leave and discard them?",
     "offline_builder.library_unavailable": "The library could not be loaded. Saved catalog copies remain available for this page.",
@@ -1053,11 +1178,15 @@ export const catalogs = {
     "offline_builder.logical_help": "Logical composition only: slots are unbound, layout and target limits must be checked after assigning real hosts.",
     "offline_builder.logical_truncated": "The list shows at most 256 instances and 512 metric sources; totals include the entire composition.",
     "offline_builder.manual_help": "This form saves manually. Autosave, undo and the visual editor are not available in this implementation yet. Apply each role or widget change before saving the page.",
+    "offline_builder.metric_search": "Search metrics by name or key",
+    "offline_builder.metric_search_empty": "No metrics match the search in this catalog.",
     "offline_builder.metric_source": "Source for {metric}",
     "offline_builder.new_page": "New local page",
     "offline_builder.open_draft": "Open saved page",
     "offline_builder.opened": "Catalogs: {catalogs}. Logical widgets: {widgets}.",
+    "offline_builder.page_display_period": "Page display period",
     "offline_builder.page_name": "Page name",
+    "offline_builder.page_period_inherit": "Use the dashboard’s default",
     "offline_builder.pending_help": "Apply or cancel the role or widget input before saving the page.",
     "offline_builder.profile": "Widget evaluation profile",
     "offline_builder.profile_choice": "Zabbix {version}",
@@ -1070,26 +1199,30 @@ export const catalogs = {
     "offline_builder.remove_role": "Remove role {role}",
     "offline_builder.repeated": "Repeated for each host",
     "offline_builder.role_id": "Role ID",
-    "offline_builder.role_in_use": "Remove widgets that use this role before removing the role.",
+    "offline_builder.role_in_use": "This change is incompatible with widget sources. First change those widget sources or choose a different role.",
     "offline_builder.role_invalid": "Check role and slot IDs. IDs must be unique, a single-host role needs exactly one slot, and a multiple-host role needs 1–256 slots.",
     "offline_builder.role_many": "Multiple hosts",
     "offline_builder.role_one": "One host",
     "offline_builder.roles": "Host roles and logical slots",
     "offline_builder.roles_help": "Slots describe future hosts in their explicit order. Use unique IDs with 2–64 lowercase Latin letters, digits, underscores or hyphens, starting with a letter. Real hosts are assigned later.",
     "offline_builder.save": "Save local page",
+    "offline_builder.save_invalid": "The draft could not be saved. Check the page name, widget layout, and selected sources, then save again.",
     "offline_builder.saved": "The local page was saved.",
     "offline_builder.saved_composition": "Last saved composition",
     "offline_builder.saved_pages": "Saved local pages",
     "offline_builder.saving": "Saving locally…",
     "offline_builder.select_all": "All declared slots, in order",
     "offline_builder.select_one": "The role's single host",
-    "offline_builder.select_slot": "One explicitly selected slot",
+    "offline_builder.select_slot": "One selected host position",
     "offline_builder.selection": "Use hosts",
     "offline_builder.server_copies_empty": "No server copies yet. Local pages are listed below.",
-    "offline_builder.slot": "Logical slot",
+    "offline_builder.slot": "Host position",
     "offline_builder.slots": "Slot IDs, one per line, in host order",
     "offline_builder.slots_missing": "This earlier page has no explicit logical slots. Edit its role to declare slots before saving changes.",
+    "offline_builder.source_down": "Move source {number} down",
+    "offline_builder.source_order_help": "When a source uses all hosts, its rows move together.",
     "offline_builder.source_role": "Host role",
+    "offline_builder.source_up": "Move source {number} up",
     "offline_builder.title": "Create a page from metric catalogs",
     "offline_builder.unsaved": "Unsaved changes",
     "offline_builder.version": "Version {version}",
@@ -1099,31 +1232,65 @@ export const catalogs = {
     "offline_dashboard.add_page": "Saved local page",
     "offline_dashboard.auto_start": "Start slideshow",
     "offline_dashboard.back": "Back to dashboard",
-    "offline_dashboard.conflict": "This dashboard changed in another tab. Reopen it before saving.",
+    "offline_dashboard.check_drafts": "Check local drafts",
+    "offline_dashboard.check_failed": "Could not load local drafts. Try checking again.",
+    "offline_dashboard.conflict": "The saved dashboard changed, possibly because an earlier save succeeded. Reopen it to check before making more changes.",
     "offline_dashboard.display_period": "Default slideshow interval",
+    "offline_dashboard.edit_title": "Edit local dashboard",
     "offline_dashboard.export": "Export dashboard package",
     "offline_dashboard.export_caution": "The package may contain internal information. Check your organization's rules before sharing it externally.",
     "offline_dashboard.export_failed": "The dashboard package could not be prepared. The saved dashboard was not changed.",
     "offline_dashboard.failed": "The dashboard could not be saved. Check page catalogs, roles and slots for conflicts.",
     "offline_dashboard.help": "Add saved local pages to a dashboard. Each page is copied when you save; later changes to the source page do not change this dashboard.",
     "offline_dashboard.leave_dirty": "Leave this dashboard with unsaved changes?",
+    "offline_dashboard.matching_drafts": "Drafts named {name}: {count}. Check which one you need.",
     "offline_dashboard.move_down": "Move down",
     "offline_dashboard.move_up": "Move up",
     "offline_dashboard.name": "Dashboard name",
     "offline_dashboard.no_pages": "Create and save a local page first.",
     "offline_dashboard.page_load_failed": "This dashboard page could not be opened.",
     "offline_dashboard.pages": "Dashboard pages",
+    "offline_dashboard.pages_load_failed": "Some pages could not be loaded. Try again.",
+    "offline_dashboard.pages_loading": "Loading pages…",
+    "offline_dashboard.pages_retry": "Reload pages",
     "offline_dashboard.pending": "Pages to add when saving",
+    "offline_dashboard.pending_missing": "A selected page is no longer available. Remove it from the list before saving.",
     "offline_dashboard.reference_conflict": "A source page defines the same widget reference more than once. Fix that page before adding it.",
     "offline_dashboard.reference_unresolved": "A source page has a widget link without a matching provider on that page. Fix the source page before adding it.",
+    "offline_dashboard.reload_discard": "Reload the saved dashboard and discard the unfinished changes in this form?",
+    "offline_dashboard.reload_failed": "Could not reload the saved dashboard. Your form has not been changed; try again.",
+    "offline_dashboard.reload_required": "A page was saved. Reload the dashboard before reviewing sources or publishing.",
     "offline_dashboard.remove": "Remove",
+    "offline_dashboard.retry_checked": "I checked; allow another attempt",
+    "offline_dashboard.role_growth_affected": "Affected pages and widgets",
+    "offline_dashboard.role_growth_apply": "Add slot and save draft",
+    "offline_dashboard.role_growth_cards": "Additional item value widgets: {count}",
+    "offline_dashboard.role_growth_failed": "The effect of adding a host slot could not be calculated. Try reviewing again.",
+    "offline_dashboard.role_growth_graph": "Graph on this page",
+    "offline_dashboard.role_growth_help": "Choose where to add a host slot in the local draft. Review and confirm the sources separately before publishing.",
+    "offline_dashboard.role_growth_moves": "Automatic placement changes",
+    "offline_dashboard.role_growth_rebind": "Assign hosts to the copied slots when reviewing sources for publication.",
+    "offline_dashboard.role_growth_reloaded": "The draft was reloaded after the connection to the editor was lost. Check the roles before making another change.",
+    "offline_dashboard.role_growth_review": "Review affected widgets",
+    "offline_dashboard.role_growth_rows": "Additional graph rows: {count}",
+    "offline_dashboard.role_growth_scope": "Apply to",
+    "offline_dashboard.role_growth_separate": "One graph in a separate role",
+    "offline_dashboard.role_growth_shared": "All widgets that use every host in this role",
+    "offline_dashboard.role_growth_slot": "Add slot {slot} to role {role}.",
+    "offline_dashboard.role_growth_title": "Add a host slot",
+    "offline_dashboard.role_growth_unknown": "The save could not be confirmed. Reload the page to check the roles before making another change.",
+    "offline_dashboard.role_growth_unsupported": "The selected scope, source or layout cannot safely grow. Check the role and affected widgets or choose a separate role for a graph.",
     "offline_dashboard.save": "Save dashboard",
     "offline_dashboard.save_before_export": "Save your changes before exporting the dashboard.",
     "offline_dashboard.saved": "The local dashboard was saved.",
-    "offline_dashboard.sources_fixed": "This page belongs to a dashboard. Its source roles and catalog versions are shared with other pages; edit widgets and layout here.",
+    "offline_dashboard.sources_fixed": "Source roles and catalog versions are shared across this dashboard. Review the affected widgets before adding a host slot.",
     "offline_dashboard.title": "Create a local dashboard",
+    "offline_dashboard.uncertain_create": "Creation could not be confirmed. The dashboard may already exist. Check your drafts before trying again.",
     "offline_dashboard.widget_count": "Widgets: {count}",
     "offline_editor.apply_geometry": "Apply position and size",
+    "offline_editor.apply_size": "Apply size",
+    "offline_editor.auto_preview": "Automatic position preview",
+    "offline_editor.auto_preview_unavailable": "Automatic positions cannot be previewed for this page. Repeated or unknown widgets, invalid positions, or insufficient space may prevent calculation. Check the widget list below.",
     "offline_editor.autosave": "Autosave for this session",
     "offline_editor.autosave_after_create": "Autosave starts after the first explicit page save.",
     "offline_editor.autosave_help": "Applied changes save after 2 seconds of inactivity or after 30 seconds of continuous editing. Unapplied role and widget input stays in the form.",
@@ -1176,18 +1343,34 @@ export const catalogs = {
     "offline_editor.h": "Height in cells",
     "offline_editor.history_hint": "Opening loads the last successfully saved version. Undo is available for changes since opening; history is kept only in memory.",
     "offline_editor.history_limit": "Only the latest 200 steps are available; earlier steps were removed.",
+    "offline_editor.inspected_widget": "Selected widget",
+    "offline_editor.mixed_layout_preview": "Layout preview with logical places for hosts.",
     "offline_editor.no_history": "no steps",
     "offline_editor.opaque": "Fields are read-only. You can change the layout or remove the entire widget.",
-    "offline_editor.open_elsewhere": "Open for editing in another tab. This tab is read-only; unsaved input remains available for copying.",
+    "offline_editor.open_elsewhere": "The editor is busy: this page may be open in another tab or may have just been reloaded. This view is read-only; unsaved input can still be copied. If no other editing is in progress, select Edit here.",
     "offline_editor.owner_unavailable": "Editor ownership could not be confirmed. Saving is stopped until ownership is confirmed.",
     "offline_editor.pattern_expression": "Pattern expression ({field})",
     "offline_editor.pattern_help": "After changing an expression, review and confirm its matches on the target server before publishing.",
     "offline_editor.pattern_invalid": "Enter a pattern of up to 255 characters without control characters.",
     "offline_editor.place": "Place in first free space",
+    "offline_editor.preview_accessible": "{box} · {sources}",
+    "offline_editor.preview_auto_title": "{name} · {placement}",
+    "offline_editor.preview_graph_truncated": "Showing the first {count} graph rows.",
+    "offline_editor.preview_local_help": "Preview without values. Host groups and slots are local selections until you connect and confirm sources.",
+    "offline_editor.preview_metric_missing": "Metric unavailable",
+    "offline_editor.preview_preserved": "Saved widget; appearance not checked",
+    "offline_editor.preview_repeat_title": "{name} · {place}",
+    "offline_editor.preview_series": "{metric} · {source}",
+    "offline_editor.preview_source_all": "All places in group: {role}",
+    "offline_editor.preview_source_missing": "Host selection incomplete",
+    "offline_editor.preview_source_one": "Host group: {role}",
+    "offline_editor.preview_source_slot": "Group: {role}, place: {slot}",
     "offline_editor.recovery": "Recent changes may not have been saved. The last successful version from {time} was loaded.",
     "offline_editor.removal_dependency": "The draft could not be saved because a remaining widget may depend on a removed widget. Undo the removal or remove its dependents together.",
     "offline_editor.remove_selection": "Remove selected widgets",
     "offline_editor.repeat_auto": "Repeated widgets: automatic placement after host binding",
+    "offline_editor.repeat_preview_slot": "Place {slot}",
+    "offline_editor.repeat_slots": "Planned places for hosts, in order (hosts are selected later):",
     "offline_editor.resize": "Resize",
     "offline_editor.resize_widget": "Resize {widget}",
     "offline_editor.resolve.catalog": "Source catalog {catalog}, version {version}",
@@ -1207,6 +1390,7 @@ export const catalogs = {
     "offline_editor.scope": "Local page editing: history and layout, without server publication or live values.",
     "offline_editor.selected_count": "Selected widgets: {count}",
     "offline_editor.selection_help": "Ctrl+click toggles selection; Shift+click selects a range. In the list, Space toggles a widget. Ctrl+A selects all, Esc clears selection. Copy and paste use this application window only.",
+    "offline_editor.size_for": "Size of {widget}",
     "offline_editor.unsaved_copy": "Unsaved input for copying",
     "offline_editor.w": "Width in cells",
     "offline_editor.widget_box": "{widget}: column {x}, row {y}, width {w}, height {h}",
@@ -1227,7 +1411,7 @@ export const catalogs = {
     "package_import.hash_hint": "Compare this fingerprint with a trusted value. It does not establish who created the file.",
     "package_import.help": "Select DATA-ONLY ZIP files or YAML files without catalogs. Catalogs are kept inside each imported draft.",
     "package_import.import": "Import selected files",
-    "package_import.invalid": "The package could not be validated.",
+    "package_import.invalid": "The file could not be validated. Check that it is a supported ZDashstitch ZIP package or YAML file, or obtain a new copy from a trusted source.",
     "package_import.limits": "Up to 32 files; each ZIP up to 16 MiB, each YAML up to 2 MiB, and the selection up to 32 MiB.",
     "package_import.page": "Page",
     "package_import.preview": "Check files",
@@ -1311,28 +1495,55 @@ export const catalogs = {
     "portable_lld.choose": "Choose an item",
     "portable_lld.confirm": "Confirm binding",
     "portable_lld.confirmed": "Selection saved locally and checked. It must be checked again before publication.",
-    "portable_lld.empty": "No matching items verified.",
+    "portable_lld.connect_first": "Connect to Zabbix to choose and check real hosts and items. You can continue editing the draft offline.",
+    "portable_lld.duplicate_host": "{name} (host ID {id})",
+    "portable_lld.empty": "No matching items were verified. Check the host, template and item status.",
     "portable_lld.failed": "Unable to verify the binding. Check the draft, connection and access to the source.",
     "portable_lld.field": "Source field",
     "portable_lld.find": "Check source",
-    "portable_lld.help": "Choose a target host for each slot. For a catalog metric, confirm a matching item on that host.",
+    "portable_lld.graph_row": "Data set {dataset}, row {row}",
+    "portable_lld.help": "Choose a target host for each slot. If the metric comes from low-level discovery, choose the discovered item to use on that host.",
+    "portable_lld.missing_slots": "Some roles have no places for hosts. Edit each role listed below, add at least one place, and save the draft.",
+    "portable_lld.next_source": "Next source",
+    "portable_lld.progress": "Checked in this session: {count} of {total}. Sources are checked again before publishing.",
     "portable_lld.reopen": "Reopen saved selection",
+    "portable_lld.reopen_retry_required": "The last confirmed selection is shown. Reopen it again before preparing publication.",
+    "portable_lld.retry_sources": "Retry loading sources",
+    "portable_lld.reuse_host": "Use previously selected host {name}",
     "portable_lld.saved_host": "Previously selected host",
+    "portable_lld.source_address": "Page {page}, widget {widget}, field {field}",
+    "portable_lld.source_checked": "{source} · Checked",
+    "portable_lld.source_location": "{page} / {widget} / {details}",
+    "portable_lld.source_widget": "{name} ({kind})",
+    "portable_lld.sources_failed": "Unable to load binding sources for this draft.",
     "portable_lld.title": "Source bindings",
     "portable_review.acknowledge_outside": "I reviewed the visible matches outside the selected hosts.",
+    "portable_review.cancel_unconfirmed": "Cancel the new selection",
+    "portable_review.changed": "The source or its matches changed. Review the mask again before confirming.",
     "portable_review.choose": "Choose a host",
     "portable_review.confirm": "Confirm reviewed matches",
     "portable_review.confirmed": "Matches confirmed for this review. They must be checked again before publication.",
+    "portable_review.decision_required": "Review the matches outside the selected hosts and acknowledge them before confirming.",
+    "portable_review.discard_unconfirmed": "Discard the unconfirmed selection? The previous saved selection will remain.",
+    "portable_review.duplicate_target": "Choose a different host for each slot.",
     "portable_review.failed": "Review failed or changed. Check the connection and repeat the preview.",
     "portable_review.find": "Find hosts",
+    "portable_review.graph_override_scope": "An override applies to rows selected by the graph dataset.",
+    "portable_review.graph_problems_scope": "Review the host filter for problems. In selected-items mode, Zabbix also checks the graph items and the time period.",
     "portable_review.help": "Connect to the target Zabbix, choose visible hosts for the role and review matches. Other hosts may match the mask. Confirmation is temporary and does not authorize publication.",
+    "portable_review.host_outside_scope": "To publish, choose the matched hosts or narrow the host mask.",
     "portable_review.matches": "Matches visible to this account: {count}",
     "portable_review.outside": "Outside the selected hosts",
     "portable_review.pattern": "Mask",
     "portable_review.preview": "Preview matches",
     "portable_review.search": "Search hosts",
+    "portable_review.selected_matches": "Matches on the selected hosts ({count})",
+    "portable_review.target_count": "Number of target hosts",
+    "portable_review.target_slot": "Target host {number}",
     "portable_review.title": "Review dynamic masks",
+    "portable_review.too_many_matches": "The visible host or item inventory is too large for a complete check. Check the available data; narrowing the mask may help in some cases.",
     "portable_review.truncated": "The host list is incomplete; refine your search.",
+    "portable_review.unconfirmed": "This new selection is not confirmed. Confirm it or cancel the change before publishing; the previous saved selection remains until confirmation.",
     "publication.a11y.steps": "Publication steps",
     "publication.access.add_group": "Add a user group",
     "publication.access.add_user": "Add a user",
@@ -1345,6 +1556,7 @@ export const catalogs = {
     "publication.access.groups": "User groups",
     "publication.access.owner": "Owner",
     "publication.access.private": "Private",
+    "publication.access.private_mixed_create": "This dashboard will be private and owned by the account used for the connection.",
     "publication.access.public": "Public",
     "publication.access.public_warning": "All Zabbix users will be able to see this dashboard.",
     "publication.access.read_only": "Read-only",
@@ -1371,6 +1583,14 @@ export const catalogs = {
     "publication.action.open_journal": "Operation journal",
     "publication.action.open_server": "Open «Dashboards in Zabbix»",
     "publication.action.reconcile": "Check result",
+    "publication.blocker.bindings": "Check the selected hosts and items",
+    "publication.blocker.composition": "Review the widget configuration before preparing this change",
+    "publication.blocker.connection": "Check the Zabbix connection and write access",
+    "publication.blocker.copy_connection": "Connect to the Zabbix 8.0.0 server this dashboard was copied from to publish the copy.",
+    "publication.blocker.details": "Details",
+    "publication.blocker.graph_title_next": "Save the new graph title and confirm the same sources again before checking the update.",
+    "publication.blocker.newer_draft": "A newer version of the draft was saved after publication",
+    "publication.blocker.refresh": "Check the latest information and prepare a new preview",
     "publication.check.action.confirm_kept": "Confirm list ({count})",
     "publication.check.action.open_bindings": "Open bindings",
     "publication.check.confirm_kept": "Confirm the list of widgets that stay on the old host",
@@ -1516,9 +1736,12 @@ export const catalogs = {
     "publication.evidence.not_visible": "the dashboard is missing or not visible",
     "publication.evidence.other_found": "another state of the dashboard",
     "publication.evidence.read_back_matches": "the read-back matched the plan",
+    "publication.evidence.read_back_mismatch": "The dashboard read from Zabbix differed from the confirmed plan.",
+    "publication.evidence.read_back_unavailable": "Zabbix returned a result, but the created dashboard could not be read.",
     "publication.evidence.reconcile_ambiguous": "several dashboards with this name",
     "publication.evidence.reconcile_confirmed": "exactly the planned dashboard was found",
     "publication.evidence.reconcile_not_found": "no dashboard with this name",
+    "publication.evidence.reconcile_read_failed": "Zabbix could not be read after the response was lost. Reconnect and verify the outcome.",
     "publication.evidence.reconcile_structure_mismatch": "a dashboard with another structure",
     "publication.evidence.source_found": "the dashboard as in the base",
     "publication.evidence.unknown": "Code: {code}",
@@ -1548,8 +1771,11 @@ export const catalogs = {
     "publication.finding.write_mode_required": "The connection is read-only: publication needs read-write mode.",
     "publication.history.damaged": "Some journal entries are damaged or unavailable; the history may be incomplete.",
     "publication.history.empty": "No completed operations are available.",
+    "publication.history.load_failed": "Linked dashboards and history could not be updated. Any shown information may be out of date; reload it before preparing changes.",
+    "publication.history.loading": "Loading linked dashboards and history…",
     "publication.history.more": "Show more",
     "publication.history.retention": "Completed operations older than 90 days may be removed when the application starts.",
+    "publication.history.retry": "Reload links and history",
     "publication.history.title": "Publication history",
     "publication.journal.close": "Close",
     "publication.journal.description": "Local record of the operation. It holds no request content, secrets or server answers.",
@@ -1599,13 +1825,22 @@ export const catalogs = {
     "publication.portable.append_page": "Append the page to the dashboard",
     "publication.portable.append_selected": "Add selected widgets",
     "publication.portable.append_widget": "Add the graph to the page",
+    "publication.portable.binding_changed": "Source bindings have changed or no longer agree. Check the hosts and items again in Source bindings.",
+    "publication.portable.binding_check_failed": "The source could not be checked. Check the connection, host selection and access, then try again.",
+    "publication.portable.binding_identity_unavailable": "The item's template origin could not be verified. Check access to the template and the selected metric.",
+    "publication.portable.binding_inventory_truncated": "The item or prototype inventory is incomplete. This source cannot be fully checked or published yet.",
+    "publication.portable.binding_missing": "In Source bindings, choose a host and confirm an item for every source before publishing.",
+    "publication.portable.binding_missing_at": "A binding is missing at page {page}, widget {widget}, field {field}. Open Source bindings and confirm this source.",
     "publication.portable.changed": "The dashboard changed on the server. Import the current version to review it or explicitly create another dashboard.",
     "publication.portable.check_link": "Check on the server",
+    "publication.portable.check_repeated_graph_title": "Check graph title update",
+    "publication.portable.check_repeated_growth": "Review the added host",
     "publication.portable.choose_target": "Choose a private dashboard",
+    "publication.portable.copied_widget_unverified": "Page {page}, widget {widget}. {reason, select, clock {Use a standard analogue or default digital Clock with no source or display overrides.} layout {Give the widget a fixed position in the draft.} duplicate {Keep one Graph, one Item value and one Clock on the data page.} version {Copy the graph again from a verified Zabbix 8.0.0 connection.} links {Use explicit item rows without links to other widgets or a source override.} patterns {Replace the graph masks with explicit item rows.} lld {Choose ordinary numeric items for the graph.} ambiguous {Check for missing or duplicate rows and verify their colours.} source {Choose a host slot and an ordinary numeric item for each graph row.} other {Review this widget in the draft. This layout supports a Graph with explicit numeric rows, a basic Item value and a standard Clock.}}",
     "publication.portable.create_another": "Create another dashboard from this draft",
     "publication.portable.create_item_unverified": "This Item value configuration cannot be used to create a dashboard on Zabbix 8.0.0.",
     "publication.portable.created": "Created from this draft",
-    "publication.portable.current": "The dashboard matches the saved version.",
+    "publication.portable.current": "The dashboard in Zabbix matches its published snapshot. This check compares only the dashboard configuration.",
     "publication.portable.diff_add_field": "In “{widget}” on “{page}”, add {name} with value “{after}”",
     "publication.portable.diff_dashboard_name": "Dashboard name changes from “{before}” to “{after}”",
     "publication.portable.diff_field": "In “{widget}” on “{page}”, {name} changes from “{before}” to “{after}”",
@@ -1616,25 +1851,43 @@ export const catalogs = {
     "publication.portable.diff_remove_page": "Remove page {number} “{name}”",
     "publication.portable.diff_remove_widget": "Remove “{name}” from “{page}” at X {x}, Y {y}",
     "publication.portable.diff_unavailable": "The previous or selected item is missing or inaccessible. The change cannot be previewed.",
+    "publication.portable.diff_unchanged_widget": "Keep “{name}” on “{page}” at X {x}, Y {y}",
     "publication.portable.diff_widget": "Add “{name}” to “{page}” at X {x}, Y {y}",
     "publication.portable.diff_widget_name": "Widget name changes from “{before}” to “{after}”",
+    "publication.portable.enable_writes": "This connection is read-only. Enable write mode in the connection settings to prepare publication.",
     "publication.portable.equivalent_page_exists": "The target dashboard already contains an identical page.",
+    "publication.portable.finish_edit": "Finish the current action and save the draft changes before publishing.",
+    "publication.portable.finish_review": "Confirm or cancel the new source selection before preparing publication.",
+    "publication.portable.graph_create_unverified": "Creation of this graph could not be verified. Check the user role and confirm the selected hosts and items again.",
+    "publication.portable.later_local_revision": "Local draft revision {local} was saved after revision {published}, which is linked to this publication.",
+    "publication.portable.link_mapping_unavailable": "The widget mapping is unavailable. The server will check whether changes are supported during preparation.",
     "publication.portable.link_pending": "The write was verified. Reconcile the result to finish saving the link.",
     "publication.portable.location_x": "Column X",
     "publication.portable.location_y": "Row Y",
-    "publication.portable.materialization_unsupported": "Publication of the selected widget configuration is unavailable.",
+    "publication.portable.materialization_unsupported": "The selected widget configuration cannot be published. Open the draft and check the widget types, layout, and selected sources.",
     "publication.portable.missing": "The dashboard is missing or inaccessible.",
+    "publication.portable.mixed_repeat_count_unavailable": "The repeated card in this draft has a slot count of {count}. Creating a dashboard with a graph and repeated cards currently supports 2–16 slots.",
     "publication.portable.no_layout_space": "There is insufficient space on the page to place the widgets automatically.",
     "publication.portable.other_server": "The link belongs to another server or connection identity.",
+    "publication.portable.page_period_unverified": "Publishing this page display period is unverified for the selected operation, server version, or page contents.",
     "publication.portable.page_position": "Position of the added page",
     "publication.portable.position_after": "After “{name}”",
     "publication.portable.position_end": "At the end",
     "publication.portable.preview_source": "Draft “{name}”",
     "publication.portable.question_update": "Apply the planned change to “{name}”?",
-    "publication.portable.require_connection": "To publish, connect to Zabbix 8.0.0 and enable write mode.",
+    "publication.portable.repeated_graph_title_conditions": "This update applies only to the graph title. Confirm the graph and card bindings again using the original items. The server compares the current dashboard with the last verified publication. Older dashboards may require the original creation entry, which the journal may remove after 90 days. Access changes are unavailable.",
+    "publication.portable.repeated_graph_title_unverified": "The graph title update could not be verified. Check that only the title changed and the bindings are confirmed. If the last verified publication could not be checked, look for the original creation entry in the journal.",
+    "publication.portable.repeated_growth_conditions": "Confirm the new host’s sources in each affected graph and card group. Saved confirmations for unchanged sources are rechecked when you prepare the update.",
+    "publication.portable.repeated_growth_unverified": "This update requires a private Zabbix 8.0.0 dashboard with one page, a graph and repeated Item value cards sharing one exact numeric metric. Add one host to the shared role, up to four hosts.",
+    "publication.portable.repeated_link_address_unavailable": "Select the original connection to open this dashboard in Zabbix.",
+    "publication.portable.repeated_link_read_only": "Updates and access changes in ZDashstitch are unavailable for dashboards with repeated widgets.",
+    "publication.portable.require_connection": "Connect to Zabbix 8.0.0 to prepare publication.",
+    "publication.portable.require_version": "Publication of this draft requires Zabbix 8.0.0. Select a connection to that version.",
     "publication.portable.rotation_create_unverified": "Creating a dashboard with these slideshow settings is unverified for this version or dashboard contents.",
     "publication.portable.rotation_update_unverified": "The draft’s slideshow settings differ from the server dashboard. Updating these settings through this tool is unavailable.",
     "publication.portable.select": "Select",
+    "publication.portable.shared_mixed_growth_missing_baseline": "The verified draft for this publication is missing. ZDashstitch cannot confirm the previous role and source definitions from the server dashboard alone.",
+    "publication.portable.shared_mixed_growth_unverified": "This check requires a private Zabbix 8.0.0 dashboard with graphs and repeated Item value cards on several pages. The shared role can grow by one host, up to four, while existing widgets keep their positions and settings.",
     "publication.portable.source_page": "Source page",
     "publication.portable.source_widgets": "Widgets to add",
     "publication.portable.summary": "Create a dashboard on {profile} with {pages} pages and {widgets} widgets.",
@@ -1799,7 +2052,7 @@ export const catalogs = {
     "reusable.apply": "Apply",
     "reusable.assignment_invalid": "Check that the selected roles, slots and metrics match the blueprint.",
     "reusable.before_default": "Default",
-    "reusable.blueprint_action": "Insert blueprint",
+    "reusable.blueprint_action": "Add widget from library",
     "reusable.blueprint_catalog": "Catalog version",
     "reusable.blueprint_catalog_missing": "Import a metric catalog first.",
     "reusable.blueprint_copy_hint": "Choose a blueprint and place the widget. Select the sources or leave them for binding later.",
@@ -1808,10 +2061,21 @@ export const catalogs = {
     "reusable.blueprint_host_truncated": "More hosts match. Narrow the search.",
     "reusable.blueprint_inventory_incomplete": "The host item list is incomplete.",
     "reusable.blueprint_keep_unbound": "Leave these sources unbound",
+    "reusable.blueprint_no_suggested_place": "A free position could not be suggested. Choose coordinates or make room on the page.",
     "reusable.blueprint_placement": "This widget does not fit at the selected position.",
+    "reusable.blueprint_placement_help": "The highlighted box is the checked placement. Existing widgets show the opened draft; their appearance and live values may differ on the server.",
+    "reusable.blueprint_placement_new": "Selected widget",
+    "reusable.blueprint_placement_title": "Placement on the page",
+    "reusable.blueprint_placement_unavailable": "The placement cannot be displayed. Check the widget coordinates and reopen the draft.",
+    "reusable.blueprint_position_settings": "Adjust position",
+    "reusable.blueprint_preview_hosts": "Hosts: {names}",
+    "reusable.blueprint_preview_metrics": "Metrics: {names}",
+    "reusable.blueprint_preview_sources": "Selected sources",
+    "reusable.blueprint_preview_sources_help": "These are the selections for this widget. Sources are checked again before publication.",
     "reusable.blueprint_rebind": "Change blueprint sources",
     "reusable.blueprint_rebind_hint": "Select the widget sources again. The widget stays in its current position.",
     "reusable.blueprint_source_missing": "The selected host item is missing, ambiguous or incompatible.",
+    "reusable.blueprint_suggested_place": "The suggested position uses the opened page. You can change it; the server checks it before insertion.",
     "reusable.blueprint_x": "Column",
     "reusable.blueprint_y": "Row",
     "reusable.blueprints": "Widget blueprints",
@@ -2175,10 +2439,13 @@ export const catalogs = {
     "template_import.empty": "No metric catalogs have been saved yet.",
     "template_import.help": "Choose Zabbix 7.4 or 8.0 template exports in YAML, JSON or XML. Review the result before saving catalogs locally.",
     "template_import.inspect": "Inspect files",
+    "template_import.invalid_value_type": "The file contains an unsupported or invalid item value type. Check the template export and its Zabbix version.",
+    "template_import.invalid_version": "The template export version is not supported. Use an export from Zabbix 7.4 or 8.0.",
     "template_import.list_failed": "The local metric library could not be read.",
     "template_import.lld_requires_instance": "Discovery prototypes need a concrete discovered item before they can be used.",
     "template_import.missing_parent": "A parent template is missing from this export.",
     "template_import.new_version": "A new version will be saved. Earlier versions are kept.",
+    "template_import.no_templates": "The file contains no templates. Export at least one template from Zabbix.",
     "template_import.partial": "This catalog is incomplete: unsupported or unfamiliar source fields were skipped, including any template dashboards.",
     "template_import.position": "Line {line}, column {column}.",
     "template_import.preview_counts": "Metrics: {metrics}. Discovery rules: {rules}. Metrics with preview hints: {hints}.",
@@ -2188,6 +2455,7 @@ export const catalogs = {
     "template_import.selected": "Selected files: {count}",
     "template_import.server_future": "Importing templates directly from a connected Zabbix server will be available in a later step.",
     "template_import.source_steps": "In Zabbix, open Data collection → Templates, select the templates and click Export. Save the YAML, JSON or XML file, then choose it here.",
+    "template_import.too_large": "The file is larger than the allowed import size.",
     "template_import.unresolved_macros": "Some macro values require additional context.",
     "template_import.version": "Catalog version {version} · Zabbix export {export_version}",
     "widget.type.actionlog": "Action log",
@@ -2275,6 +2543,23 @@ export const catalogs = {
     "about.third_party.subtitle": "Перечень собран при сборке программы; тексты лицензий встроены в неё.",
     "about.third_party.title": "Сторонние компоненты",
     "about.title": "О программе и лицензии",
+    "binding_review.check": "Проверить привязки для выбранных узлов",
+    "binding_review.choice_required": "Найдено несколько элементов данных. Выберите элемент для этого поля.",
+    "binding_review.clear_selections": "Сбросить новый выбор",
+    "binding_review.confirm_ready": "Подтвердить готовые привязки ({count})",
+    "binding_review.empty_mask": "Видимых совпадений нет. Проверьте эту маску отдельно.",
+    "binding_review.host": "Узел сети",
+    "binding_review.host_id": "ID узла сети {id}",
+    "binding_review.lld": "Обнаруженный элемент данных (LLD)",
+    "binding_review.mask": "Маска",
+    "binding_review.metric": "Элемент данных",
+    "binding_review.ready": "Готово к подтверждению",
+    "binding_review.reopen": "Перепроверить сохранённые привязки",
+    "binding_review.review_again": "Проверить эту привязку заново",
+    "binding_review.revision_changed": "Черновик изменился. Откройте актуальную версию и проверьте привязку заново.",
+    "binding_review.saved": "Подтверждено",
+    "binding_review.targets": "Целевые узлы сети",
+    "binding_review.unchecked": "Ожидает проверки",
     "bindings.a11y.steps": "Шаги мастера",
     "bindings.action.back": "Назад",
     "bindings.action.check_all": "Проверить все",
@@ -2547,6 +2832,7 @@ export const catalogs = {
     "clone.confirm_kept": "Подтверждаю этот список.",
     "clone.confirm_title": "Создание копии панели",
     "clone.copied_access_visible_part": "В копию попадут только получатели, видимые вашей учётной записи.",
+    "clone.copy_and_configure": "Скопировать и настроить клон",
     "clone.copy_source_access": "Скопировать доступ исходной панели",
     "clone.edit": "Изменить настройки клона",
     "clone.error.growth_color": "Чтобы скопировать ряд-образец, нужен сохранённый цвет этого ряда.",
@@ -2569,11 +2855,22 @@ export const catalogs = {
     "clone.growth.added": "Добавлен",
     "clone.growth.after": "Ряды в клоне",
     "clone.growth.before": "Исходные ряды",
+    "clone.growth.extend": "Добавить ряд в другой график",
+    "clone.growth.extension_invalid": "Это сочетание нельзя использовать. Выберите другой узел, которого ещё нет в источнике или клоне, либо откройте выбор графика заново.",
+    "clone.growth.help": "Выберите существующий ряд и узел сети, который нужно добавить. Предпросмотр покажет исходные ряды и ряды клона.",
     "clone.growth.host": "Узел сети для нового ряда",
+    "clone.growth.host_selected_used": "уже выбран для этого клона",
+    "clone.growth.host_source_used": "уже используется в исходной панели",
+    "clone.growth.keep_or_replace_pair": "Оставьте оба исходных узла сети или выберите замену для каждого ряда.",
+    "clone.growth.metric_key": "Ключ элемента данных",
+    "clone.growth.no_eligible": "Для этого клона нет доступных независимых графиков с двумя рядами.",
     "clone.growth.none": "Сохранить текущее число рядов",
     "clone.growth.option": "Страница {page}, виджет {widget}, набор данных {dataset}, ряд {row} — {host} · {item}",
     "clone.growth.preview": "Просмотреть ряды",
+    "clone.growth.replace_pair": "Чтобы добавить ряд, выберите замену узла сети для обоих исходных рядов в этом наборе данных.",
+    "clone.growth.review_location": "{name} · страница {page}, виджет {widget}, набор данных {dataset}",
     "clone.growth.sample": "Ряд-образец",
+    "clone.growth.simple_option": "Страница {page} · {widget} — {host} · {item}",
     "clone.growth.title": "Расширение графика с двух до трёх рядов",
     "clone.keep_patterns": "Оставить эти шаблоны как есть. Копия может показать данные исходной области.",
     "clone.keep_source": "Оставить исходный узел",
@@ -2582,6 +2879,19 @@ export const catalogs = {
     "clone.lld.prototype": "Прототип обнаружения",
     "clone.lld.review": "Проверить соответствия метрик",
     "clone.lld.row": "Страница {page}, виджет {widget} — обнаруженный элемент данных на узле {host}",
+    "clone.mapping.check_required": "Перед сохранением проверьте соответствия метрик.",
+    "clone.mapping.choose_change": "Выберите хотя бы одну замену или добавьте узел в график.",
+    "clone.mapping.choose_hosts": "Для каждого исходного узла выберите целевой или сохраните исходный.",
+    "clone.mapping.connect_required": "Подключитесь к исходному Zabbix, чтобы проверить привязки.",
+    "clone.mapping.help": "Выберите целевой узел для каждого исходного, затем проверьте соответствия метрик. Перед сохранением проверьте маски графиков ниже.",
+    "clone.mapping.name_required": "Укажите имя новой панели.",
+    "clone.mapping.preview_help": "Исходное расположение без значений. Выбор узлов на этом экране здесь пока не отражается.",
+    "clone.mapping.preview_title": "Исходная панель",
+    "clone.mapping.review_growth": "Проверьте выбранные график и узел, затем просмотрите изменения.",
+    "clone.mapping.review_patterns": "Выберите и проверьте действие для каждой маски графика.",
+    "clone.mapping.select_instances": "Выберите экземпляр для каждой обнаруженной метрики.",
+    "clone.mapping.technical": "Технические сведения",
+    "clone.mapping.unsupported_sources": "Некоторые источники виджетов пока нельзя безопасно сопоставить. Проверьте неподдерживаемые источники перед продолжением.",
     "clone.name": "Имя новой панели",
     "clone.narrow_search": "Уточните запрос, чтобы найти нужный узел.",
     "clone.open": "Настроить клон",
@@ -2594,7 +2904,7 @@ export const catalogs = {
     "clone.pattern.preview": "Показать совпадения",
     "clone.pattern.replace": "Указать новый шаблон",
     "clone.pattern.scope": "Совпадения проверяются только на выбранных целевых узлах сети, видимых этой учётной записи. В Zabbix маска может совпасть и с другими узлами.",
-    "clone.pattern.title": "Шаблоны графиков",
+    "clone.pattern.title": "Маски узлов и метрик графиков",
     "clone.pattern.truncated": "Показаны только первые совпадения. Уточните маску, чтобы продолжить.",
     "clone.pattern.value": "Новый шаблон",
     "clone.pattern.visible_scope": "Предпросмотр проверяет эту маску по данным, доступным текущей учётной записи. Другие поля графика могут сузить результат. Скрытые правами узлы сети не входят в проверку.",
@@ -2838,6 +3148,22 @@ export const catalogs = {
     "connection.test.subtitle": "Шаги выполняются по порядку; следующий шаг не начинается, пока не пройден предыдущий.",
     "connection.test.title": "Проверка подключения «{profile}»",
     "connection.warning.http": "HTTP без шифрования: данные входа передаются открытым текстом",
+    "copied_graph.add": "Добавить ряд",
+    "copied_graph.blocked": "{reason, select, version {Для правки рядов нужен график из подтверждённого снимка Zabbix 8.0.0. Подготовьте черновик из этого подключения заново.} unknown {Ряды недоступны для правки, поскольку в графике есть нераспознанные настройки.} ambiguous {Для правки нужны уникальные ряды и один цвет с индексом для каждого элемента данных. Проверьте повторы и пропуски.} links {Ряды недоступны для правки, поскольку график связан с другим виджетом или использует переопределение источника.} patterns {Ряды недоступны для правки, поскольку график использует маску узлов сети или элементов данных.} lld {Ряды недоступны для правки, поскольку график использует элемент данных низкоуровневого обнаружения.} source {Для каждого ряда нужны конкретное место узла сети и числовой элемент данных с точным ключом.} other {Правка рядов недоступна для этого графика.}}",
+    "copied_graph.color": "Цвет",
+    "copied_graph.dataset": "Набор данных {number}",
+    "copied_graph.down": "Опустить ряд {number}",
+    "copied_graph.help": "Ряды показаны в порядке сохранения. Перемещайте ряды внутри набора данных. Перед публикацией проверьте узлы сети и элементы данных Zabbix в привязках источников.",
+    "copied_graph.host": "Место узла сети",
+    "copied_graph.metric": "Элемент данных",
+    "copied_graph.metric_search": "Найти числовой элемент данных по имени, ключу или каталогу",
+    "copied_graph.metric_search_more": "В списке первые 80 совпадений. Уточните запрос, чтобы увидеть другие элементы данных.",
+    "copied_graph.publication_shape": "Эти ряды можно сохранить локально. Для публикации скопированного графика в новой личной панели Zabbix 8.0.0 нужны 2–6 явных числовых рядов на 2–3 узлах сети с включённым мониторингом. Используйте один набор или два набора до трёх рядов в каждом. Имена узлов сети в метках и скрытую легенду можно сохранить.",
+    "copied_graph.publish_blocked": "{reason, select, version {Не удалось сопоставить скопированный график с подтверждённым снимком Zabbix 8.0.0. Подготовьте черновик из этого источника заново.} unknown {В скопированном графике есть нераспознанные настройки. Проверьте настройки графика в черновике.} ambiguous {Проверьте пропуски и повторы в рядах скопированного графика и соответствие цветов рядам.} links {Скопированный график связан с другим виджетом или использует переопределение источника. Для публикации этой композиции укажите элементы данных явно.} patterns {Скопированный график использует маску узлов сети или элементов данных. Для публикации этой композиции укажите ряды явно.} lld {Скопированный график использует элемент данных низкоуровневого обнаружения. Для публикации этой композиции выберите обычные числовые элементы данных.} source {Скопированному графику нужны конкретные места узлов сети и числовые элементы данных с точными ключами. Проверьте его ряды и привязки источников.} other {Эту конфигурацию скопированного графика опубликовать нельзя. Проверьте ряды и настройки в черновике.}}",
+    "copied_graph.remove": "Удалить ряд {number}",
+    "copied_graph.source_host": "{name} при копировании · {place}",
+    "copied_graph.title": "Ряды скопированного графика",
+    "copied_graph.up": "Поднять ряд {number}",
     "copy.action.new_copy": "Новая копия",
     "copy.action.open_mine": "Открыть мою копию",
     "copy.breadcrumb": "Копирование",
@@ -2947,13 +3273,16 @@ export const catalogs = {
     "draft.preview.graph_colors": "Цвета рядов графика",
     "draft.preview.graph_fill": "Заливка: {value}",
     "draft.preview.graph_hosts": "Узлы: {patterns}",
+    "draft.preview.graph_inverted_rows": "Инверсия значений рядов графика по маске {pattern}",
     "draft.preview.graph_items": "Метрики: {patterns}",
+    "draft.preview.graph_problem_host": "Проблемы элементов графика на узле {host} за выбранный период",
     "draft.preview.graph_reference": "Связь с виджетом: {name}",
     "draft.preview.graph_reference_dashboard": "Выбор на панели",
     "draft.preview.graph_reference_unknown": "Источник связи не определён",
     "draft.preview.graph_stacked": "С накоплением",
     "draft.preview.graph_stats_empty": "Мин./сред./макс.: нет данных",
     "draft.preview.graph_unresolved": "Элементов без подписей: {count}",
+    "draft.preview.open_clone_bindings": "Настроить замену узлов сети в копии",
     "draft.preview.reference_host": "Узел сети: {name}",
     "draft.preview.reference_item": "Элемент данных: {name}",
     "draft.preview.reference_other": "Связь: {name}",
@@ -2961,9 +3290,47 @@ export const catalogs = {
     "draft.preview.refresh_names": "Загрузить названия узлов и метрик",
     "draft.preview.refresh_names_failed": "Не удалось загрузить названия. Проверьте подключение к исходному серверу и права доступа.",
     "draft.preview.rows_shown": "Показано строк: {shown} из 64",
+    "draft.preview.schematic": "Схема: настройки и данные не показаны",
     "draft.preview.screen_width": "Ширина экрана: {width} px",
+    "draft.preview.static_12_hour": "12-часовой формат",
+    "draft.preview.static_24_hour": "24-часовой формат",
+    "draft.preview.static_active": "Проблемы",
+    "draft.preview.static_analog": "Аналоговые часы",
+    "draft.preview.static_bottom": "Наименьшие N",
+    "draft.preview.static_column_host_name": "Имя узла сети",
+    "draft.preview.static_column_processes": "Процессы",
+    "draft.preview.static_column_utilization": "Использование",
+    "draft.preview.static_columns_partial": "Показаны только стандартные названия колонок",
+    "draft.preview.static_digital": "Цифровые часы",
+    "draft.preview.static_groups": "Группы узлов сети",
+    "draft.preview.static_ha_nodes": "Узлы высокой доступности",
+    "draft.preview.static_history": "История",
+    "draft.preview.static_horizontal": "Горизонтальное размещение",
+    "draft.preview.static_host_limit": "Лимит узлов сети: {count}",
+    "draft.preview.static_host_time": "Время узла сети",
+    "draft.preview.static_interfaces": "По интерфейсам",
+    "draft.preview.static_local_time": "Локальное время",
+    "draft.preview.static_no_seconds": "Скрывать секунды",
+    "draft.preview.static_no_timeline": "Скрывать временную шкалу",
+    "draft.preview.static_no_update_details": "Скрывать подробности проверки обновлений",
+    "draft.preview.static_note": "Схемы карточек показывают доступные настройки из снимка. Текущие значения не отображаются.",
+    "draft.preview.static_recent": "Недавние проблемы",
+    "draft.preview.static_row_limit": "Лимит строк: {count}",
+    "draft.preview.static_seconds": "Показывать секунды",
+    "draft.preview.static_server_time": "Время сервера",
+    "draft.preview.static_settings": "Схема с отдельными настройками из снимка",
+    "draft.preview.static_system_stats": "Системная статистика",
+    "draft.preview.static_tags": "Количество отображаемых тегов: {count}",
+    "draft.preview.static_timeline": "Показывать временную шкалу",
+    "draft.preview.static_top": "Наибольшие N",
+    "draft.preview.static_totals": "Итоги",
+    "draft.preview.static_unknown_column": "Название колонки на позиции {position} недоступно",
+    "draft.preview.static_update_details": "Показывать подробности проверки обновлений",
+    "draft.preview.static_vertical": "Вертикальное размещение",
     "draft.preview.synthetic.toggle": "Показать синтетические данные",
     "draft.preview.title": "Предпросмотр страницы",
+    "draft.preview.widget_sources": "Источники данных",
+    "draft.preview.widget_sources_unbound": "Источников без привязок: {count}",
     "draft.provenance.assembled": "{count, plural, one {собрана из # страницы} few {собрана из # страниц} many {собрана из # страниц} other {собрана из # страниц}}",
     "draft.provenance.assembled_with_sources": "{count, plural, one {собрана из # страницы: {sources}} few {собрана из # страниц: {sources}} many {собрана из # страниц: {sources}} other {собрана из # страниц: {sources}}}",
     "draft.provenance.created_here": "создана здесь",
@@ -2995,6 +3362,7 @@ export const catalogs = {
     "drafts.column.origin": "Происхождение",
     "drafts.column.source": "Источник",
     "drafts.column.state": "Состояние",
+    "drafts.copy_dated": "{name} — копия {date}",
     "drafts.copy_name": "{name} (копия {number})",
     "drafts.created_from_copy": "Создано из этой копии",
     "drafts.created_from_draft": "Создано из этого черновика",
@@ -3009,6 +3377,11 @@ export const catalogs = {
     "drafts.details.freshness": "Свежесть",
     "drafts.details.local": "Локально",
     "drafts.details.source": "Источник",
+    "drafts.editor.add_from_library": "Добавить виджет из библиотеки…",
+    "drafts.editor.add_from_library_help": "В разделе «Структура» выберите страницу и вставьте поддерживаемую заготовку виджета из библиотеки. Другие типы виджетов пока могут быть недоступны для редактирования.",
+    "drafts.editor.prepare_action": "Проверить возможность редактирования…",
+    "drafts.editor.prepare_help": "Проверьте, какие виджеты и источники можно перенести в редактируемый локальный черновик. Панель на сервере не изменится.",
+    "drafts.editor.prepare_title": "Подготовить копию к редактированию",
     "drafts.filter.any_origin": "Любое происхождение",
     "drafts.filter.dashboards": "Панели",
     "drafts.filter.local": "Локальные",
@@ -3035,6 +3408,7 @@ export const catalogs = {
     "drafts.portable.blocker.graph_binding_required": "Сначала задайте переносимое сопоставление для полей графиков.",
     "drafts.portable.blocker.host_binding_required": "Сначала назначьте полям узлов сети переносимые роли.",
     "drafts.portable.blocker.item_binding_required": "Сначала назначьте полям элементов данных переносимые метрики.",
+    "drafts.portable.blocker.page_period_unsupported": "Период отображения страницы нельзя перенести с исходного сервера.",
     "drafts.portable.blocker.reference_required": "Перед преобразованием разрешите ссылки между виджетами.",
     "drafts.portable.blocker.scope_unsupported": "Эту область копии нельзя преобразовать в переносимый черновик.",
     "drafts.portable.blocker.unknown_data": "Перед преобразованием разрешите неизвестные поля или виджеты.",
@@ -3245,9 +3619,11 @@ export const catalogs = {
     "object.page.widget_count": "{count, plural, one {# виджет} few {# виджета} many {# виджетов} other {# виджета}}",
     "offline_builder.add_graph": "Добавить график с выбранными числовыми метриками",
     "offline_builder.add_item": "Добавить значение выбранного элемента данных",
-    "offline_builder.add_metric_slot": "Добавить ряд графика для другого слота",
+    "offline_builder.add_metric_slot": "Добавить ряд для другого места",
     "offline_builder.add_repeat": "Добавить значение элемента данных для каждого узла сети",
     "offline_builder.add_role": "Добавить роль",
+    "offline_builder.add_slot": "Добавить место для узла",
+    "offline_builder.add_slot_help": "Это место для узла. Сам узел Zabbix вы выберете позже в разделе «Привязки источников».",
     "offline_builder.apply_graph": "Применить изменения графика",
     "offline_builder.apply_item": "Применить изменения одиночного значения элемента данных",
     "offline_builder.apply_repeat": "Применить изменения повторяемого значения элемента данных",
@@ -3256,19 +3632,36 @@ export const catalogs = {
     "offline_builder.catalog_in_use": "Удалите виджеты этого каталога перед сменой его версии или исключением.",
     "offline_builder.choose_catalogs": "Каталоги метрик",
     "offline_builder.choose_metrics": "Метрики для страницы",
-    "offline_builder.choose_slot": "Выберите слот",
+    "offline_builder.choose_slot": "Выберите место",
     "offline_builder.conflict": "Страница изменена другим сохранением. Ваша форма сохранена на экране; загрузите сохранённую версию для продолжения. Правки не были перезаписаны.",
+    "offline_builder.create_unknown": "Не удалось подтвердить создание. Страница могла уже создаться. Перед повтором проверьте черновики.",
+    "offline_builder.dashboard_role_blocked": "Если виджеты используют все узлы роли, откройте предпросмотр добавления места для узла сети и проверьте затронутые страницы.",
+    "offline_builder.dashboard_sources_conflict": "Изменить группу узлов не удалось: это может затронуть другие виджеты или страницы. Ваши правки сохранены в форме; проверьте другие страницы или используйте отдельную локальную страницу.",
+    "offline_builder.discard_catalog_sources": "При изменении каталога его метрики исчезнут из незавершённого виджета. Продолжить?",
+    "offline_builder.discard_role_input": "Отменить незавершённые изменения роли узлов?",
+    "offline_builder.discard_role_sources": "При удалении роли её метрики исчезнут из незавершённого виджета. Продолжить?",
+    "offline_builder.discard_widget_input": "Отменить незавершённые изменения виджета?",
     "offline_builder.drafts_empty": "Черновиков пока нет",
     "offline_builder.edit_role": "Изменить роль {role}",
     "offline_builder.edit_title": "Изменить состав локальной страницы",
     "offline_builder.edit_widget": "Изменить виджет «{widget}»",
     "offline_builder.embedded_catalog": "Хранится в этом черновике",
     "offline_builder.empty": "Локальных страниц пока нет.",
-    "offline_builder.error": "Операция со страницей не выполнена. Проверьте выбранные метрики и повторите.",
+    "offline_builder.error": "Операция со страницей не выполнена. Повторите попытку.",
     "offline_builder.export": "Экспортировать пакет страницы",
     "offline_builder.export_failed": "Не удалось подготовить пакет страницы. Сохранённая страница не изменилась.",
+    "offline_builder.export_tools": "Экспорт и чувствительные данные",
     "offline_builder.go_to_drafts": "Создать локальную страницу",
+    "offline_builder.graph_choose_role_first": "Добавьте роль узлов сети, чтобы выбрать метрики.",
+    "offline_builder.graph_metric_numeric": "Для графика нужны числовые метрики",
+    "offline_builder.graph_no_free_places": "У этой роли нет свободного места для метрики. Проверьте остальные ряды или выберите другую роль.",
+    "offline_builder.graph_place_used": "{place} · уже используется для этой метрики",
+    "offline_builder.graph_result": "Порядок рядов графика",
+    "offline_builder.graph_result_help": "Проверьте порядок перед применением. Узлы сети и элементы данных Zabbix выберите в привязках источников перед публикацией.",
     "offline_builder.graph_rows": "Логических рядов в этом графике: {count} (один виджет).",
+    "offline_builder.graph_series_limit": "Выбрано максимальное число источников ({count}). Уберите один ряд, чтобы добавить новый источник.",
+    "offline_builder.graph_source_number": "{number}. {metric}",
+    "offline_builder.graph_sources_incomplete": "Укажите роль и место узла сети для каждого незаполненного источника.",
     "offline_builder.help": "Выберите версии каталогов и метрики, добавьте график или значение элемента данных и сохраните локальную страницу. Узлы сети назначаются позже.",
     "offline_builder.leave_dirty": "В форме есть несохранённые изменения. Уйти и отбросить их?",
     "offline_builder.library_unavailable": "Библиотека не загрузилась. Сохранённые копии каталогов этой страницы остаются доступны.",
@@ -3276,11 +3669,15 @@ export const catalogs = {
     "offline_builder.logical_help": "Показан только логический состав: слоты не привязаны, размещение и ограничения цели проверяются после назначения реальных узлов сети.",
     "offline_builder.logical_truncated": "В списке показано не более 256 экземпляров и 512 источников метрик; итоговые числа учитывают весь состав.",
     "offline_builder.manual_help": "Эта форма сохраняет вручную. Автосохранение, отмена шагов и визуальный редактор в текущей реализации пока недоступны. Применяйте каждую правку роли или виджета перед сохранением страницы.",
+    "offline_builder.metric_search": "Поиск метрик по названию или ключу",
+    "offline_builder.metric_search_empty": "В этом каталоге подходящих метрик нет.",
     "offline_builder.metric_source": "Источник для «{metric}»",
     "offline_builder.new_page": "Новая локальная страница",
     "offline_builder.open_draft": "Открыть сохранённую страницу",
     "offline_builder.opened": "Каталогов: {catalogs}. Логических виджетов: {widgets}.",
+    "offline_builder.page_display_period": "Период отображения страницы",
     "offline_builder.page_name": "Название страницы",
+    "offline_builder.page_period_inherit": "По умолчанию для панели",
     "offline_builder.pending_help": "Примените или отмените ввод роли или виджета перед сохранением страницы.",
     "offline_builder.profile": "Профиль проверки виджетов",
     "offline_builder.profile_choice": "Zabbix {version}",
@@ -3293,26 +3690,30 @@ export const catalogs = {
     "offline_builder.remove_role": "Удалить роль {role}",
     "offline_builder.repeated": "Повтор для каждого узла сети",
     "offline_builder.role_id": "ID роли",
-    "offline_builder.role_in_use": "Удалите виджеты этой роли перед удалением роли.",
+    "offline_builder.role_in_use": "Изменение несовместимо с источниками виджетов. Сначала измените источники этих виджетов или выберите другую роль.",
     "offline_builder.role_invalid": "Проверьте ID роли и слотов. ID должны быть уникальны, роли одного узла нужен ровно один слот, роли нескольких узлов — от 1 до 256 слотов.",
     "offline_builder.role_many": "Несколько узлов сети",
     "offline_builder.role_one": "Один узел сети",
     "offline_builder.roles": "Роли узлов сети и логические слоты",
     "offline_builder.roles_help": "Слоты описывают будущие узлы сети в явном порядке. Используйте уникальные ID из 2–64 строчных латинских букв, цифр, подчёркиваний и дефисов, начиная с буквы. Реальные узлы сети назначаются позже.",
     "offline_builder.save": "Сохранить локальную страницу",
+    "offline_builder.save_invalid": "Не удалось сохранить черновик. Проверьте название страницы, расположение виджетов и выбранные источники, затем сохраните снова.",
     "offline_builder.saved": "Локальная страница сохранена.",
     "offline_builder.saved_composition": "Последний сохранённый состав",
     "offline_builder.saved_pages": "Сохранённые локальные страницы",
     "offline_builder.saving": "Сохранение локально…",
     "offline_builder.select_all": "Все объявленные слоты по порядку",
     "offline_builder.select_one": "Единственный узел сети роли",
-    "offline_builder.select_slot": "Один явно выбранный слот",
+    "offline_builder.select_slot": "Одно выбранное место",
     "offline_builder.selection": "Какие узлы сети использовать",
     "offline_builder.server_copies_empty": "Копий с сервера пока нет. Локальные страницы перечислены ниже.",
-    "offline_builder.slot": "Логический слот",
+    "offline_builder.slot": "Место для узла сети",
     "offline_builder.slots": "ID слотов, по одному в строке, в порядке узлов сети",
     "offline_builder.slots_missing": "В этой ранее созданной странице нет явных логических слотов. Измените её роль и объявите слоты перед сохранением правок.",
+    "offline_builder.source_down": "Опустить источник {number}",
+    "offline_builder.source_order_help": "Если источник использует все узлы, его ряды перемещаются вместе.",
     "offline_builder.source_role": "Роль узлов сети",
+    "offline_builder.source_up": "Поднять источник {number}",
     "offline_builder.title": "Создать страницу из каталогов метрик",
     "offline_builder.unsaved": "Есть несохранённые изменения",
     "offline_builder.version": "Версия {version}",
@@ -3322,31 +3723,65 @@ export const catalogs = {
     "offline_dashboard.add_page": "Сохранённая локальная страница",
     "offline_dashboard.auto_start": "Запустить слайд-шоу",
     "offline_dashboard.back": "К панели",
-    "offline_dashboard.conflict": "Панель изменилась в другой вкладке. Откройте её заново перед сохранением.",
+    "offline_dashboard.check_drafts": "Проверить локальные черновики",
+    "offline_dashboard.check_failed": "Не удалось загрузить локальные черновики. Повторите проверку.",
+    "offline_dashboard.conflict": "Сохранённая панель изменилась, возможно, предыдущее сохранение завершилось. Откройте её заново и проверьте перед дальнейшими изменениями.",
     "offline_dashboard.display_period": "Интервал по умолчанию для слайд-шоу",
+    "offline_dashboard.edit_title": "Изменить локальную панель",
     "offline_dashboard.export": "Экспортировать пакет панели",
     "offline_dashboard.export_caution": "Пакет может содержать внутренние сведения. Перед внешней передачей проверьте правила вашей организации.",
     "offline_dashboard.export_failed": "Не удалось подготовить пакет панели. Сохранённая панель не изменилась.",
     "offline_dashboard.failed": "Не удалось сохранить панель. Проверьте совместимость каталогов, ролей и слотов страниц.",
     "offline_dashboard.help": "Добавьте сохранённые локальные страницы в панель. При сохранении страницы копируются; дальнейшие изменения исходной страницы не меняют эту панель.",
     "offline_dashboard.leave_dirty": "Покинуть панель с несохранёнными изменениями?",
+    "offline_dashboard.matching_drafts": "Черновиков с названием «{name}»: {count}. Проверьте, какой вам нужен.",
     "offline_dashboard.move_down": "Ниже",
     "offline_dashboard.move_up": "Выше",
     "offline_dashboard.name": "Название панели",
     "offline_dashboard.no_pages": "Сначала создайте и сохраните локальную страницу.",
     "offline_dashboard.page_load_failed": "Не удалось открыть страницу панели.",
     "offline_dashboard.pages": "Страницы панели",
+    "offline_dashboard.pages_load_failed": "Не удалось загрузить часть страниц. Попробуйте ещё раз.",
+    "offline_dashboard.pages_loading": "Загружаем страницы…",
+    "offline_dashboard.pages_retry": "Обновить список страниц",
     "offline_dashboard.pending": "Страницы для добавления при сохранении",
+    "offline_dashboard.pending_missing": "Выбранная страница больше недоступна. Уберите её из списка перед сохранением.",
     "offline_dashboard.reference_conflict": "На исходной странице один и тот же reference задан нескольким виджетам. Исправьте страницу перед добавлением.",
     "offline_dashboard.reference_unresolved": "На исходной странице есть ссылка на виджет без источника на этой же странице. Исправьте страницу перед добавлением.",
+    "offline_dashboard.reload_discard": "Загрузить сохранённую панель и отменить незавершённые изменения в этой форме?",
+    "offline_dashboard.reload_failed": "Не удалось загрузить сохранённую панель. Форма не изменена; попробуйте ещё раз.",
+    "offline_dashboard.reload_required": "На странице сохранены изменения. Обновите панель перед проверкой привязок или публикацией.",
     "offline_dashboard.remove": "Убрать",
+    "offline_dashboard.retry_checked": "Я проверил — разрешить повтор",
+    "offline_dashboard.role_growth_affected": "Затронутые страницы и виджеты",
+    "offline_dashboard.role_growth_apply": "Добавить место и сохранить черновик",
+    "offline_dashboard.role_growth_cards": "Дополнительные виджеты значений — {count}",
+    "offline_dashboard.role_growth_failed": "Не удалось рассчитать изменения. Попробуйте снова открыть предпросмотр.",
+    "offline_dashboard.role_growth_graph": "График на этой странице",
+    "offline_dashboard.role_growth_help": "Выберите, где добавить место для узла сети в черновике. Источники проверяются и подтверждаются отдельно перед публикацией.",
+    "offline_dashboard.role_growth_moves": "Изменится автоматическое размещение",
+    "offline_dashboard.role_growth_rebind": "При проверке источников для публикации назначьте узлы сети скопированным местам.",
+    "offline_dashboard.role_growth_reloaded": "После сбоя связи с редактором черновик загружен заново. Проверьте роли перед следующим изменением.",
+    "offline_dashboard.role_growth_review": "Просмотреть затронутые виджеты",
+    "offline_dashboard.role_growth_rows": "Дополнительные ряды графика — {count}",
+    "offline_dashboard.role_growth_scope": "Применить к",
+    "offline_dashboard.role_growth_separate": "Одному графику в отдельной роли",
+    "offline_dashboard.role_growth_shared": "Всем виджетам, использующим все узлы роли",
+    "offline_dashboard.role_growth_slot": "В роль «{role}» будет добавлено место «{slot}».",
+    "offline_dashboard.role_growth_title": "Добавить место для узла сети",
+    "offline_dashboard.role_growth_unknown": "Сохранение не подтверждено. Загрузите страницу заново и проверьте роли перед следующим изменением.",
+    "offline_dashboard.role_growth_unsupported": "Безопасное расширение невозможно для выбранной области, источника или размещения. Проверьте роль и виджеты либо выделите отдельную роль для графика.",
     "offline_dashboard.save": "Сохранить панель",
     "offline_dashboard.save_before_export": "Сохраните изменения панели перед экспортом.",
     "offline_dashboard.saved": "Локальная панель сохранена.",
-    "offline_dashboard.sources_fixed": "Эта страница входит в панель. Роли источников и версии каталогов общие с другими страницами; здесь можно редактировать виджеты и размещение.",
+    "offline_dashboard.sources_fixed": "Роли источников и версии каталогов общие для всей панели. Перед добавлением места для узла сети проверьте затронутые виджеты.",
     "offline_dashboard.title": "Создать локальную панель",
+    "offline_dashboard.uncertain_create": "Не удалось подтвердить создание. Панель могла уже создаться. Перед повтором проверьте черновики.",
     "offline_dashboard.widget_count": "Виджетов: {count}",
     "offline_editor.apply_geometry": "Применить положение и размер",
+    "offline_editor.apply_size": "Применить размер",
+    "offline_editor.auto_preview": "Предварительное автоматическое размещение",
+    "offline_editor.auto_preview_unavailable": "Не удалось показать автоматическое размещение на этой странице. Расчёту могут мешать повторяемые или неизвестные виджеты, неверные позиции либо нехватка места. Проверьте список виджетов ниже.",
     "offline_editor.autosave": "Автосохранение на этот сеанс",
     "offline_editor.autosave_after_create": "Автосохранение включается после первого явного сохранения страницы.",
     "offline_editor.autosave_help": "Применённые правки сохраняются после 2 секунд бездействия или через 30 секунд непрерывной правки. Неприменённый ввод роли и виджета остаётся в форме.",
@@ -3399,18 +3834,34 @@ export const catalogs = {
     "offline_editor.h": "Высота в ячейках",
     "offline_editor.history_hint": "Открытие загружает последнюю успешно сохранённую версию. Отмена доступна для изменений с момента открытия; история хранится только в памяти.",
     "offline_editor.history_limit": "Доступны последние 200 шагов; более ранние шаги удалены.",
+    "offline_editor.inspected_widget": "Выбранный виджет",
+    "offline_editor.mixed_layout_preview": "Предпросмотр компоновки с логическими местами для узлов сети.",
     "offline_editor.no_history": "нет шагов",
     "offline_editor.opaque": "Поля доступны только для просмотра. Можно изменить положение и размер виджета или удалить его целиком.",
-    "offline_editor.open_elsewhere": "Открыт для правки в другой вкладке. Эта вкладка доступна только для чтения; несохранённый ввод можно скопировать.",
+    "offline_editor.open_elsewhere": "Редактор занят: возможно, страница открыта в другой вкладке или недавно обновлена. Здесь доступен только просмотр, несохранённый ввод можно скопировать. Если другой правки нет, нажмите «Редактировать здесь».",
     "offline_editor.owner_unavailable": "Не удалось подтвердить владение редактором. Сохранение остановлено до подтверждения владения.",
     "offline_editor.pattern_expression": "Выражение маски ({field})",
     "offline_editor.pattern_help": "После изменения выражения просмотрите и подтвердите совпадения на целевом сервере перед публикацией.",
     "offline_editor.pattern_invalid": "Введите маску длиной до 255 символов без управляющих символов.",
     "offline_editor.place": "Разместить на первом свободном месте",
+    "offline_editor.preview_accessible": "{box} · {sources}",
+    "offline_editor.preview_auto_title": "{name} · {placement}",
+    "offline_editor.preview_graph_truncated": "Показаны первые {count} рядов графика.",
+    "offline_editor.preview_local_help": "Предпросмотр без значений. Группы и места узлов — локальный выбор до подключения и подтверждения источников.",
+    "offline_editor.preview_metric_missing": "Метрика недоступна",
+    "offline_editor.preview_preserved": "Сохранённый виджет; вид не проверен",
+    "offline_editor.preview_repeat_title": "{name} · {place}",
+    "offline_editor.preview_series": "{metric} · {source}",
+    "offline_editor.preview_source_all": "Все места группы: {role}",
+    "offline_editor.preview_source_missing": "Выбор узла не завершён",
+    "offline_editor.preview_source_one": "Группа узлов: {role}",
+    "offline_editor.preview_source_slot": "Группа: {role}, место: {slot}",
     "offline_editor.recovery": "Последние изменения могли не сохраниться. Загружена последняя успешная версия от {time}.",
     "offline_editor.removal_dependency": "Черновик не сохранён: оставшийся виджет может зависеть от удалённого. Отмените удаление или удалите зависимые виджеты вместе с ним.",
     "offline_editor.remove_selection": "Удалить выбранные виджеты",
     "offline_editor.repeat_auto": "Повторяемые виджеты: автоматическое размещение после привязки узлов сети",
+    "offline_editor.repeat_preview_slot": "Место {slot}",
+    "offline_editor.repeat_slots": "Будущие места для узлов сети по порядку (сами узлы выбираются позже):",
     "offline_editor.resize": "Размер",
     "offline_editor.resize_widget": "Изменить размер виджета «{widget}»",
     "offline_editor.resolve.catalog": "Исходный каталог {catalog}, версия {version}",
@@ -3430,6 +3881,7 @@ export const catalogs = {
     "offline_editor.scope": "Правка локальной страницы: история и размещение, без публикации на сервере и реальных значений метрик.",
     "offline_editor.selected_count": "Выбрано виджетов: {count}",
     "offline_editor.selection_help": "Ctrl+щелчок переключает выделение; Shift+щелчок выделяет диапазон. В списке пробел переключает виджет. Ctrl+A выделяет все, Esc снимает выделение. Копирование и вставка доступны только в этом окне приложения.",
+    "offline_editor.size_for": "Размер виджета «{widget}»",
     "offline_editor.unsaved_copy": "Несохранённый ввод для копирования",
     "offline_editor.w": "Ширина в ячейках",
     "offline_editor.widget_box": "{widget}: столбец {x}, строка {y}, ширина {w}, высота {h}",
@@ -3450,7 +3902,7 @@ export const catalogs = {
     "package_import.hash_hint": "Сравните отпечаток с доверенным значением. Сам по себе он не подтверждает автора файла.",
     "package_import.help": "Выберите ZIP-пакеты DATA-ONLY или YAML-файлы без каталогов. Каталоги сохраняются внутри каждого импортированного черновика.",
     "package_import.import": "Импортировать выбранные файлы",
-    "package_import.invalid": "Не удалось проверить пакет.",
+    "package_import.invalid": "Не удалось проверить файл. Убедитесь, что это поддерживаемый пакет ZDashstitch в ZIP или файл YAML, либо получите новую копию из надёжного источника.",
     "package_import.limits": "До 32 файлов: ZIP — до 16 МиБ, YAML — до 2 МиБ, весь набор — до 32 МиБ.",
     "package_import.page": "Страница",
     "package_import.preview": "Проверить файлы",
@@ -3534,28 +3986,55 @@ export const catalogs = {
     "portable_lld.choose": "Выберите элемент данных",
     "portable_lld.confirm": "Подтвердить привязку",
     "portable_lld.confirmed": "Выбор сохранён на этом компьютере и проверен. Перед публикацией нужна повторная проверка.",
-    "portable_lld.empty": "Подходящие элементы данных не подтверждены.",
+    "portable_lld.connect_first": "Подключитесь к Zabbix, чтобы выбрать и проверить реальные узлы и элементы данных. Редактировать черновик можно без подключения.",
+    "portable_lld.duplicate_host": "{name} (ID узла {id})",
+    "portable_lld.empty": "Подходящие элементы данных не найдены. Проверьте узел, шаблон и состояние элементов.",
     "portable_lld.failed": "Не удалось проверить привязку. Проверьте черновик, подключение и доступ к источнику.",
     "portable_lld.field": "Исходное поле",
     "portable_lld.find": "Проверить источник",
-    "portable_lld.help": "Выберите целевой узел сети для каждого слота. Для метрики каталога подтвердите подходящий элемент данных на этом узле.",
+    "portable_lld.graph_row": "Набор данных {dataset}, ряд {row}",
+    "portable_lld.help": "Выберите целевой узел сети для каждого слота. Если метрика создаётся обнаружением низкого уровня, выберите на этом узле нужный обнаруженный элемент данных.",
+    "portable_lld.missing_slots": "В некоторых ролях не заданы места для узлов сети. Измените каждую роль из списка, добавьте хотя бы одно место и сохраните черновик.",
+    "portable_lld.next_source": "Следующий источник",
+    "portable_lld.progress": "Проверено в этом сеансе: {count} из {total}. Перед публикацией источники проверяются повторно.",
     "portable_lld.reopen": "Открыть сохранённый выбор",
+    "portable_lld.reopen_retry_required": "Показана последняя подтверждённая привязка. Откройте её заново перед подготовкой публикации.",
+    "portable_lld.retry_sources": "Повторить загрузку источников",
+    "portable_lld.reuse_host": "Использовать ранее выбранный узел сети {name}",
     "portable_lld.saved_host": "Ранее выбранный узел сети",
+    "portable_lld.source_address": "Страница {page}, виджет {widget}, поле {field}",
+    "portable_lld.source_checked": "{source} · Проверено",
+    "portable_lld.source_location": "{page} / {widget} / {details}",
+    "portable_lld.source_widget": "{kind} «{name}»",
+    "portable_lld.sources_failed": "Не удалось загрузить список источников для привязки в этом черновике.",
     "portable_lld.title": "Привязки источников",
     "portable_review.acknowledge_outside": "Я проверил видимые совпадения вне выбранных узлов сети.",
+    "portable_review.cancel_unconfirmed": "Отменить новый выбор",
+    "portable_review.changed": "Источник или его совпадения изменились. Снова проверьте маску перед подтверждением.",
     "portable_review.choose": "Выберите узел сети",
     "portable_review.confirm": "Подтвердить совпадения",
     "portable_review.confirmed": "Совпадения подтверждены для этого просмотра. Перед публикацией потребуется повторная проверка.",
+    "portable_review.decision_required": "Перед подтверждением проверьте и отметьте совпадения за пределами выбранных узлов.",
+    "portable_review.discard_unconfirmed": "Отменить неподтверждённый выбор? Прежний сохранённый выбор останется.",
+    "portable_review.duplicate_target": "Выберите отдельный узел сети для каждого места.",
     "portable_review.failed": "Проверка не выполнена или данные изменились. Проверьте подключение и повторите просмотр.",
     "portable_review.find": "Найти узлы",
+    "portable_review.graph_override_scope": "Переопределение применяется к рядам, выбранным набором данных графика.",
+    "portable_review.graph_problems_scope": "Проверьте фильтр узлов сети для проблем. В режиме выбранных элементов Zabbix также учитывает элементы графика и период времени.",
     "portable_review.help": "Подключитесь к целевому Zabbix, выберите видимые узлы сети для роли и проверьте совпадения. Маска может совпасть и с другими узлами. Подтверждение временное и не разрешает публикацию.",
+    "portable_review.host_outside_scope": "Для публикации выберите совпавшие узлы сети или сузьте маску узлов.",
     "portable_review.matches": "Совпадений, видимых этой учётной записи: {count}",
     "portable_review.outside": "Вне выбранных узлов сети",
     "portable_review.pattern": "Маска",
     "portable_review.preview": "Показать совпадения",
     "portable_review.search": "Поиск узлов сети",
+    "portable_review.selected_matches": "Совпадения на выбранных узлах сети ({count})",
+    "portable_review.target_count": "Число целевых узлов сети",
+    "portable_review.target_slot": "Целевой узел сети {number}",
     "portable_review.title": "Проверка динамических масок",
+    "portable_review.too_many_matches": "Доступных узлов или элементов слишком много для полной проверки. Проверьте объём данных; иногда помогает уточнить маску.",
     "portable_review.truncated": "Список узлов неполный; уточните поиск.",
+    "portable_review.unconfirmed": "Новый выбор не подтверждён. Перед публикацией подтвердите его или отмените изменение; до подтверждения сохраняется прежний выбор.",
     "publication.a11y.steps": "Шаги публикации",
     "publication.access.add_group": "Добавить группу пользователей",
     "publication.access.add_user": "Добавить пользователя",
@@ -3568,6 +4047,7 @@ export const catalogs = {
     "publication.access.groups": "Группы пользователей",
     "publication.access.owner": "Владелец",
     "publication.access.private": "Личная",
+    "publication.access.private_mixed_create": "Панель будет личной. Владельцем станет учётная запись подключения.",
     "publication.access.public": "Общая",
     "publication.access.public_warning": "Панель увидят все пользователи Zabbix.",
     "publication.access.read_only": "Только чтение",
@@ -3594,6 +4074,14 @@ export const catalogs = {
     "publication.action.open_journal": "Журнал операции",
     "publication.action.open_server": "Открыть «Панели в Zabbix»",
     "publication.action.reconcile": "Проверить результат",
+    "publication.blocker.bindings": "Проверьте выбранные узлы сети и элементы данных",
+    "publication.blocker.composition": "Проверьте настройки виджетов перед подготовкой этого изменения",
+    "publication.blocker.connection": "Проверьте подключение к Zabbix и разрешение на запись",
+    "publication.blocker.copy_connection": "Чтобы опубликовать копию, подключитесь к серверу Zabbix 8.0.0, с которого скопирована панель.",
+    "publication.blocker.details": "Подробности",
+    "publication.blocker.graph_title_next": "Сохраните новый заголовок графика и подтвердите прежние источники ещё раз, затем проверьте обновление.",
+    "publication.blocker.newer_draft": "После публикации сохранена новая версия черновика",
+    "publication.blocker.refresh": "Проверьте актуальные сведения и подготовьте новый предпросмотр",
     "publication.check.action.confirm_kept": "Подтвердить список ({count})",
     "publication.check.action.open_bindings": "Открыть привязки",
     "publication.check.confirm_kept": "Подтвердите список виджетов, которые останутся на старом узле",
@@ -3739,9 +4227,12 @@ export const catalogs = {
     "publication.evidence.not_visible": "панели нет или она не видна",
     "publication.evidence.other_found": "другое состояние панели",
     "publication.evidence.read_back_matches": "повторное чтение совпало с планом",
+    "publication.evidence.read_back_mismatch": "Панель, прочитанная из Zabbix, отличается от подтверждённого плана.",
+    "publication.evidence.read_back_unavailable": "Zabbix вернул результат, но прочитать созданную панель не удалось.",
     "publication.evidence.reconcile_ambiguous": "несколько панелей с этим именем",
     "publication.evidence.reconcile_confirmed": "найдена ровно панель из плана",
     "publication.evidence.reconcile_not_found": "панелей с этим именем нет",
+    "publication.evidence.reconcile_read_failed": "После потери ответа прочитать данные Zabbix не удалось. Восстановите подключение и сверьте результат.",
     "publication.evidence.reconcile_structure_mismatch": "панель с другой структурой",
     "publication.evidence.source_found": "панель как в базе",
     "publication.evidence.unknown": "Код: {code}",
@@ -3771,8 +4262,11 @@ export const catalogs = {
     "publication.finding.write_mode_required": "Подключение в режиме «Только чтение»: для публикации нужен режим «Чтение-запись».",
     "publication.history.damaged": "Некоторые записи журнала повреждены или недоступны; история может быть неполной.",
     "publication.history.empty": "Завершённых операций нет.",
+    "publication.history.load_failed": "Не удалось обновить связанные панели и журнал. Показанные данные могут устареть; обновите их перед подготовкой изменений.",
+    "publication.history.loading": "Загружаем связанные панели и журнал…",
     "publication.history.more": "Показать ещё",
     "publication.history.retention": "Завершённые операции старше 90 дней могут удаляться при запуске приложения.",
+    "publication.history.retry": "Обновить связи и журнал",
     "publication.history.title": "История публикаций",
     "publication.journal.close": "Закрыть",
     "publication.journal.description": "Локальная запись операции. В ней нет содержимого запроса, секретов и ответов сервера.",
@@ -3822,13 +4316,22 @@ export const catalogs = {
     "publication.portable.append_page": "Добавить страницу в панель",
     "publication.portable.append_selected": "Добавить выбранные виджеты",
     "publication.portable.append_widget": "Добавить график на страницу",
+    "publication.portable.binding_changed": "Привязки источников изменились или не согласованы. Ещё раз проверьте узлы и элементы данных в разделе «Привязки источников».",
+    "publication.portable.binding_check_failed": "Не удалось проверить источник. Проверьте подключение, выбранный узел и права доступа, затем повторите проверку.",
+    "publication.portable.binding_identity_unavailable": "Не удалось подтвердить происхождение элемента данных из шаблона. Проверьте доступ к шаблону и выбранную метрику.",
+    "publication.portable.binding_inventory_truncated": "Список элементов данных или прототипов неполный. Полная проверка и публикация этого источника пока недоступны.",
+    "publication.portable.binding_missing": "В разделе «Привязки источников» выберите узел сети и подтвердите элемент данных для каждого источника перед публикацией.",
+    "publication.portable.binding_missing_at": "Нужна привязка. Страница {page}, виджет {widget}, поле {field}. Откройте «Привязки источников» и подтвердите этот источник.",
     "publication.portable.changed": "Панель изменилась на сервере. Импортируйте текущую версию для проверки или явно создайте ещё одну панель.",
     "publication.portable.check_link": "Проверить на сервере",
+    "publication.portable.check_repeated_graph_title": "Проверить обновление заголовка графика",
+    "publication.portable.check_repeated_growth": "Проверить добавление узла",
     "publication.portable.choose_target": "Выбрать личную панель",
+    "publication.portable.copied_widget_unverified": "Страница {page}, виджет {widget}. {reason, select, clock {Используйте обычные аналоговые или цифровые «Часы» со стандартным отображением и без переопределения источника.} layout {Задайте виджету фиксированное положение в черновике.} duplicate {Оставьте на странице с данными по одному виджету «График», «Значение элемента данных» и «Часы».} version {Скопируйте график заново с проверенного подключения Zabbix 8.0.0.} links {Укажите элементы данных явно и уберите связи с другими виджетами и переопределение источника.} patterns {Замените маски графика явными рядами элементов данных.} lld {Выберите для графика обычные числовые элементы данных.} ambiguous {Проверьте, нет ли пропусков или повторов в рядах и совпадают ли с ними цвета.} source {Выберите место узла сети и обычный числовой элемент данных для каждого ряда.} other {Проверьте этот виджет в черновике. Для этой компоновки подходят график с явными числовыми рядами, стандартные «Значение элемента данных» и «Часы».}}",
     "publication.portable.create_another": "Создать ещё одну панель из этого черновика",
     "publication.portable.create_item_unverified": "С такой настройкой виджета «Значение элемента данных» создать панель в Zabbix 8.0.0 нельзя.",
     "publication.portable.created": "Создано из этого черновика",
-    "publication.portable.current": "Панель совпадает с сохранённой версией.",
+    "publication.portable.current": "Панель в Zabbix совпадает с опубликованным снимком. Проверка охватывает только настройки панели.",
     "publication.portable.diff_add_field": "В виджете «{widget}» на странице «{page}» добавить поле {name} со значением «{after}»",
     "publication.portable.diff_dashboard_name": "Имя панели изменится с «{before}» на «{after}»",
     "publication.portable.diff_field": "В виджете «{widget}» на странице «{page}» поле {name} изменится с «{before}» на «{after}»",
@@ -3839,25 +4342,43 @@ export const catalogs = {
     "publication.portable.diff_remove_page": "Удалить страницу {number} «{name}»",
     "publication.portable.diff_remove_widget": "Удалить «{name}» со страницы «{page}», координаты X {x}, Y {y}",
     "publication.portable.diff_unavailable": "Прежний или выбранный элемент данных отсутствует или недоступен. Изменение нельзя показать.",
+    "publication.portable.diff_unchanged_widget": "Сохранить «{name}» на странице «{page}», координаты X {x}, Y {y}",
     "publication.portable.diff_widget": "Добавить «{name}» на страницу «{page}», координаты X {x}, Y {y}",
     "publication.portable.diff_widget_name": "Имя виджета изменится с «{before}» на «{after}»",
+    "publication.portable.enable_writes": "Подключение доступно только для чтения. Разрешите запись в настройках подключения, чтобы подготовить публикацию.",
     "publication.portable.equivalent_page_exists": "В целевой панели уже есть такая же страница.",
+    "publication.portable.finish_edit": "Завершите текущее действие и сохраните изменения черновика перед публикацией.",
+    "publication.portable.finish_review": "Перед подготовкой публикации подтвердите или отмените новый выбор источника.",
+    "publication.portable.graph_create_unverified": "Не удалось проверить возможность создания графика. Проверьте роль пользователя и заново подтвердите выбранные узлы сети и элементы данных.",
+    "publication.portable.later_local_revision": "Локальная ревизия черновика {local} сохранена позже ревизии {published}, с которой связана эта публикация.",
+    "publication.portable.link_mapping_unavailable": "Карта виджетов недоступна. Возможность изменения проверит сервер при подготовке.",
     "publication.portable.link_pending": "Запись проверена. Сверьте результат, чтобы сохранить связь с черновиком.",
     "publication.portable.location_x": "Столбец X",
     "publication.portable.location_y": "Строка Y",
-    "publication.portable.materialization_unsupported": "Публикация выбранной конфигурации виджетов недоступна.",
+    "publication.portable.materialization_unsupported": "Эту конфигурацию виджетов опубликовать нельзя. Откройте черновик и проверьте типы виджетов, расположение и выбранные источники.",
     "publication.portable.missing": "Панель отсутствует или недоступна.",
+    "publication.portable.mixed_repeat_count_unavailable": "Число слотов повторяемой карточки в черновике — {count}. Создать панель с графиком и повторяемыми карточками сейчас можно при наличии 2–16 слотов.",
     "publication.portable.no_layout_space": "На странице не хватает места для автоматического размещения виджетов.",
     "publication.portable.other_server": "Связь относится к другому серверу или учётной записи подключения.",
+    "publication.portable.page_period_unverified": "Публикация этого периода отображения страницы не проверена для выбранной операции, версии сервера или содержимого страницы.",
     "publication.portable.page_position": "Позиция добавляемой страницы",
     "publication.portable.position_after": "После «{name}»",
     "publication.portable.position_end": "В конец",
     "publication.portable.preview_source": "Черновик «{name}»",
     "publication.portable.question_update": "Применить запланированное изменение к панели «{name}»?",
-    "publication.portable.require_connection": "Чтобы опубликовать панель, подключитесь к Zabbix 8.0.0 и разрешите запись.",
+    "publication.portable.repeated_graph_title_conditions": "Это обновление изменяет только заголовок графика. Заново подтвердите привязки графика и карточек к прежним элементам данных. Сервер сверит текущую панель с последней проверенной публикацией. Для старых панелей может потребоваться запись о создании, которую журнал может удалить через 90 дней. Изменение доступа недоступно.",
+    "publication.portable.repeated_graph_title_unverified": "Не удалось проверить обновление заголовка графика. Проверьте, что изменён только заголовок и что привязки подтверждены. Если сведения о последней проверенной публикации недоступны, найдите запись о создании панели в журнале.",
+    "publication.portable.repeated_growth_conditions": "Подтвердите источники нового узла сети для каждого затронутого графика и каждой группы карточек. При подготовке обновления сохранённые подтверждения остальных источников будут проверены повторно.",
+    "publication.portable.repeated_growth_unverified": "Для обновления нужна личная панель Zabbix 8.0.0 с одной страницей, графиком и повторяемыми карточками «Значение элемента данных» на одной точной числовой метрике. К общей роли можно добавить один узел сети, всего до четырёх узлов.",
+    "publication.portable.repeated_link_address_unavailable": "Выберите исходное подключение, чтобы открыть панель в Zabbix.",
+    "publication.portable.repeated_link_read_only": "Для панели с повторяемыми виджетами обновление и изменение доступа из ZDashstitch недоступны.",
+    "publication.portable.require_connection": "Подключитесь к Zabbix 8.0.0, чтобы подготовить публикацию.",
+    "publication.portable.require_version": "Для публикации этого черновика требуется Zabbix 8.0.0. Выберите подключение к этой версии.",
     "publication.portable.rotation_create_unverified": "Создание панели с такими настройками слайд-шоу не проверено для этой версии или этого содержимого панели.",
     "publication.portable.rotation_update_unverified": "Настройки слайд-шоу в черновике отличаются от настроек панели на сервере. Изменение этих настроек через приложение недоступно.",
     "publication.portable.select": "Выбрать",
+    "publication.portable.shared_mixed_growth_missing_baseline": "Не сохранилось подтверждение исходного черновика этой публикации. По одной панели на сервере нельзя подтвердить прежнюю роль и описания источников.",
+    "publication.portable.shared_mixed_growth_unverified": "Для проверки нужна личная панель Zabbix 8.0.0 с графиками и повторяемыми карточками «Значение элемента данных» на нескольких страницах. К общей роли можно добавить один узел сети, всего до четырёх. Положение и настройки прежних виджетов должны совпадать с опубликованными.",
     "publication.portable.source_page": "Исходная страница",
     "publication.portable.source_widgets": "Виджеты для добавления",
     "publication.portable.summary": "Будет создана панель в подключении «{profile}». Страниц: {pages}. Виджетов: {widgets}.",
@@ -4022,7 +4543,7 @@ export const catalogs = {
     "reusable.apply": "Применить",
     "reusable.assignment_invalid": "Проверьте соответствие ролей, слотов и метрик параметрам заготовки.",
     "reusable.before_default": "По умолчанию",
-    "reusable.blueprint_action": "Вставить заготовку",
+    "reusable.blueprint_action": "Добавить виджет из библиотеки",
     "reusable.blueprint_catalog": "Версия каталога",
     "reusable.blueprint_catalog_missing": "Сначала импортируйте каталог метрик.",
     "reusable.blueprint_copy_hint": "Выберите заготовку и укажите место виджета. Выберите источники или оставьте их для дальнейшей привязки.",
@@ -4031,10 +4552,21 @@ export const catalogs = {
     "reusable.blueprint_host_truncated": "Найдены и другие узлы сети. Уточните запрос.",
     "reusable.blueprint_inventory_incomplete": "Список элементов данных узла сети неполный.",
     "reusable.blueprint_keep_unbound": "Оставить эти источники без привязки",
+    "reusable.blueprint_no_suggested_place": "Не удалось предложить свободное место. Выберите координаты или освободите место на странице.",
     "reusable.blueprint_placement": "Виджет не помещается в выбранном месте.",
+    "reusable.blueprint_placement_help": "Выделен проверенный вариант размещения. Остальные виджеты показаны по открытому черновику; их вид и значения на сервере могут отличаться.",
+    "reusable.blueprint_placement_new": "Выбранный виджет",
+    "reusable.blueprint_placement_title": "Расположение на странице",
+    "reusable.blueprint_placement_unavailable": "Не удалось показать расположение. Проверьте координаты виджета и заново откройте черновик.",
+    "reusable.blueprint_position_settings": "Уточнить положение",
+    "reusable.blueprint_preview_hosts": "Узлы сети: {names}",
+    "reusable.blueprint_preview_metrics": "Метрики: {names}",
+    "reusable.blueprint_preview_sources": "Выбранные источники",
+    "reusable.blueprint_preview_sources_help": "Это выбранные источники виджета. Перед публикацией они проверяются повторно.",
     "reusable.blueprint_rebind": "Изменить источники заготовки",
     "reusable.blueprint_rebind_hint": "Заново выберите источники виджета. Виджет останется на прежнем месте.",
     "reusable.blueprint_source_missing": "Элемент данных не найден, неоднозначен или несовместим.",
+    "reusable.blueprint_suggested_place": "Место предложено по открытой странице. Его можно изменить; перед вставкой сервер проверит размещение.",
     "reusable.blueprint_x": "Столбец",
     "reusable.blueprint_y": "Строка",
     "reusable.blueprints": "Заготовки виджетов",
@@ -4398,10 +4930,13 @@ export const catalogs = {
     "template_import.empty": "Пока нет сохранённых каталогов метрик.",
     "template_import.help": "Выберите экспорт шаблонов Zabbix 7.4 или 8.0 в YAML, JSON или XML. Проверьте результат перед локальным сохранением каталогов.",
     "template_import.inspect": "Проверить файлы",
+    "template_import.invalid_value_type": "В файле указан неподдерживаемый или неверный тип данных элемента. Проверьте экспорт шаблона и его версию Zabbix.",
+    "template_import.invalid_version": "Версия экспорта шаблона не поддерживается. Используйте экспорт из Zabbix 7.4 или 8.0.",
     "template_import.list_failed": "Не удалось прочитать локальную библиотеку каталогов.",
     "template_import.lld_requires_instance": "Для использования прототипов обнаружения нужен конкретный обнаруженный элемент данных.",
     "template_import.missing_parent": "В экспорте отсутствует родительский шаблон.",
     "template_import.new_version": "Будет сохранена новая версия. Прежние версии останутся в библиотеке.",
+    "template_import.no_templates": "В файле нет шаблонов. Экспортируйте хотя бы один шаблон из Zabbix.",
     "template_import.partial": "Каталог неполон: неподдерживаемые или неизвестные поля исходного файла пропущены, в том числе панели шаблонов, если они были.",
     "template_import.position": "Строка {line}, столбец {column}.",
     "template_import.preview_counts": "Метрик: {metrics}. Правил обнаружения: {rules}. Метрик с подсказками: {hints}.",
@@ -4411,6 +4946,7 @@ export const catalogs = {
     "template_import.selected": "Выбрано файлов: {count}",
     "template_import.server_future": "Импорт шаблонов напрямую с подключённого сервера Zabbix появится на следующем этапе.",
     "template_import.source_steps": "В Zabbix откройте «Сбор данных → Шаблоны», отметьте шаблоны и нажмите «Экспорт». Сохраните YAML, JSON или XML и выберите файл здесь.",
+    "template_import.too_large": "Размер файла превышает допустимый для импорта.",
     "template_import.unresolved_macros": "Для некоторых макросов нужны дополнительные данные.",
     "template_import.version": "Версия каталога {version} · экспорт Zabbix {export_version}",
     "widget.type.actionlog": "Журнал действий",
@@ -4520,6 +5056,27 @@ export const placeholderTypes = {
   "about.third_party.subtitle": {},
   "about.third_party.title": {},
   "about.title": {},
+  "binding_review.check": {},
+  "binding_review.choice_required": {},
+  "binding_review.clear_selections": {},
+  "binding_review.confirm_ready": {
+    "count": "number"
+  },
+  "binding_review.empty_mask": {},
+  "binding_review.host": {},
+  "binding_review.host_id": {
+    "id": "text"
+  },
+  "binding_review.lld": {},
+  "binding_review.mask": {},
+  "binding_review.metric": {},
+  "binding_review.ready": {},
+  "binding_review.reopen": {},
+  "binding_review.review_again": {},
+  "binding_review.revision_changed": {},
+  "binding_review.saved": {},
+  "binding_review.targets": {},
+  "binding_review.unchecked": {},
   "bindings.a11y.steps": {},
   "bindings.action.back": {},
   "bindings.action.check_all": {},
@@ -4914,6 +5471,7 @@ export const placeholderTypes = {
   "clone.confirm_kept": {},
   "clone.confirm_title": {},
   "clone.copied_access_visible_part": {},
+  "clone.copy_and_configure": {},
   "clone.copy_source_access": {},
   "clone.edit": {},
   "clone.error.growth_color": {},
@@ -4936,7 +5494,15 @@ export const placeholderTypes = {
   "clone.growth.added": {},
   "clone.growth.after": {},
   "clone.growth.before": {},
+  "clone.growth.extend": {},
+  "clone.growth.extension_invalid": {},
+  "clone.growth.help": {},
   "clone.growth.host": {},
+  "clone.growth.host_selected_used": {},
+  "clone.growth.host_source_used": {},
+  "clone.growth.keep_or_replace_pair": {},
+  "clone.growth.metric_key": {},
+  "clone.growth.no_eligible": {},
   "clone.growth.none": {},
   "clone.growth.option": {
     "page": "number",
@@ -4947,7 +5513,20 @@ export const placeholderTypes = {
     "item": "text"
   },
   "clone.growth.preview": {},
+  "clone.growth.replace_pair": {},
+  "clone.growth.review_location": {
+    "name": "text",
+    "page": "number",
+    "widget": "number",
+    "dataset": "number"
+  },
   "clone.growth.sample": {},
+  "clone.growth.simple_option": {
+    "page": "number",
+    "widget": "text",
+    "host": "text",
+    "item": "text"
+  },
   "clone.growth.title": {},
   "clone.keep_patterns": {},
   "clone.keep_source": {},
@@ -4960,6 +5539,19 @@ export const placeholderTypes = {
     "widget": "number",
     "host": "text"
   },
+  "clone.mapping.check_required": {},
+  "clone.mapping.choose_change": {},
+  "clone.mapping.choose_hosts": {},
+  "clone.mapping.connect_required": {},
+  "clone.mapping.help": {},
+  "clone.mapping.name_required": {},
+  "clone.mapping.preview_help": {},
+  "clone.mapping.preview_title": {},
+  "clone.mapping.review_growth": {},
+  "clone.mapping.review_patterns": {},
+  "clone.mapping.select_instances": {},
+  "clone.mapping.technical": {},
+  "clone.mapping.unsupported_sources": {},
   "clone.name": {},
   "clone.narrow_search": {},
   "clone.open": {},
@@ -5320,6 +5912,37 @@ export const placeholderTypes = {
     "profile": "text"
   },
   "connection.warning.http": {},
+  "copied_graph.add": {},
+  "copied_graph.blocked": {
+    "reason": "technical"
+  },
+  "copied_graph.color": {},
+  "copied_graph.dataset": {
+    "number": "number"
+  },
+  "copied_graph.down": {
+    "number": "number"
+  },
+  "copied_graph.help": {},
+  "copied_graph.host": {},
+  "copied_graph.metric": {},
+  "copied_graph.metric_search": {},
+  "copied_graph.metric_search_more": {},
+  "copied_graph.publication_shape": {},
+  "copied_graph.publish_blocked": {
+    "reason": "technical"
+  },
+  "copied_graph.remove": {
+    "number": "number"
+  },
+  "copied_graph.source_host": {
+    "name": "text",
+    "place": "text"
+  },
+  "copied_graph.title": {},
+  "copied_graph.up": {
+    "number": "number"
+  },
   "copy.action.new_copy": {},
   "copy.action.open_mine": {},
   "copy.breadcrumb": {},
@@ -5487,8 +6110,14 @@ export const placeholderTypes = {
   "draft.preview.graph_hosts": {
     "patterns": "text"
   },
+  "draft.preview.graph_inverted_rows": {
+    "pattern": "text"
+  },
   "draft.preview.graph_items": {
     "patterns": "text"
+  },
+  "draft.preview.graph_problem_host": {
+    "host": "text"
   },
   "draft.preview.graph_reference": {
     "name": "text"
@@ -5500,6 +6129,7 @@ export const placeholderTypes = {
   "draft.preview.graph_unresolved": {
     "count": "number"
   },
+  "draft.preview.open_clone_bindings": {},
   "draft.preview.reference_host": {
     "name": "text"
   },
@@ -5517,11 +6147,59 @@ export const placeholderTypes = {
   "draft.preview.rows_shown": {
     "shown": "number"
   },
+  "draft.preview.schematic": {},
   "draft.preview.screen_width": {
     "width": "technical"
   },
+  "draft.preview.static_12_hour": {},
+  "draft.preview.static_24_hour": {},
+  "draft.preview.static_active": {},
+  "draft.preview.static_analog": {},
+  "draft.preview.static_bottom": {},
+  "draft.preview.static_column_host_name": {},
+  "draft.preview.static_column_processes": {},
+  "draft.preview.static_column_utilization": {},
+  "draft.preview.static_columns_partial": {},
+  "draft.preview.static_digital": {},
+  "draft.preview.static_groups": {},
+  "draft.preview.static_ha_nodes": {},
+  "draft.preview.static_history": {},
+  "draft.preview.static_horizontal": {},
+  "draft.preview.static_host_limit": {
+    "count": "number"
+  },
+  "draft.preview.static_host_time": {},
+  "draft.preview.static_interfaces": {},
+  "draft.preview.static_local_time": {},
+  "draft.preview.static_no_seconds": {},
+  "draft.preview.static_no_timeline": {},
+  "draft.preview.static_no_update_details": {},
+  "draft.preview.static_note": {},
+  "draft.preview.static_recent": {},
+  "draft.preview.static_row_limit": {
+    "count": "number"
+  },
+  "draft.preview.static_seconds": {},
+  "draft.preview.static_server_time": {},
+  "draft.preview.static_settings": {},
+  "draft.preview.static_system_stats": {},
+  "draft.preview.static_tags": {
+    "count": "number"
+  },
+  "draft.preview.static_timeline": {},
+  "draft.preview.static_top": {},
+  "draft.preview.static_totals": {},
+  "draft.preview.static_unknown_column": {
+    "position": "number"
+  },
+  "draft.preview.static_update_details": {},
+  "draft.preview.static_vertical": {},
   "draft.preview.synthetic.toggle": {},
   "draft.preview.title": {},
+  "draft.preview.widget_sources": {},
+  "draft.preview.widget_sources_unbound": {
+    "count": "number"
+  },
   "draft.provenance.assembled": {
     "count": "number"
   },
@@ -5578,6 +6256,10 @@ export const placeholderTypes = {
   "drafts.column.origin": {},
   "drafts.column.source": {},
   "drafts.column.state": {},
+  "drafts.copy_dated": {
+    "name": "text",
+    "date": "text"
+  },
   "drafts.copy_name": {
     "name": "text",
     "number": "number"
@@ -5604,6 +6286,11 @@ export const placeholderTypes = {
   "drafts.details.freshness": {},
   "drafts.details.local": {},
   "drafts.details.source": {},
+  "drafts.editor.add_from_library": {},
+  "drafts.editor.add_from_library_help": {},
+  "drafts.editor.prepare_action": {},
+  "drafts.editor.prepare_help": {},
+  "drafts.editor.prepare_title": {},
   "drafts.filter.any_origin": {},
   "drafts.filter.dashboards": {},
   "drafts.filter.local": {},
@@ -5632,6 +6319,7 @@ export const placeholderTypes = {
   "drafts.portable.blocker.graph_binding_required": {},
   "drafts.portable.blocker.host_binding_required": {},
   "drafts.portable.blocker.item_binding_required": {},
+  "drafts.portable.blocker.page_period_unsupported": {},
   "drafts.portable.blocker.reference_required": {},
   "drafts.portable.blocker.scope_unsupported": {},
   "drafts.portable.blocker.unknown_data": {},
@@ -5900,6 +6588,8 @@ export const placeholderTypes = {
   "offline_builder.add_metric_slot": {},
   "offline_builder.add_repeat": {},
   "offline_builder.add_role": {},
+  "offline_builder.add_slot": {},
+  "offline_builder.add_slot_help": {},
   "offline_builder.apply_graph": {},
   "offline_builder.apply_item": {},
   "offline_builder.apply_repeat": {},
@@ -5910,6 +6600,13 @@ export const placeholderTypes = {
   "offline_builder.choose_metrics": {},
   "offline_builder.choose_slot": {},
   "offline_builder.conflict": {},
+  "offline_builder.create_unknown": {},
+  "offline_builder.dashboard_role_blocked": {},
+  "offline_builder.dashboard_sources_conflict": {},
+  "offline_builder.discard_catalog_sources": {},
+  "offline_builder.discard_role_input": {},
+  "offline_builder.discard_role_sources": {},
+  "offline_builder.discard_widget_input": {},
   "offline_builder.drafts_empty": {},
   "offline_builder.edit_role": {
     "role": "text"
@@ -5923,10 +6620,27 @@ export const placeholderTypes = {
   "offline_builder.error": {},
   "offline_builder.export": {},
   "offline_builder.export_failed": {},
+  "offline_builder.export_tools": {},
   "offline_builder.go_to_drafts": {},
+  "offline_builder.graph_choose_role_first": {},
+  "offline_builder.graph_metric_numeric": {},
+  "offline_builder.graph_no_free_places": {},
+  "offline_builder.graph_place_used": {
+    "place": "text"
+  },
+  "offline_builder.graph_result": {},
+  "offline_builder.graph_result_help": {},
   "offline_builder.graph_rows": {
     "count": "number"
   },
+  "offline_builder.graph_series_limit": {
+    "count": "number"
+  },
+  "offline_builder.graph_source_number": {
+    "number": "number",
+    "metric": "text"
+  },
+  "offline_builder.graph_sources_incomplete": {},
   "offline_builder.help": {},
   "offline_builder.leave_dirty": {},
   "offline_builder.library_unavailable": {},
@@ -5937,6 +6651,8 @@ export const placeholderTypes = {
   "offline_builder.logical_help": {},
   "offline_builder.logical_truncated": {},
   "offline_builder.manual_help": {},
+  "offline_builder.metric_search": {},
+  "offline_builder.metric_search_empty": {},
   "offline_builder.metric_source": {
     "metric": "text"
   },
@@ -5946,7 +6662,9 @@ export const placeholderTypes = {
     "catalogs": "number",
     "widgets": "number"
   },
+  "offline_builder.page_display_period": {},
   "offline_builder.page_name": {},
+  "offline_builder.page_period_inherit": {},
   "offline_builder.pending_help": {},
   "offline_builder.profile": {},
   "offline_builder.profile_choice": {
@@ -5972,6 +6690,7 @@ export const placeholderTypes = {
   "offline_builder.roles": {},
   "offline_builder.roles_help": {},
   "offline_builder.save": {},
+  "offline_builder.save_invalid": {},
   "offline_builder.saved": {},
   "offline_builder.saved_composition": {},
   "offline_builder.saved_pages": {},
@@ -5984,7 +6703,14 @@ export const placeholderTypes = {
   "offline_builder.slot": {},
   "offline_builder.slots": {},
   "offline_builder.slots_missing": {},
+  "offline_builder.source_down": {
+    "number": "number"
+  },
+  "offline_builder.source_order_help": {},
   "offline_builder.source_role": {},
+  "offline_builder.source_up": {
+    "number": "number"
+  },
   "offline_builder.title": {},
   "offline_builder.unsaved": {},
   "offline_builder.version": {
@@ -5996,33 +6722,77 @@ export const placeholderTypes = {
   "offline_dashboard.add_page": {},
   "offline_dashboard.auto_start": {},
   "offline_dashboard.back": {},
+  "offline_dashboard.check_drafts": {},
+  "offline_dashboard.check_failed": {},
   "offline_dashboard.conflict": {},
   "offline_dashboard.display_period": {},
+  "offline_dashboard.edit_title": {},
   "offline_dashboard.export": {},
   "offline_dashboard.export_caution": {},
   "offline_dashboard.export_failed": {},
   "offline_dashboard.failed": {},
   "offline_dashboard.help": {},
   "offline_dashboard.leave_dirty": {},
+  "offline_dashboard.matching_drafts": {
+    "name": "text",
+    "count": "number"
+  },
   "offline_dashboard.move_down": {},
   "offline_dashboard.move_up": {},
   "offline_dashboard.name": {},
   "offline_dashboard.no_pages": {},
   "offline_dashboard.page_load_failed": {},
   "offline_dashboard.pages": {},
+  "offline_dashboard.pages_load_failed": {},
+  "offline_dashboard.pages_loading": {},
+  "offline_dashboard.pages_retry": {},
   "offline_dashboard.pending": {},
+  "offline_dashboard.pending_missing": {},
   "offline_dashboard.reference_conflict": {},
   "offline_dashboard.reference_unresolved": {},
+  "offline_dashboard.reload_discard": {},
+  "offline_dashboard.reload_failed": {},
+  "offline_dashboard.reload_required": {},
   "offline_dashboard.remove": {},
+  "offline_dashboard.retry_checked": {},
+  "offline_dashboard.role_growth_affected": {},
+  "offline_dashboard.role_growth_apply": {},
+  "offline_dashboard.role_growth_cards": {
+    "count": "number"
+  },
+  "offline_dashboard.role_growth_failed": {},
+  "offline_dashboard.role_growth_graph": {},
+  "offline_dashboard.role_growth_help": {},
+  "offline_dashboard.role_growth_moves": {},
+  "offline_dashboard.role_growth_rebind": {},
+  "offline_dashboard.role_growth_reloaded": {},
+  "offline_dashboard.role_growth_review": {},
+  "offline_dashboard.role_growth_rows": {
+    "count": "number"
+  },
+  "offline_dashboard.role_growth_scope": {},
+  "offline_dashboard.role_growth_separate": {},
+  "offline_dashboard.role_growth_shared": {},
+  "offline_dashboard.role_growth_slot": {
+    "slot": "text",
+    "role": "text"
+  },
+  "offline_dashboard.role_growth_title": {},
+  "offline_dashboard.role_growth_unknown": {},
+  "offline_dashboard.role_growth_unsupported": {},
   "offline_dashboard.save": {},
   "offline_dashboard.save_before_export": {},
   "offline_dashboard.saved": {},
   "offline_dashboard.sources_fixed": {},
   "offline_dashboard.title": {},
+  "offline_dashboard.uncertain_create": {},
   "offline_dashboard.widget_count": {
     "count": "number"
   },
   "offline_editor.apply_geometry": {},
+  "offline_editor.apply_size": {},
+  "offline_editor.auto_preview": {},
+  "offline_editor.auto_preview_unavailable": {},
   "offline_editor.autosave": {},
   "offline_editor.autosave_after_create": {},
   "offline_editor.autosave_help": {},
@@ -6102,6 +6872,8 @@ export const placeholderTypes = {
   "offline_editor.h": {},
   "offline_editor.history_hint": {},
   "offline_editor.history_limit": {},
+  "offline_editor.inspected_widget": {},
+  "offline_editor.mixed_layout_preview": {},
   "offline_editor.no_history": {},
   "offline_editor.opaque": {},
   "offline_editor.open_elsewhere": {},
@@ -6112,12 +6884,49 @@ export const placeholderTypes = {
   "offline_editor.pattern_help": {},
   "offline_editor.pattern_invalid": {},
   "offline_editor.place": {},
+  "offline_editor.preview_accessible": {
+    "box": "text",
+    "sources": "text"
+  },
+  "offline_editor.preview_auto_title": {
+    "name": "text",
+    "placement": "text"
+  },
+  "offline_editor.preview_graph_truncated": {
+    "count": "number"
+  },
+  "offline_editor.preview_local_help": {},
+  "offline_editor.preview_metric_missing": {},
+  "offline_editor.preview_preserved": {},
+  "offline_editor.preview_repeat_title": {
+    "name": "text",
+    "place": "text"
+  },
+  "offline_editor.preview_series": {
+    "metric": "text",
+    "source": "text"
+  },
+  "offline_editor.preview_source_all": {
+    "role": "text"
+  },
+  "offline_editor.preview_source_missing": {},
+  "offline_editor.preview_source_one": {
+    "role": "text"
+  },
+  "offline_editor.preview_source_slot": {
+    "role": "text",
+    "slot": "text"
+  },
   "offline_editor.recovery": {
     "time": "datetime"
   },
   "offline_editor.removal_dependency": {},
   "offline_editor.remove_selection": {},
   "offline_editor.repeat_auto": {},
+  "offline_editor.repeat_preview_slot": {
+    "slot": "text"
+  },
+  "offline_editor.repeat_slots": {},
   "offline_editor.resize": {},
   "offline_editor.resize_widget": {
     "widget": "text"
@@ -6152,6 +6961,9 @@ export const placeholderTypes = {
     "count": "number"
   },
   "offline_editor.selection_help": {},
+  "offline_editor.size_for": {
+    "widget": "text"
+  },
   "offline_editor.unsaved_copy": {},
   "offline_editor.w": {},
   "offline_editor.widget_box": {
@@ -6292,21 +7104,67 @@ export const placeholderTypes = {
   "portable_lld.choose": {},
   "portable_lld.confirm": {},
   "portable_lld.confirmed": {},
+  "portable_lld.connect_first": {},
+  "portable_lld.duplicate_host": {
+    "name": "text",
+    "id": "text"
+  },
   "portable_lld.empty": {},
   "portable_lld.failed": {},
   "portable_lld.field": {},
   "portable_lld.find": {},
+  "portable_lld.graph_row": {
+    "dataset": "number",
+    "row": "number"
+  },
   "portable_lld.help": {},
+  "portable_lld.missing_slots": {},
+  "portable_lld.next_source": {},
+  "portable_lld.progress": {
+    "count": "number",
+    "total": "number"
+  },
   "portable_lld.reopen": {},
+  "portable_lld.reopen_retry_required": {},
+  "portable_lld.retry_sources": {},
+  "portable_lld.reuse_host": {
+    "name": "text"
+  },
   "portable_lld.saved_host": {},
+  "portable_lld.source_address": {
+    "page": "number",
+    "widget": "number",
+    "field": "number"
+  },
+  "portable_lld.source_checked": {
+    "source": "text"
+  },
+  "portable_lld.source_location": {
+    "page": "text",
+    "widget": "text",
+    "details": "text"
+  },
+  "portable_lld.source_widget": {
+    "name": "text",
+    "kind": "text"
+  },
+  "portable_lld.sources_failed": {},
   "portable_lld.title": {},
   "portable_review.acknowledge_outside": {},
+  "portable_review.cancel_unconfirmed": {},
+  "portable_review.changed": {},
   "portable_review.choose": {},
   "portable_review.confirm": {},
   "portable_review.confirmed": {},
+  "portable_review.decision_required": {},
+  "portable_review.discard_unconfirmed": {},
+  "portable_review.duplicate_target": {},
   "portable_review.failed": {},
   "portable_review.find": {},
+  "portable_review.graph_override_scope": {},
+  "portable_review.graph_problems_scope": {},
   "portable_review.help": {},
+  "portable_review.host_outside_scope": {},
   "portable_review.matches": {
     "count": "number"
   },
@@ -6314,8 +7172,17 @@ export const placeholderTypes = {
   "portable_review.pattern": {},
   "portable_review.preview": {},
   "portable_review.search": {},
+  "portable_review.selected_matches": {
+    "count": "number"
+  },
+  "portable_review.target_count": {},
+  "portable_review.target_slot": {
+    "number": "number"
+  },
   "portable_review.title": {},
+  "portable_review.too_many_matches": {},
   "portable_review.truncated": {},
+  "portable_review.unconfirmed": {},
   "publication.a11y.steps": {},
   "publication.access.add_group": {},
   "publication.access.add_user": {},
@@ -6328,6 +7195,7 @@ export const placeholderTypes = {
   "publication.access.groups": {},
   "publication.access.owner": {},
   "publication.access.private": {},
+  "publication.access.private_mixed_create": {},
   "publication.access.public": {},
   "publication.access.public_warning": {},
   "publication.access.read_only": {},
@@ -6356,6 +7224,14 @@ export const placeholderTypes = {
   "publication.action.open_journal": {},
   "publication.action.open_server": {},
   "publication.action.reconcile": {},
+  "publication.blocker.bindings": {},
+  "publication.blocker.composition": {},
+  "publication.blocker.connection": {},
+  "publication.blocker.copy_connection": {},
+  "publication.blocker.details": {},
+  "publication.blocker.graph_title_next": {},
+  "publication.blocker.newer_draft": {},
+  "publication.blocker.refresh": {},
   "publication.check.action.confirm_kept": {
     "count": "number"
   },
@@ -6582,9 +7458,12 @@ export const placeholderTypes = {
   "publication.evidence.not_visible": {},
   "publication.evidence.other_found": {},
   "publication.evidence.read_back_matches": {},
+  "publication.evidence.read_back_mismatch": {},
+  "publication.evidence.read_back_unavailable": {},
   "publication.evidence.reconcile_ambiguous": {},
   "publication.evidence.reconcile_confirmed": {},
   "publication.evidence.reconcile_not_found": {},
+  "publication.evidence.reconcile_read_failed": {},
   "publication.evidence.reconcile_structure_mismatch": {},
   "publication.evidence.source_found": {},
   "publication.evidence.unknown": {
@@ -6639,8 +7518,11 @@ export const placeholderTypes = {
   "publication.finding.write_mode_required": {},
   "publication.history.damaged": {},
   "publication.history.empty": {},
+  "publication.history.load_failed": {},
+  "publication.history.loading": {},
   "publication.history.more": {},
   "publication.history.retention": {},
+  "publication.history.retry": {},
   "publication.history.title": {},
   "publication.journal.close": {},
   "publication.journal.description": {},
@@ -6704,9 +7586,26 @@ export const placeholderTypes = {
   "publication.portable.append_page": {},
   "publication.portable.append_selected": {},
   "publication.portable.append_widget": {},
+  "publication.portable.binding_changed": {},
+  "publication.portable.binding_check_failed": {},
+  "publication.portable.binding_identity_unavailable": {},
+  "publication.portable.binding_inventory_truncated": {},
+  "publication.portable.binding_missing": {},
+  "publication.portable.binding_missing_at": {
+    "page": "number",
+    "widget": "number",
+    "field": "number"
+  },
   "publication.portable.changed": {},
   "publication.portable.check_link": {},
+  "publication.portable.check_repeated_graph_title": {},
+  "publication.portable.check_repeated_growth": {},
   "publication.portable.choose_target": {},
+  "publication.portable.copied_widget_unverified": {
+    "page": "number",
+    "widget": "number",
+    "reason": "technical"
+  },
   "publication.portable.create_another": {},
   "publication.portable.create_item_unverified": {},
   "publication.portable.created": {},
@@ -6764,6 +7663,12 @@ export const placeholderTypes = {
     "y": "number"
   },
   "publication.portable.diff_unavailable": {},
+  "publication.portable.diff_unchanged_widget": {
+    "name": "text",
+    "page": "text",
+    "x": "number",
+    "y": "number"
+  },
   "publication.portable.diff_widget": {
     "name": "text",
     "page": "text",
@@ -6774,14 +7679,27 @@ export const placeholderTypes = {
     "before": "text",
     "after": "text"
   },
+  "publication.portable.enable_writes": {},
   "publication.portable.equivalent_page_exists": {},
+  "publication.portable.finish_edit": {},
+  "publication.portable.finish_review": {},
+  "publication.portable.graph_create_unverified": {},
+  "publication.portable.later_local_revision": {
+    "local": "number",
+    "published": "number"
+  },
+  "publication.portable.link_mapping_unavailable": {},
   "publication.portable.link_pending": {},
   "publication.portable.location_x": {},
   "publication.portable.location_y": {},
   "publication.portable.materialization_unsupported": {},
   "publication.portable.missing": {},
+  "publication.portable.mixed_repeat_count_unavailable": {
+    "count": "number"
+  },
   "publication.portable.no_layout_space": {},
   "publication.portable.other_server": {},
+  "publication.portable.page_period_unverified": {},
   "publication.portable.page_position": {},
   "publication.portable.position_after": {
     "name": "text"
@@ -6793,10 +7711,19 @@ export const placeholderTypes = {
   "publication.portable.question_update": {
     "name": "text"
   },
+  "publication.portable.repeated_graph_title_conditions": {},
+  "publication.portable.repeated_graph_title_unverified": {},
+  "publication.portable.repeated_growth_conditions": {},
+  "publication.portable.repeated_growth_unverified": {},
+  "publication.portable.repeated_link_address_unavailable": {},
+  "publication.portable.repeated_link_read_only": {},
   "publication.portable.require_connection": {},
+  "publication.portable.require_version": {},
   "publication.portable.rotation_create_unverified": {},
   "publication.portable.rotation_update_unverified": {},
   "publication.portable.select": {},
+  "publication.portable.shared_mixed_growth_missing_baseline": {},
+  "publication.portable.shared_mixed_growth_unverified": {},
   "publication.portable.source_page": {},
   "publication.portable.source_widgets": {},
   "publication.portable.summary": {
@@ -7054,10 +7981,25 @@ export const placeholderTypes = {
   "reusable.blueprint_host_truncated": {},
   "reusable.blueprint_inventory_incomplete": {},
   "reusable.blueprint_keep_unbound": {},
+  "reusable.blueprint_no_suggested_place": {},
   "reusable.blueprint_placement": {},
+  "reusable.blueprint_placement_help": {},
+  "reusable.blueprint_placement_new": {},
+  "reusable.blueprint_placement_title": {},
+  "reusable.blueprint_placement_unavailable": {},
+  "reusable.blueprint_position_settings": {},
+  "reusable.blueprint_preview_hosts": {
+    "names": "text"
+  },
+  "reusable.blueprint_preview_metrics": {
+    "names": "text"
+  },
+  "reusable.blueprint_preview_sources": {},
+  "reusable.blueprint_preview_sources_help": {},
   "reusable.blueprint_rebind": {},
   "reusable.blueprint_rebind_hint": {},
   "reusable.blueprint_source_missing": {},
+  "reusable.blueprint_suggested_place": {},
   "reusable.blueprint_x": {},
   "reusable.blueprint_y": {},
   "reusable.blueprints": {},
@@ -7550,10 +8492,13 @@ export const placeholderTypes = {
   "template_import.empty": {},
   "template_import.help": {},
   "template_import.inspect": {},
+  "template_import.invalid_value_type": {},
+  "template_import.invalid_version": {},
   "template_import.list_failed": {},
   "template_import.lld_requires_instance": {},
   "template_import.missing_parent": {},
   "template_import.new_version": {},
+  "template_import.no_templates": {},
   "template_import.partial": {},
   "template_import.position": {
     "line": "number",
@@ -7576,6 +8521,7 @@ export const placeholderTypes = {
   },
   "template_import.server_future": {},
   "template_import.source_steps": {},
+  "template_import.too_large": {},
   "template_import.unresolved_macros": {},
   "template_import.version": {
     "version": "number",
@@ -7770,6 +8716,57 @@ export interface MessageParamsById {
 
   };
   "about.title": {
+
+  };
+  "binding_review.check": {
+
+  };
+  "binding_review.choice_required": {
+
+  };
+  "binding_review.clear_selections": {
+
+  };
+  "binding_review.confirm_ready": {
+    "count": number;
+  };
+  "binding_review.empty_mask": {
+
+  };
+  "binding_review.host": {
+
+  };
+  "binding_review.host_id": {
+    "id": string;
+  };
+  "binding_review.lld": {
+
+  };
+  "binding_review.mask": {
+
+  };
+  "binding_review.metric": {
+
+  };
+  "binding_review.ready": {
+
+  };
+  "binding_review.reopen": {
+
+  };
+  "binding_review.review_again": {
+
+  };
+  "binding_review.revision_changed": {
+
+  };
+  "binding_review.saved": {
+
+  };
+  "binding_review.targets": {
+
+  };
+  "binding_review.unchecked": {
 
   };
   "bindings.a11y.steps": {
@@ -8606,6 +9603,9 @@ export interface MessageParamsById {
   "clone.copied_access_visible_part": {
 
   };
+  "clone.copy_and_configure": {
+
+  };
   "clone.copy_source_access": {
 
   };
@@ -8672,7 +9672,31 @@ export interface MessageParamsById {
   "clone.growth.before": {
 
   };
+  "clone.growth.extend": {
+
+  };
+  "clone.growth.extension_invalid": {
+
+  };
+  "clone.growth.help": {
+
+  };
   "clone.growth.host": {
+
+  };
+  "clone.growth.host_selected_used": {
+
+  };
+  "clone.growth.host_source_used": {
+
+  };
+  "clone.growth.keep_or_replace_pair": {
+
+  };
+  "clone.growth.metric_key": {
+
+  };
+  "clone.growth.no_eligible": {
 
   };
   "clone.growth.none": {
@@ -8689,8 +9713,23 @@ export interface MessageParamsById {
   "clone.growth.preview": {
 
   };
+  "clone.growth.replace_pair": {
+
+  };
+  "clone.growth.review_location": {
+    "name": string;
+    "page": number;
+    "widget": number;
+    "dataset": number;
+  };
   "clone.growth.sample": {
 
+  };
+  "clone.growth.simple_option": {
+    "page": number;
+    "widget": string;
+    "host": string;
+    "item": string;
   };
   "clone.growth.title": {
 
@@ -8717,6 +9756,45 @@ export interface MessageParamsById {
     "page": number;
     "widget": number;
     "host": string;
+  };
+  "clone.mapping.check_required": {
+
+  };
+  "clone.mapping.choose_change": {
+
+  };
+  "clone.mapping.choose_hosts": {
+
+  };
+  "clone.mapping.connect_required": {
+
+  };
+  "clone.mapping.help": {
+
+  };
+  "clone.mapping.name_required": {
+
+  };
+  "clone.mapping.preview_help": {
+
+  };
+  "clone.mapping.preview_title": {
+
+  };
+  "clone.mapping.review_growth": {
+
+  };
+  "clone.mapping.review_patterns": {
+
+  };
+  "clone.mapping.select_instances": {
+
+  };
+  "clone.mapping.technical": {
+
+  };
+  "clone.mapping.unsupported_sources": {
+
   };
   "clone.name": {
 
@@ -9500,6 +10578,55 @@ export interface MessageParamsById {
   "connection.warning.http": {
 
   };
+  "copied_graph.add": {
+
+  };
+  "copied_graph.blocked": {
+    "reason": string;
+  };
+  "copied_graph.color": {
+
+  };
+  "copied_graph.dataset": {
+    "number": number;
+  };
+  "copied_graph.down": {
+    "number": number;
+  };
+  "copied_graph.help": {
+
+  };
+  "copied_graph.host": {
+
+  };
+  "copied_graph.metric": {
+
+  };
+  "copied_graph.metric_search": {
+
+  };
+  "copied_graph.metric_search_more": {
+
+  };
+  "copied_graph.publication_shape": {
+
+  };
+  "copied_graph.publish_blocked": {
+    "reason": string;
+  };
+  "copied_graph.remove": {
+    "number": number;
+  };
+  "copied_graph.source_host": {
+    "name": string;
+    "place": string;
+  };
+  "copied_graph.title": {
+
+  };
+  "copied_graph.up": {
+    "number": number;
+  };
   "copy.action.new_copy": {
 
   };
@@ -9835,8 +10962,14 @@ export interface MessageParamsById {
   "draft.preview.graph_hosts": {
     "patterns": string;
   };
+  "draft.preview.graph_inverted_rows": {
+    "pattern": string;
+  };
   "draft.preview.graph_items": {
     "patterns": string;
+  };
+  "draft.preview.graph_problem_host": {
+    "host": string;
   };
   "draft.preview.graph_reference": {
     "name": string;
@@ -9855,6 +10988,9 @@ export interface MessageParamsById {
   };
   "draft.preview.graph_unresolved": {
     "count": number;
+  };
+  "draft.preview.open_clone_bindings": {
+
   };
   "draft.preview.reference_host": {
     "name": string;
@@ -9877,14 +11013,128 @@ export interface MessageParamsById {
   "draft.preview.rows_shown": {
     "shown": number;
   };
+  "draft.preview.schematic": {
+
+  };
   "draft.preview.screen_width": {
     "width": string;
+  };
+  "draft.preview.static_12_hour": {
+
+  };
+  "draft.preview.static_24_hour": {
+
+  };
+  "draft.preview.static_active": {
+
+  };
+  "draft.preview.static_analog": {
+
+  };
+  "draft.preview.static_bottom": {
+
+  };
+  "draft.preview.static_column_host_name": {
+
+  };
+  "draft.preview.static_column_processes": {
+
+  };
+  "draft.preview.static_column_utilization": {
+
+  };
+  "draft.preview.static_columns_partial": {
+
+  };
+  "draft.preview.static_digital": {
+
+  };
+  "draft.preview.static_groups": {
+
+  };
+  "draft.preview.static_ha_nodes": {
+
+  };
+  "draft.preview.static_history": {
+
+  };
+  "draft.preview.static_horizontal": {
+
+  };
+  "draft.preview.static_host_limit": {
+    "count": number;
+  };
+  "draft.preview.static_host_time": {
+
+  };
+  "draft.preview.static_interfaces": {
+
+  };
+  "draft.preview.static_local_time": {
+
+  };
+  "draft.preview.static_no_seconds": {
+
+  };
+  "draft.preview.static_no_timeline": {
+
+  };
+  "draft.preview.static_no_update_details": {
+
+  };
+  "draft.preview.static_note": {
+
+  };
+  "draft.preview.static_recent": {
+
+  };
+  "draft.preview.static_row_limit": {
+    "count": number;
+  };
+  "draft.preview.static_seconds": {
+
+  };
+  "draft.preview.static_server_time": {
+
+  };
+  "draft.preview.static_settings": {
+
+  };
+  "draft.preview.static_system_stats": {
+
+  };
+  "draft.preview.static_tags": {
+    "count": number;
+  };
+  "draft.preview.static_timeline": {
+
+  };
+  "draft.preview.static_top": {
+
+  };
+  "draft.preview.static_totals": {
+
+  };
+  "draft.preview.static_unknown_column": {
+    "position": number;
+  };
+  "draft.preview.static_update_details": {
+
+  };
+  "draft.preview.static_vertical": {
+
   };
   "draft.preview.synthetic.toggle": {
 
   };
   "draft.preview.title": {
 
+  };
+  "draft.preview.widget_sources": {
+
+  };
+  "draft.preview.widget_sources_unbound": {
+    "count": number;
   };
   "draft.provenance.assembled": {
     "count": number;
@@ -9988,6 +11238,10 @@ export interface MessageParamsById {
   "drafts.column.state": {
 
   };
+  "drafts.copy_dated": {
+    "name": string;
+    "date": string;
+  };
   "drafts.copy_name": {
     "name": string;
     "number": number;
@@ -10030,6 +11284,21 @@ export interface MessageParamsById {
 
   };
   "drafts.details.source": {
+
+  };
+  "drafts.editor.add_from_library": {
+
+  };
+  "drafts.editor.add_from_library_help": {
+
+  };
+  "drafts.editor.prepare_action": {
+
+  };
+  "drafts.editor.prepare_help": {
+
+  };
+  "drafts.editor.prepare_title": {
 
   };
   "drafts.filter.any_origin": {
@@ -10108,6 +11377,9 @@ export interface MessageParamsById {
 
   };
   "drafts.portable.blocker.item_binding_required": {
+
+  };
+  "drafts.portable.blocker.page_period_unsupported": {
 
   };
   "drafts.portable.blocker.reference_required": {
@@ -10752,6 +12024,12 @@ export interface MessageParamsById {
   "offline_builder.add_role": {
 
   };
+  "offline_builder.add_slot": {
+
+  };
+  "offline_builder.add_slot_help": {
+
+  };
   "offline_builder.apply_graph": {
 
   };
@@ -10782,6 +12060,27 @@ export interface MessageParamsById {
   "offline_builder.conflict": {
 
   };
+  "offline_builder.create_unknown": {
+
+  };
+  "offline_builder.dashboard_role_blocked": {
+
+  };
+  "offline_builder.dashboard_sources_conflict": {
+
+  };
+  "offline_builder.discard_catalog_sources": {
+
+  };
+  "offline_builder.discard_role_input": {
+
+  };
+  "offline_builder.discard_role_sources": {
+
+  };
+  "offline_builder.discard_widget_input": {
+
+  };
   "offline_builder.drafts_empty": {
 
   };
@@ -10809,11 +12108,42 @@ export interface MessageParamsById {
   "offline_builder.export_failed": {
 
   };
+  "offline_builder.export_tools": {
+
+  };
   "offline_builder.go_to_drafts": {
+
+  };
+  "offline_builder.graph_choose_role_first": {
+
+  };
+  "offline_builder.graph_metric_numeric": {
+
+  };
+  "offline_builder.graph_no_free_places": {
+
+  };
+  "offline_builder.graph_place_used": {
+    "place": string;
+  };
+  "offline_builder.graph_result": {
+
+  };
+  "offline_builder.graph_result_help": {
 
   };
   "offline_builder.graph_rows": {
     "count": number;
+  };
+  "offline_builder.graph_series_limit": {
+    "count": number;
+  };
+  "offline_builder.graph_source_number": {
+    "number": number;
+    "metric": string;
+  };
+  "offline_builder.graph_sources_incomplete": {
+
   };
   "offline_builder.help": {
 
@@ -10837,6 +12167,12 @@ export interface MessageParamsById {
   "offline_builder.manual_help": {
 
   };
+  "offline_builder.metric_search": {
+
+  };
+  "offline_builder.metric_search_empty": {
+
+  };
   "offline_builder.metric_source": {
     "metric": string;
   };
@@ -10850,7 +12186,13 @@ export interface MessageParamsById {
     "catalogs": number;
     "widgets": number;
   };
+  "offline_builder.page_display_period": {
+
+  };
   "offline_builder.page_name": {
+
+  };
+  "offline_builder.page_period_inherit": {
 
   };
   "offline_builder.pending_help": {
@@ -10910,6 +12252,9 @@ export interface MessageParamsById {
   "offline_builder.save": {
 
   };
+  "offline_builder.save_invalid": {
+
+  };
   "offline_builder.saved": {
 
   };
@@ -10946,8 +12291,17 @@ export interface MessageParamsById {
   "offline_builder.slots_missing": {
 
   };
+  "offline_builder.source_down": {
+    "number": number;
+  };
+  "offline_builder.source_order_help": {
+
+  };
   "offline_builder.source_role": {
 
+  };
+  "offline_builder.source_up": {
+    "number": number;
   };
   "offline_builder.title": {
 
@@ -10976,10 +12330,19 @@ export interface MessageParamsById {
   "offline_dashboard.back": {
 
   };
+  "offline_dashboard.check_drafts": {
+
+  };
+  "offline_dashboard.check_failed": {
+
+  };
   "offline_dashboard.conflict": {
 
   };
   "offline_dashboard.display_period": {
+
+  };
+  "offline_dashboard.edit_title": {
 
   };
   "offline_dashboard.export": {
@@ -11000,6 +12363,10 @@ export interface MessageParamsById {
   "offline_dashboard.leave_dirty": {
 
   };
+  "offline_dashboard.matching_drafts": {
+    "name": string;
+    "count": number;
+  };
   "offline_dashboard.move_down": {
 
   };
@@ -11018,7 +12385,19 @@ export interface MessageParamsById {
   "offline_dashboard.pages": {
 
   };
+  "offline_dashboard.pages_load_failed": {
+
+  };
+  "offline_dashboard.pages_loading": {
+
+  };
+  "offline_dashboard.pages_retry": {
+
+  };
   "offline_dashboard.pending": {
+
+  };
+  "offline_dashboard.pending_missing": {
 
   };
   "offline_dashboard.reference_conflict": {
@@ -11027,7 +12406,74 @@ export interface MessageParamsById {
   "offline_dashboard.reference_unresolved": {
 
   };
+  "offline_dashboard.reload_discard": {
+
+  };
+  "offline_dashboard.reload_failed": {
+
+  };
+  "offline_dashboard.reload_required": {
+
+  };
   "offline_dashboard.remove": {
+
+  };
+  "offline_dashboard.retry_checked": {
+
+  };
+  "offline_dashboard.role_growth_affected": {
+
+  };
+  "offline_dashboard.role_growth_apply": {
+
+  };
+  "offline_dashboard.role_growth_cards": {
+    "count": number;
+  };
+  "offline_dashboard.role_growth_failed": {
+
+  };
+  "offline_dashboard.role_growth_graph": {
+
+  };
+  "offline_dashboard.role_growth_help": {
+
+  };
+  "offline_dashboard.role_growth_moves": {
+
+  };
+  "offline_dashboard.role_growth_rebind": {
+
+  };
+  "offline_dashboard.role_growth_reloaded": {
+
+  };
+  "offline_dashboard.role_growth_review": {
+
+  };
+  "offline_dashboard.role_growth_rows": {
+    "count": number;
+  };
+  "offline_dashboard.role_growth_scope": {
+
+  };
+  "offline_dashboard.role_growth_separate": {
+
+  };
+  "offline_dashboard.role_growth_shared": {
+
+  };
+  "offline_dashboard.role_growth_slot": {
+    "slot": string;
+    "role": string;
+  };
+  "offline_dashboard.role_growth_title": {
+
+  };
+  "offline_dashboard.role_growth_unknown": {
+
+  };
+  "offline_dashboard.role_growth_unsupported": {
 
   };
   "offline_dashboard.save": {
@@ -11045,10 +12491,22 @@ export interface MessageParamsById {
   "offline_dashboard.title": {
 
   };
+  "offline_dashboard.uncertain_create": {
+
+  };
   "offline_dashboard.widget_count": {
     "count": number;
   };
   "offline_editor.apply_geometry": {
+
+  };
+  "offline_editor.apply_size": {
+
+  };
+  "offline_editor.auto_preview": {
+
+  };
+  "offline_editor.auto_preview_unavailable": {
 
   };
   "offline_editor.autosave": {
@@ -11210,6 +12668,12 @@ export interface MessageParamsById {
   "offline_editor.history_limit": {
 
   };
+  "offline_editor.inspected_widget": {
+
+  };
+  "offline_editor.mixed_layout_preview": {
+
+  };
   "offline_editor.no_history": {
 
   };
@@ -11234,6 +12698,47 @@ export interface MessageParamsById {
   "offline_editor.place": {
 
   };
+  "offline_editor.preview_accessible": {
+    "box": string;
+    "sources": string;
+  };
+  "offline_editor.preview_auto_title": {
+    "name": string;
+    "placement": string;
+  };
+  "offline_editor.preview_graph_truncated": {
+    "count": number;
+  };
+  "offline_editor.preview_local_help": {
+
+  };
+  "offline_editor.preview_metric_missing": {
+
+  };
+  "offline_editor.preview_preserved": {
+
+  };
+  "offline_editor.preview_repeat_title": {
+    "name": string;
+    "place": string;
+  };
+  "offline_editor.preview_series": {
+    "metric": string;
+    "source": string;
+  };
+  "offline_editor.preview_source_all": {
+    "role": string;
+  };
+  "offline_editor.preview_source_missing": {
+
+  };
+  "offline_editor.preview_source_one": {
+    "role": string;
+  };
+  "offline_editor.preview_source_slot": {
+    "role": string;
+    "slot": string;
+  };
   "offline_editor.recovery": {
     "time": Date | number;
   };
@@ -11244,6 +12749,12 @@ export interface MessageParamsById {
 
   };
   "offline_editor.repeat_auto": {
+
+  };
+  "offline_editor.repeat_preview_slot": {
+    "slot": string;
+  };
+  "offline_editor.repeat_slots": {
 
   };
   "offline_editor.resize": {
@@ -11305,6 +12816,9 @@ export interface MessageParamsById {
   };
   "offline_editor.selection_help": {
 
+  };
+  "offline_editor.size_for": {
+    "widget": string;
   };
   "offline_editor.unsaved_copy": {
 
@@ -11626,6 +13140,13 @@ export interface MessageParamsById {
   "portable_lld.confirmed": {
 
   };
+  "portable_lld.connect_first": {
+
+  };
+  "portable_lld.duplicate_host": {
+    "name": string;
+    "id": string;
+  };
   "portable_lld.empty": {
 
   };
@@ -11638,19 +13159,68 @@ export interface MessageParamsById {
   "portable_lld.find": {
 
   };
+  "portable_lld.graph_row": {
+    "dataset": number;
+    "row": number;
+  };
   "portable_lld.help": {
 
+  };
+  "portable_lld.missing_slots": {
+
+  };
+  "portable_lld.next_source": {
+
+  };
+  "portable_lld.progress": {
+    "count": number;
+    "total": number;
   };
   "portable_lld.reopen": {
 
   };
+  "portable_lld.reopen_retry_required": {
+
+  };
+  "portable_lld.retry_sources": {
+
+  };
+  "portable_lld.reuse_host": {
+    "name": string;
+  };
   "portable_lld.saved_host": {
+
+  };
+  "portable_lld.source_address": {
+    "page": number;
+    "widget": number;
+    "field": number;
+  };
+  "portable_lld.source_checked": {
+    "source": string;
+  };
+  "portable_lld.source_location": {
+    "page": string;
+    "widget": string;
+    "details": string;
+  };
+  "portable_lld.source_widget": {
+    "name": string;
+    "kind": string;
+  };
+  "portable_lld.sources_failed": {
 
   };
   "portable_lld.title": {
 
   };
   "portable_review.acknowledge_outside": {
+
+  };
+  "portable_review.cancel_unconfirmed": {
+
+  };
+  "portable_review.changed": {
 
   };
   "portable_review.choose": {
@@ -11662,13 +13232,31 @@ export interface MessageParamsById {
   "portable_review.confirmed": {
 
   };
+  "portable_review.decision_required": {
+
+  };
+  "portable_review.discard_unconfirmed": {
+
+  };
+  "portable_review.duplicate_target": {
+
+  };
   "portable_review.failed": {
 
   };
   "portable_review.find": {
 
   };
+  "portable_review.graph_override_scope": {
+
+  };
+  "portable_review.graph_problems_scope": {
+
+  };
   "portable_review.help": {
+
+  };
+  "portable_review.host_outside_scope": {
 
   };
   "portable_review.matches": {
@@ -11686,10 +13274,25 @@ export interface MessageParamsById {
   "portable_review.search": {
 
   };
+  "portable_review.selected_matches": {
+    "count": number;
+  };
+  "portable_review.target_count": {
+
+  };
+  "portable_review.target_slot": {
+    "number": number;
+  };
   "portable_review.title": {
 
   };
+  "portable_review.too_many_matches": {
+
+  };
   "portable_review.truncated": {
+
+  };
+  "portable_review.unconfirmed": {
 
   };
   "publication.a11y.steps": {
@@ -11726,6 +13329,9 @@ export interface MessageParamsById {
 
   };
   "publication.access.private": {
+
+  };
+  "publication.access.private_mixed_create": {
 
   };
   "publication.access.public": {
@@ -11804,6 +13410,30 @@ export interface MessageParamsById {
 
   };
   "publication.action.reconcile": {
+
+  };
+  "publication.blocker.bindings": {
+
+  };
+  "publication.blocker.composition": {
+
+  };
+  "publication.blocker.connection": {
+
+  };
+  "publication.blocker.copy_connection": {
+
+  };
+  "publication.blocker.details": {
+
+  };
+  "publication.blocker.graph_title_next": {
+
+  };
+  "publication.blocker.newer_draft": {
+
+  };
+  "publication.blocker.refresh": {
 
   };
   "publication.check.action.confirm_kept": {
@@ -12250,6 +13880,12 @@ export interface MessageParamsById {
   "publication.evidence.read_back_matches": {
 
   };
+  "publication.evidence.read_back_mismatch": {
+
+  };
+  "publication.evidence.read_back_unavailable": {
+
+  };
   "publication.evidence.reconcile_ambiguous": {
 
   };
@@ -12257,6 +13893,9 @@ export interface MessageParamsById {
 
   };
   "publication.evidence.reconcile_not_found": {
+
+  };
+  "publication.evidence.reconcile_read_failed": {
 
   };
   "publication.evidence.reconcile_structure_mismatch": {
@@ -12349,10 +13988,19 @@ export interface MessageParamsById {
   "publication.history.empty": {
 
   };
+  "publication.history.load_failed": {
+
+  };
+  "publication.history.loading": {
+
+  };
   "publication.history.more": {
 
   };
   "publication.history.retention": {
+
+  };
+  "publication.history.retry": {
 
   };
   "publication.history.title": {
@@ -12504,14 +14152,45 @@ export interface MessageParamsById {
   "publication.portable.append_widget": {
 
   };
+  "publication.portable.binding_changed": {
+
+  };
+  "publication.portable.binding_check_failed": {
+
+  };
+  "publication.portable.binding_identity_unavailable": {
+
+  };
+  "publication.portable.binding_inventory_truncated": {
+
+  };
+  "publication.portable.binding_missing": {
+
+  };
+  "publication.portable.binding_missing_at": {
+    "page": number;
+    "widget": number;
+    "field": number;
+  };
   "publication.portable.changed": {
 
   };
   "publication.portable.check_link": {
 
   };
+  "publication.portable.check_repeated_graph_title": {
+
+  };
+  "publication.portable.check_repeated_growth": {
+
+  };
   "publication.portable.choose_target": {
 
+  };
+  "publication.portable.copied_widget_unverified": {
+    "page": number;
+    "widget": number;
+    "reason": string;
   };
   "publication.portable.create_another": {
 
@@ -12580,6 +14259,12 @@ export interface MessageParamsById {
   "publication.portable.diff_unavailable": {
 
   };
+  "publication.portable.diff_unchanged_widget": {
+    "name": string;
+    "page": string;
+    "x": number;
+    "y": number;
+  };
   "publication.portable.diff_widget": {
     "name": string;
     "page": string;
@@ -12590,7 +14275,26 @@ export interface MessageParamsById {
     "before": string;
     "after": string;
   };
+  "publication.portable.enable_writes": {
+
+  };
   "publication.portable.equivalent_page_exists": {
+
+  };
+  "publication.portable.finish_edit": {
+
+  };
+  "publication.portable.finish_review": {
+
+  };
+  "publication.portable.graph_create_unverified": {
+
+  };
+  "publication.portable.later_local_revision": {
+    "local": number;
+    "published": number;
+  };
+  "publication.portable.link_mapping_unavailable": {
 
   };
   "publication.portable.link_pending": {
@@ -12608,10 +14312,16 @@ export interface MessageParamsById {
   "publication.portable.missing": {
 
   };
+  "publication.portable.mixed_repeat_count_unavailable": {
+    "count": number;
+  };
   "publication.portable.no_layout_space": {
 
   };
   "publication.portable.other_server": {
+
+  };
+  "publication.portable.page_period_unverified": {
 
   };
   "publication.portable.page_position": {
@@ -12629,7 +14339,28 @@ export interface MessageParamsById {
   "publication.portable.question_update": {
     "name": string;
   };
+  "publication.portable.repeated_graph_title_conditions": {
+
+  };
+  "publication.portable.repeated_graph_title_unverified": {
+
+  };
+  "publication.portable.repeated_growth_conditions": {
+
+  };
+  "publication.portable.repeated_growth_unverified": {
+
+  };
+  "publication.portable.repeated_link_address_unavailable": {
+
+  };
+  "publication.portable.repeated_link_read_only": {
+
+  };
   "publication.portable.require_connection": {
+
+  };
+  "publication.portable.require_version": {
 
   };
   "publication.portable.rotation_create_unverified": {
@@ -12639,6 +14370,12 @@ export interface MessageParamsById {
 
   };
   "publication.portable.select": {
+
+  };
+  "publication.portable.shared_mixed_growth_missing_baseline": {
+
+  };
+  "publication.portable.shared_mixed_growth_unverified": {
 
   };
   "publication.portable.source_page": {
@@ -13180,7 +14917,37 @@ export interface MessageParamsById {
   "reusable.blueprint_keep_unbound": {
 
   };
+  "reusable.blueprint_no_suggested_place": {
+
+  };
   "reusable.blueprint_placement": {
+
+  };
+  "reusable.blueprint_placement_help": {
+
+  };
+  "reusable.blueprint_placement_new": {
+
+  };
+  "reusable.blueprint_placement_title": {
+
+  };
+  "reusable.blueprint_placement_unavailable": {
+
+  };
+  "reusable.blueprint_position_settings": {
+
+  };
+  "reusable.blueprint_preview_hosts": {
+    "names": string;
+  };
+  "reusable.blueprint_preview_metrics": {
+    "names": string;
+  };
+  "reusable.blueprint_preview_sources": {
+
+  };
+  "reusable.blueprint_preview_sources_help": {
 
   };
   "reusable.blueprint_rebind": {
@@ -13190,6 +14957,9 @@ export interface MessageParamsById {
 
   };
   "reusable.blueprint_source_missing": {
+
+  };
+  "reusable.blueprint_suggested_place": {
 
   };
   "reusable.blueprint_x": {
@@ -14308,6 +16078,12 @@ export interface MessageParamsById {
   "template_import.inspect": {
 
   };
+  "template_import.invalid_value_type": {
+
+  };
+  "template_import.invalid_version": {
+
+  };
   "template_import.list_failed": {
 
   };
@@ -14318,6 +16094,9 @@ export interface MessageParamsById {
 
   };
   "template_import.new_version": {
+
+  };
+  "template_import.no_templates": {
 
   };
   "template_import.partial": {
@@ -14348,6 +16127,9 @@ export interface MessageParamsById {
 
   };
   "template_import.source_steps": {
+
+  };
+  "template_import.too_large": {
 
   };
   "template_import.unresolved_macros": {

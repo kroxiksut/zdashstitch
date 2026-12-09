@@ -1,15 +1,24 @@
 <script lang="ts">
   import { Dialog } from '../components';
   import type { I18n } from '../i18n';
-  import type { DraftWidget } from '../shell/drafts';
+  import type { DraftPage, DraftWidget } from '../shell/drafts';
+  import { DEFAULT_SCREEN_WIDTH, previewAspectRatio } from '../shell/preview';
+  import { displayName, widgetTypeName } from '../shell/format';
+  import GraphAppearance from '../shell/GraphAppearance.svelte';
+  import ItemAppearance from '../shell/ItemAppearance.svelte';
+  import StaticWidgetAppearance from '../shell/StaticWidgetAppearance.svelte';
+  import { previewShowsHeader, staticWidgetShape } from '../shell/static-widget-preview';
+  import { firstAvailableWorkcopyPosition, workcopyPlacementPreview } from './workcopy-blueprint-preview';
+  import { blueprintAppearance, readableWidgetColor } from './blueprint-appearance';
+  import BlueprintVisual from './BlueprintVisual.svelte';
   import {
     createCatalogClient, reusableId, type CatalogMetric, type CatalogSummary,
     type CopyBlueprintMetric, type CopyBlueprintPreview, type CopyBlueprintRequest, type ReusableEntry
   } from './client';
   import { displayReusableName, reusableError } from './reusable';
 
-  let { i18n, id, serverVersion, pageId, connected, rebind, onchanged }: {
-    i18n: I18n; id: string; serverVersion: string; pageId: string; connected: boolean; rebind?: DraftWidget; onchanged: () => void;
+  let { i18n, id, serverVersion, pageId, page, connected, rebind, onchanged }: {
+    i18n: I18n; id: string; serverVersion: string; pageId: string; page: DraftPage; connected: boolean; rebind?: DraftWidget; onchanged: () => void;
   } = $props();
   const client = createCatalogClient();
   let open = $state(false);
@@ -28,6 +37,7 @@
   let acknowledgeOutside = $state(false);
   let x = $state<number | undefined>(0);
   let y = $state<number | undefined>(0);
+  let noSuggestedPlace = $state(false);
   let revision = $state(0);
   let preview = $state<{ request: CopyBlueprintRequest; result: CopyBlueprintPreview } | null>(null);
   let allowUnbound = $state(false);
@@ -35,6 +45,23 @@
   const entry = $derived(entries.find((candidate) => reusableId(candidate.asset) === chosen));
   const blueprint = $derived(entry?.asset.kind === 'widget_blueprint' ? entry.asset.document : null);
   const title = $derived(rebind ? 'reusable.blueprint_rebind' : 'reusable.blueprint_action');
+  const placement = $derived(preview && page.id === pageId ? workcopyPlacementPreview(page.widgets, preview.result.widget, rebind?.id) : null);
+  const selectedAppearance = $derived(blueprint ? blueprintAppearance(blueprint, preview?.request.patterns) : null);
+  const previewHosts = $derived.by(() => {
+    if (!preview) return [];
+    const ids = new Set(Object.values(preview.request.roles).flatMap((role) => [role.host, ...Object.values(role.slots)]).filter((value): value is string => !!value));
+    return [...ids].map((hostid) => hosts.find((host) => host.hostid === hostid)?.name).filter((name): name is string => !!name);
+  });
+  const previewMetrics = $derived.by(() => {
+    if (!preview) return [];
+    return Object.values(preview.request.metrics).flatMap((choice) => {
+      if (!choice) return [];
+      const index = catalogs.findIndex((catalog) => catalog.catalog_id === choice.catalog_id && catalog.version === choice.version);
+      const metric = inventory[index]?.find((item) => item.id === choice.metric_id);
+      const instance = choice.itemid ? Object.values(lldCandidates).flat().find((item) => item.itemid === choice.itemid) : undefined;
+      return instance?.name ? [instance.name] : metric?.name ? [metric.name] : [];
+    });
+  });
 
   async function run(action: () => Promise<void>): Promise<void> {
     if (busy) return;
@@ -46,7 +73,7 @@
   }
 
   function show(): void {
-    open = true; chosen = ''; preview = null; inventory = {}; hosts = []; search = ''; truncated = false;
+    open = true; chosen = ''; preview = null; inventory = {}; hosts = []; search = ''; truncated = false; noSuggestedPlace = false;
     x = rebind?.x ?? 0;
     y = rebind?.y ?? 0;
     void run(async () => {
@@ -65,6 +92,13 @@
 
   function choose(): void {
     preview = null;
+    noSuggestedPlace = false;
+    if (!rebind && blueprint?.default_size) {
+      const position = firstAvailableWorkcopyPosition(page.widgets, blueprint.default_size.width, blueprint.default_size.height);
+      x = position?.x;
+      y = position?.y;
+      noSuggestedPlace = position === null;
+    }
     roles = Object.fromEntries((blueprint?.parameters.roles ?? []).map((role) => [
       role.param, { host: null, slots: Object.fromEntries((role.slots ?? []).map((slot) => [slot, null])) }
     ]));
@@ -182,7 +216,7 @@
       {#each blueprint.parameters.roles as role (role.param)}
         {#if roles[role.param]}
           <fieldset disabled={busy}>
-            <legend>{i18n.t('reusable.role', { param: role.param })}</legend>
+            <legend>{i18n.t('reusable.role', { param: role.description?.trim() || role.param })}</legend>
             {#if role.cardinality === 'one'}
               <label>{i18n.t('reusable.blueprint_host')}
                 <select bind:value={roles[role.param].host} onchange={clearHostReview}>
@@ -206,7 +240,7 @@
       {#each blueprint.parameters.metrics as metric (metric.param)}
         {#if choices[metric.param]}
           <fieldset disabled={busy}>
-            <legend>{i18n.t('reusable.metric', { param: metric.param })}</legend>
+            <legend>{i18n.t('reusable.metric', { param: metric.description?.trim() || metric.param })}</legend>
             <label>{i18n.t('reusable.blueprint_catalog')}
               <select bind:value={choices[metric.param].catalog} onchange={() => selectCatalog(metric.param)}>
                 <option value="">{i18n.t('reusable.choose_value')}</option>
@@ -216,7 +250,7 @@
               </select>
             </label>
             {#if choices[metric.param].catalog}
-              <label>{i18n.t('reusable.metric', { param: metric.param })}
+              <label>{i18n.t('reusable.metric', { param: metric.description?.trim() || metric.param })}
                   <select bind:value={choices[metric.param].metric} onchange={() => { preview = null; choices[metric.param].itemid = ''; delete lldCandidates[metric.param]; }}>
                   <option value="">{i18n.t('reusable.unbound')}</option>
                   {#each (inventory[Number(choices[metric.param].catalog)] ?? [])
@@ -253,12 +287,46 @@
         {/each}
       {/if}
       {#if !rebind}
-        <label>{i18n.t('reusable.blueprint_x')} <input type="number" min="0" max="71" bind:value={x} disabled={busy} oninput={() => preview = null} /></label>
-        <label>{i18n.t('reusable.blueprint_y')} <input type="number" min="0" max="63" bind:value={y} disabled={busy} oninput={() => preview = null} /></label>
+        {#if noSuggestedPlace}<p role="status">{i18n.t('reusable.blueprint_no_suggested_place')}</p>{:else if blueprint.default_size}<p>{i18n.t('reusable.blueprint_suggested_place')}</p>{/if}
+        <details open={noSuggestedPlace}>
+          <summary>{i18n.t('reusable.blueprint_position_settings')}</summary>
+          <label>{i18n.t('reusable.blueprint_x')} <input type="number" min="0" max="71" bind:value={x} disabled={busy} oninput={() => preview = null} /></label>
+          <label>{i18n.t('reusable.blueprint_y')} <input type="number" min="0" max="63" bind:value={y} disabled={busy} oninput={() => preview = null} /></label>
+        </details>
       {/if}
     {/if}
     {#if preview}
       <p>{preview.result.widget.name}</p>
+      {#if placement}
+        <section class="placement-preview" aria-labelledby="workcopy-placement-title">
+          <h3 id="workcopy-placement-title">{i18n.t('reusable.blueprint_placement_title')}</h3>
+          <p>{i18n.t('reusable.blueprint_placement_help')}</p>
+          {#if page.widgets.some((widget) => staticWidgetShape(widget.type))}
+            <p>{i18n.t('draft.preview.static_note')}</p>
+          {/if}
+          <div class="preview-canvas" style:aspect-ratio={previewAspectRatio(DEFAULT_SCREEN_WIDTH, placement.rows)}>
+            {#each placement.existing as { widget, box } (widget.id)}
+              <div class="preview-widget" class:graph-preview={widget.type === 'svggraph'} style:left={`${box.left}%`} style:width={`${box.width}%`} style:top={`${box.top}%`} style:height={`${box.height}%`}>
+                <span class={previewShowsHeader(widget) ? 'widget-name' : 'visually-hidden'}>{displayName(widget.name, widgetTypeName(i18n, widget.type))}</span>
+                {#if widget.type === 'svggraph'}<GraphAppearance {i18n} appearance={widget.graph_appearance} />{:else if widget.type === 'item'}<ItemAppearance {i18n} {widget} />{:else if staticWidgetShape(widget.type)}<StaticWidgetAppearance {i18n} type={widget.type} appearance={widget.static_appearance} />{:else}<span>{widgetTypeName(i18n, widget.type)}</span>{/if}
+              </div>
+            {/each}
+            <div class="preview-widget placement-target" class:graph-preview={selectedAppearance?.kind === 'graph'} style:left={`${placement.target.left}%`} style:width={`${placement.target.width}%`} style:top={`${placement.target.top}%`} style:height={`${placement.target.height}%`} style:background-color={selectedAppearance?.kind === 'item' && selectedAppearance.background ? `#${selectedAppearance.background}` : undefined} style:color={selectedAppearance?.kind === 'item' ? readableWidgetColor(selectedAppearance.background) : undefined}>
+              <BlueprintVisual {i18n} name={preview.result.widget.name} appearance={selectedAppearance} />
+            </div>
+          </div>
+        </section>
+      {:else}
+        <p role="status">{i18n.t('reusable.blueprint_placement_unavailable')}</p>
+      {/if}
+      {#if previewHosts.length || previewMetrics.length}
+        <section class="preview-sources" aria-labelledby="workcopy-preview-sources-title">
+          <h3 id="workcopy-preview-sources-title">{i18n.t('reusable.blueprint_preview_sources')}</h3>
+          {#if previewHosts.length}<p>{i18n.t('reusable.blueprint_preview_hosts', { names: previewHosts.join(', ') })}</p>{/if}
+          {#if previewMetrics.length}<p>{i18n.t('reusable.blueprint_preview_metrics', { names: previewMetrics.join(', ') })}</p>{/if}
+          <p>{i18n.t('reusable.blueprint_preview_sources_help')}</p>
+        </section>
+      {/if}
       {#if preview.result.pattern_matches}
         <p>{i18n.t('clone.pattern.visible_scope')}</p>
         <p>{i18n.t('portable_review.matches', { count: preview.result.pattern_matches.length })}</p>
@@ -287,3 +355,8 @@
     {/snippet}
   </Dialog>
 {/if}
+
+<style>
+  .placement-preview { margin-block: var(--space-3); min-inline-size: 0; }
+  .placement-target { border: 2px solid var(--border-selected); background: var(--surface-selected); }
+</style>

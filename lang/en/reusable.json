@@ -225,7 +225,7 @@
     "placeholders": {}
   },
   "reusable.blueprint_action": {
-    "message": "Insert blueprint",
+    "message": "Add widget from library",
     "placeholders": {}
   },
   "reusable.request_save": {
@@ -326,6 +326,17 @@
       "count": "number"
     }
   },
+  "reusable.blueprint_placement_title": { "message": "Placement on the page", "placeholders": {} },
+  "reusable.blueprint_position_settings": { "message": "Adjust position", "placeholders": {} },
+  "reusable.blueprint_preview_sources": { "message": "Selected sources", "placeholders": {} },
+  "reusable.blueprint_preview_hosts": { "message": "Hosts: {names}", "placeholders": { "names": "text" } },
+  "reusable.blueprint_preview_metrics": { "message": "Metrics: {names}", "placeholders": { "names": "text" } },
+  "reusable.blueprint_preview_sources_help": { "message": "These are the selections for this widget. Sources are checked again before publication.", "placeholders": {} },
+  "reusable.blueprint_suggested_place": { "message": "The suggested position uses the opened page. You can change it; the server checks it before insertion.", "placeholders": {} },
+  "reusable.blueprint_no_suggested_place": { "message": "A free position could not be suggested. Choose coordinates or make room on the page.", "placeholders": {} },
+  "reusable.blueprint_placement_help": { "message": "The highlighted box is the checked placement. Existing widgets show the opened draft; their appearance and live values may differ on the server.", "placeholders": {} },
+  "reusable.blueprint_placement_new": { "message": "Selected widget", "placeholders": {} },
+  "reusable.blueprint_placement_unavailable": { "message": "The placement cannot be displayed. Check the widget coordinates and reopen the draft.", "placeholders": {} },
   "reusable.insert_ready": {
     "message": "The widget can be inserted.",
     "placeholders": {}

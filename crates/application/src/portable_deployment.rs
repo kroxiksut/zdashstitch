@@ -7,11 +7,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use zdashstitch_core::formats::{
-    DeployedDashboard, DeployedPage, DeployedWidget, DeploymentFormatV2, DeploymentStateV2,
-    DeploymentStatus, DeploymentStorageScope, ProjectRoot, TypedProject, Validate,
+    Cardinality, DeployedDashboard, DeployedPage, DeployedWidget, DeploymentFormatV2,
+    DeploymentStateV2, DeploymentStatus, DeploymentStorageScope, ItemExpansion, ProjectRoot,
+    Selection, TypedPortableBundle, TypedProject, Validate, Widget,
 };
 use zdashstitch_zabbix::{
-    ReadBackVerdict, ReadOnlyGateway, VersionedDashboardSnapshot, check_created_dashboard,
+    PortableUpdateReadback, ReadOnlyGateway, VersionedDashboardSnapshot,
+    matches_created_dashboard_observation, same_copied_clock_created_dashboard_state,
+    same_copied_graph_period_created_dashboard_state,
+    same_copied_three_page_created_dashboard_state, same_mixed_created_dashboard_state,
 };
 
 use crate::offline_dashboards::OfflineDashboardStore;
@@ -26,6 +30,9 @@ const FILE: &str = "typed-v2.json";
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
+mod mixed_title_baseline;
+pub(crate) use mixed_title_baseline::{MixedTitleBaseline, MixedTitleBundleFingerprint};
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PlannedDeployment {
@@ -35,6 +42,8 @@ pub(crate) struct PlannedDeployment {
     pub create_another: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pages: Vec<PlannedPage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mixed_title_bundle: Option<MixedTitleBundleFingerprint>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -48,14 +57,75 @@ pub(crate) struct PlannedPage {
 #[serde(deny_unknown_fields)]
 pub(crate) struct PlannedWidget {
     pub widget_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot_id: Option<String>,
     pub geometry: [u16; 4],
 }
 
 impl PlannedDeployment {
+    pub(crate) fn from_portable_create(
+        bundle: &TypedPortableBundle,
+        create_another: bool,
+        document: &Value,
+        target_name: &str,
+    ) -> Result<Self, WorkcopyError> {
+        let mixed_count =
+            crate::portable_lld_review::portable_graph_and_repeated_item_count(bundle);
+        let mut mapping =
+            Self::from_documents(&bundle.project, create_another, [document], mixed_count)?;
+        if matches!(mixed_count, Some(2 | 3))
+            && matches!(&bundle.project.root, ProjectRoot::Dashboard(root) if root.name == target_name)
+        {
+            mapping.mixed_title_bundle = MixedTitleBundleFingerprint::from_bundle(bundle)?;
+        }
+        if crate::portable_lld_review::shared_mixed_shape(bundle)
+            .is_some_and(|shape| shape.slots.len() == 2)
+            && matches!(&bundle.project.root, ProjectRoot::Dashboard(root) if root.name == target_name)
+        {
+            mapping.mixed_title_bundle = Some(MixedTitleBundleFingerprint::exact_bundle(bundle)?);
+        }
+        Ok(mapping)
+    }
+
     pub(crate) fn from_materialized<'a>(
         project: &TypedProject,
         create_another: bool,
         documents: impl IntoIterator<Item = &'a Value>,
+    ) -> Result<Self, WorkcopyError> {
+        Self::from_documents(project, create_another, documents, None)
+    }
+
+    pub(crate) fn from_repeated_growth(
+        bundle: &TypedPortableBundle,
+        document: &Value,
+        count: usize,
+    ) -> Result<Self, WorkcopyError> {
+        let mut mapping = Self::from_documents(&bundle.project, false, [document], Some(count))?;
+        mapping.mixed_title_bundle = MixedTitleBundleFingerprint::from_bundle(bundle)?;
+        mapping
+            .valid_pages()
+            .then_some(mapping)
+            .ok_or_else(unverified)
+    }
+
+    pub(crate) fn from_shared_mixed_growth(
+        bundle: &TypedPortableBundle,
+        document: &Value,
+        count: usize,
+    ) -> Result<Self, WorkcopyError> {
+        let mut mapping = Self::from_documents(&bundle.project, false, [document], Some(count))?;
+        mapping.mixed_title_bundle = Some(MixedTitleBundleFingerprint::exact_bundle(bundle)?);
+        mapping
+            .valid_pages()
+            .then_some(mapping)
+            .ok_or_else(unverified)
+    }
+
+    fn from_documents<'a>(
+        project: &TypedProject,
+        create_another: bool,
+        documents: impl IntoIterator<Item = &'a Value>,
+        mixed_create_count: Option<usize>,
     ) -> Result<Self, WorkcopyError> {
         let ProjectRoot::Dashboard(root) = &project.root else {
             return Err(unverified());
@@ -69,34 +139,53 @@ impl PlannedDeployment {
         if root.pages.len() != physical_pages.len() {
             return Err(unverified());
         }
-        let geometry = |widget: &Value| {
-            Some([
-                widget["x"].as_str()?.parse().ok()?,
-                widget["y"].as_str()?.parse().ok()?,
-                widget["width"].as_str()?.parse().ok()?,
-                widget["height"].as_str()?.parse().ok()?,
-            ])
-        };
         let pages = root
             .pages
             .iter()
             .zip(physical_pages)
             .map(|(page, physical)| {
                 let physical_widgets = physical["widgets"].as_array().ok_or_else(unverified)?;
-                if page.widgets.len() != physical_widgets.len() {
+                let mut widgets = Vec::new();
+                let mut physical = physical_widgets.iter();
+                for widget in &page.widgets {
+                    let slots: Vec<Option<&str>> = match widget {
+                        Widget::ItemValue {
+                            expansion: ItemExpansion::WidgetPerHost,
+                            hosts,
+                            ..
+                        } if hosts.selection == Selection::All && hosts.slot_id.is_none() => {
+                            let role = project.roles.get(&hosts.role).ok_or_else(unverified)?;
+                            if role.cardinality != Cardinality::Many {
+                                return Err(unverified());
+                            }
+                            let slots = role
+                                .slots
+                                .as_ref()
+                                .filter(|slots| {
+                                    matches!(slots.len(), 2 | 3)
+                                        || mixed_create_count == Some(slots.len())
+                                })
+                                .ok_or_else(unverified)?;
+                            slots.iter().map(|slot| Some(slot.as_str())).collect()
+                        }
+                        Widget::ItemValue {
+                            expansion: ItemExpansion::WidgetPerHost,
+                            ..
+                        } => return Err(unverified()),
+                        _ => vec![None],
+                    };
+                    for slot in slots {
+                        let physical = physical.next().ok_or_else(unverified)?;
+                        widgets.push(PlannedWidget {
+                            widget_id: widget.id().to_owned(),
+                            slot_id: slot.map(str::to_owned),
+                            geometry: widget_geometry(physical).ok_or_else(unverified)?,
+                        });
+                    }
+                }
+                if physical.next().is_some() {
                     return Err(unverified());
                 }
-                let widgets = page
-                    .widgets
-                    .iter()
-                    .zip(physical_widgets)
-                    .map(|(widget, physical)| {
-                        Ok(PlannedWidget {
-                            widget_id: widget.id().to_owned(),
-                            geometry: geometry(physical).ok_or_else(unverified)?,
-                        })
-                    })
-                    .collect::<Result<Vec<_>, WorkcopyError>>()?;
                 Ok(PlannedPage {
                     page_id: page.id.clone(),
                     widgets,
@@ -109,6 +198,7 @@ impl PlannedDeployment {
             widget_id: widget.id().to_owned(),
             create_another,
             pages,
+            mixed_title_bundle: None,
         };
         mapping
             .valid_pages()
@@ -117,6 +207,40 @@ impl PlannedDeployment {
     }
 
     pub(crate) fn valid_pages(&self) -> bool {
+        if let Some(bundle) = &self.mixed_title_bundle
+            && !bundle.is_exact_bundle()
+        {
+            let [page] = self.pages.as_slice() else {
+                return false;
+            };
+            let [graph, cards @ ..] = page.widgets.as_slice() else {
+                return false;
+            };
+            if !bundle.valid()
+                || graph.slot_id.is_some()
+                || !(2..=4).contains(&cards.len())
+                || cards.iter().any(|card| {
+                    card.slot_id.is_none()
+                        || card.widget_id == graph.widget_id
+                        || card.widget_id != cards[0].widget_id
+                })
+            {
+                return false;
+            }
+        }
+        if let Some(bundle) = &self.mixed_title_bundle
+            && bundle.is_exact_bundle()
+            && (!bundle.valid()
+                || !(2..=4).contains(&self.pages.len())
+                || self
+                    .pages
+                    .iter()
+                    .filter(|page| page.widgets.iter().any(|widget| widget.slot_id.is_some()))
+                    .count()
+                    < 2)
+        {
+            return false;
+        }
         if self.pages.is_empty() {
             return true;
         }
@@ -140,7 +264,12 @@ impl PlannedDeployment {
                 && page.widgets.iter().all(|widget| {
                     let [x, y, w, h] = widget.geometry;
                     valid_logical_id(&widget.widget_id)
-                        && widget_ids.insert(&widget.widget_id)
+                        && widget.slot_id.as_deref().is_none_or(valid_logical_id)
+                        && widget_ids.insert((&widget.widget_id, &widget.slot_id))
+                        && !page.widgets.iter().any(|other| {
+                            other.widget_id == widget.widget_id
+                                && other.slot_id.is_some() != widget.slot_id.is_some()
+                        })
                         && w > 0
                         && h > 0
                         && x.checked_add(w).is_some_and(|edge| edge <= 72)
@@ -167,16 +296,30 @@ fn remote_id(value: &Value) -> Result<String, WorkcopyError> {
         .ok_or_else(unverified)
 }
 
-fn mapped_widget(logical_id: &str, remote: &Value) -> Result<DeployedWidget, WorkcopyError> {
+fn mapped_widget(
+    logical_id: &str,
+    slot_id: Option<&str>,
+    remote: &Value,
+) -> Result<DeployedWidget, WorkcopyError> {
     Ok(DeployedWidget {
         logical_id: logical_id.into(),
-        slot_id: None,
+        slot_id: slot_id.map(str::to_owned),
         widgetid: remote_id(&remote["widgetid"])?,
         reference: None,
     })
 }
 
-fn mapped_pages(
+fn widget_geometry(widget: &Value) -> Option<[u16; 4]> {
+    let coordinate = |key| match widget.get(key)? {
+        Value::String(number) => number.parse().ok(),
+        Value::Number(number) => u16::try_from(number.as_u64()?).ok(),
+        _ => None,
+    };
+    let [x, y, width, height] = ["x", "y", "width", "height"].map(coordinate);
+    Some([x?, y?, width?, height?])
+}
+
+pub(crate) fn mapped_pages(
     mapping: &PlannedDeployment,
     raw: &Value,
 ) -> Result<Vec<DeployedPage>, WorkcopyError> {
@@ -195,7 +338,7 @@ fn mapped_pages(
         return Ok(vec![DeployedPage {
             logical_id: mapping.page_id.clone(),
             dashboard_pageid: remote_id(&page["dashboard_pageid"])?,
-            widgets: vec![mapped_widget(&mapping.widget_id, widget)?],
+            widgets: vec![mapped_widget(&mapping.widget_id, None, widget)?],
         }]);
     }
     if pages.len() != mapping.pages.len() {
@@ -213,22 +356,16 @@ fn mapped_pages(
                 .widgets
                 .iter()
                 .map(|expected| {
-                    let mut candidates = widgets.iter().filter(|widget| {
-                        ["x", "y", "width", "height"]
-                            .into_iter()
-                            .zip(expected.geometry)
-                            .all(|(key, coordinate)| {
-                                widget[key].as_str().and_then(|value| value.parse().ok())
-                                    == Some(coordinate)
-                            })
-                    });
+                    let mut candidates = widgets
+                        .iter()
+                        .filter(|widget| widget_geometry(widget) == Some(expected.geometry));
                     let Some(widget) = candidates.next() else {
                         return Err(unverified());
                     };
                     if candidates.next().is_some() {
                         return Err(unverified());
                     }
-                    mapped_widget(&expected.widget_id, widget)
+                    mapped_widget(&expected.widget_id, expected.slot_id.as_deref(), widget)
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(DeployedPage {
@@ -246,6 +383,8 @@ pub(crate) struct StoredDeployment {
     pub state: DeploymentStateV2,
     pub endpoint_fingerprint: String,
     pub raw_snapshot: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mixed_title_baseline: Option<MixedTitleBaseline>,
 }
 
 impl StoredDeployment {
@@ -339,6 +478,13 @@ pub(crate) fn load(store: &LocalStore) -> Result<Vec<StoredDeployment>, Workcopy
             return Err(corrupt());
         }
         entry.snapshot()?;
+        if entry
+            .mixed_title_baseline
+            .as_ref()
+            .is_some_and(|baseline| !baseline.matches(&entry.state, &entry.endpoint_fingerprint))
+        {
+            return Err(corrupt());
+        }
     }
     Ok(entries)
 }
@@ -421,6 +567,13 @@ impl WorkcopyService {
                 let baseline = stored
                     .snapshot()
                     .map_err(crate::CreatePlanError::Workcopy)?;
+                if same_mixed_created_dashboard_state(&baseline, &snapshot)
+                    || same_copied_three_page_created_dashboard_state(&baseline, &snapshot)
+                    || same_copied_clock_created_dashboard_state(&baseline, &snapshot)
+                    || same_copied_graph_period_created_dashboard_state(&baseline, &snapshot)
+                {
+                    return Ok(("current", None));
+                }
                 (
                     "changed",
                     Some(crate::publication::remote_changes(
@@ -475,6 +628,7 @@ impl WorkcopyService {
         ) || entry.sends != 1
             || entry.server_identity != reader.identity().fingerprint()
             || entry.server_version != reader.capabilities().version.to_string()
+            || entry.endpoint_fingerprint != reader.identity().endpoint_fingerprint()
         {
             return Err(unverified());
         }
@@ -496,8 +650,12 @@ impl WorkcopyService {
             .await
             .map_err(|_| unverified())?
             .ok_or_else(unverified)?;
-        if entry.observed_fingerprint.as_deref() != Some(snapshot.fingerprint())
-            || check_created_dashboard(&snapshot, &expectation) != ReadBackVerdict::Matches
+        if !entry
+            .observed_fingerprint
+            .as_deref()
+            .is_some_and(|fingerprint| {
+                matches_created_dashboard_observation(&snapshot, &expectation, fingerprint)
+            })
         {
             return Err(unverified());
         }
@@ -525,12 +683,22 @@ impl WorkcopyService {
             },
         };
         state.validate().map_err(|_| unverified())?;
+        let mixed_title_baseline = mapping
+            .mixed_title_bundle
+            .as_ref()
+            .filter(|bundle| {
+                bundle.is_exact_bundle()
+                    || PortableUpdateReadback::mixed_title_fingerprint(&snapshot).is_some()
+            })
+            .map(|bundle| bundle.bind(&state, &entry.endpoint_fingerprint))
+            .transpose()?;
         persist(
             &self.store,
             StoredDeployment {
                 state,
                 endpoint_fingerprint: entry.endpoint_fingerprint.clone(),
                 raw_snapshot: raw.clone(),
+                mixed_title_baseline,
             },
         )
     }
@@ -560,6 +728,7 @@ impl WorkcopyService {
             || entry.observed_fingerprint.as_deref() != Some(&entry.expected_fingerprint)
             || entry.server_identity != reader.identity().fingerprint()
             || entry.server_version != reader.capabilities().version.to_string()
+            || entry.endpoint_fingerprint != reader.identity().endpoint_fingerprint()
         {
             return Err(unverified());
         }
@@ -605,12 +774,35 @@ impl WorkcopyService {
         if state.project_id != source.local_id
             || state.source_revision > source.revision
             || state.connection_id != entry.connection_id
+            || stored.endpoint_fingerprint != entry.endpoint_fingerprint
             || state.target_server_version != entry.server_version
             || state.server_identity_fingerprint != entry.server_identity
             || state.dashboard.dashboardid != *dashboardid
-            || state.dashboard.fingerprint != entry.source_fingerprint
+            || !entry.matches_portable_update_base(state)
         {
             return Err(unverified());
+        }
+        let role_growth = matches!(
+            update.readback,
+            PortableUpdateReadback::ExpandedRepeatedRole
+                | PortableUpdateReadback::ExpandedSharedMixed { .. }
+        );
+        match (&stored.mixed_title_baseline, &update.mixed_title) {
+            (Some(_), None) => return Err(unverified()),
+            (previous, Some(proof))
+                if state.source_revision >= source.revision
+                    || previous.as_ref().map_or(
+                        state.last_operation_id != state.deployment_id && !role_growth,
+                        |baseline| baseline != proof,
+                    )
+                    || (!role_growth
+                        && PortableUpdateReadback::mixed_title_fingerprint(&snapshot)
+                            .as_deref()
+                            != Some(entry.expected_fingerprint.as_str())) =>
+            {
+                return Err(unverified());
+            }
+            _ => {}
         }
         state.source_revision = source.revision;
         state.last_operation_id = entry.operation_id.clone();
@@ -620,7 +812,37 @@ impl WorkcopyService {
             if mapping.root_id != state.root_id {
                 return Err(unverified());
             }
-            state.dashboard.pages = mapped_pages(mapping, snapshot.raw_api_document())?;
+            let pages = mapped_pages(mapping, snapshot.raw_api_document())?;
+            if update.readback == PortableUpdateReadback::ExpandedRepeatedRole
+                && !matches!((state.dashboard.pages.as_slice(), pages.as_slice()), ([before], [after])
+                    if before.dashboard_pageid == after.dashboard_pageid
+                        && before.logical_id == after.logical_id
+                        && after.widgets.len() == before.widgets.len() + 1
+                        && after.widgets.starts_with(&before.widgets))
+            {
+                return Err(unverified());
+            }
+            if matches!(
+                update.readback,
+                PortableUpdateReadback::ExpandedSharedMixed { .. }
+            ) && (pages.len() != state.dashboard.pages.len()
+                || !state
+                    .dashboard
+                    .pages
+                    .iter()
+                    .zip(&pages)
+                    .all(|(before, after)| {
+                        before.dashboard_pageid == after.dashboard_pageid
+                            && before.logical_id == after.logical_id
+                            && before
+                                .widgets
+                                .iter()
+                                .all(|widget| after.widgets.contains(widget))
+                    }))
+            {
+                return Err(unverified());
+            }
+            state.dashboard.pages = pages;
         }
         state.dashboard_name = snapshot.raw_api_document()["name"]
             .as_str()
@@ -628,13 +850,30 @@ impl WorkcopyService {
             .to_owned();
         stored.raw_snapshot = snapshot.raw_api_document().clone();
         state.validate().map_err(|_| unverified())?;
+        let next_bundle = if role_growth {
+            update
+                .mapping
+                .as_ref()
+                .and_then(|mapping| mapping.mixed_title_bundle.as_ref())
+        } else {
+            update.mixed_title.as_ref().map(|proof| &proof.bundle)
+        };
+        stored.mixed_title_baseline = next_bundle
+            .map(|bundle| bundle.bind(state, &stored.endpoint_fingerprint))
+            .transpose()?;
         persist_entries(&self.store, &entries)
     }
 }
 
 #[cfg(test)]
+mod create_observation_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::publish_journal::{
+        Finish, JournalSource, JournalTarget, OperationKind, OperationRecord, PublishJournal,
+    };
     use serde_json::json;
 
     #[test]
@@ -649,18 +888,21 @@ mod tests {
                 widgets: vec![
                     PlannedWidget {
                         widget_id: "first".into(),
+                        slot_id: None,
                         geometry: [0, 0, 18, 4],
                     },
                     PlannedWidget {
                         widget_id: "second".into(),
+                        slot_id: None,
                         geometry: [18, 0, 18, 4],
                     },
                 ],
             }],
+            mixed_title_bundle: None,
         };
         let mut raw = json!({"pages":[{"dashboard_pageid":"100","widgets":[
-            {"widgetid":"102","type":"svggraph","x":"18","y":"0","width":"18","height":"4"},
-            {"widgetid":"101","type":"svggraph","x":"0","y":"0","width":"18","height":"4"}
+            {"widgetid":"102","type":"svggraph","x":18,"y":"0","width":"18","height":4},
+            {"widgetid":"101","type":"svggraph","x":"0","y":0,"width":18,"height":"4"}
         ]}]});
         let pages =
             mapped_pages(&mapping, &raw).unwrap_or_else(|_| panic!("mapped by unique geometry"));
@@ -672,5 +914,206 @@ mod tests {
         assert!(!covers_graph_composition(&partial, &raw));
         raw["pages"][0]["widgets"][1]["x"] = json!("18");
         assert!(mapped_pages(&mapping, &raw).is_err());
+    }
+
+    #[test]
+    fn deployment_geometry_rejects_non_integer_and_out_of_range_coordinates() {
+        let valid = json!({"x":0,"y":"0","width":18,"height":"4"});
+        assert_eq!(widget_geometry(&valid), Some([0, 0, 18, 4]));
+        for invalid in [
+            json!(-1),
+            json!("-1"),
+            json!(1.5),
+            json!(18.0),
+            json!("18.0"),
+            json!(u32::from(u16::MAX) + 1),
+            json!("65536"),
+            json!(u64::MAX),
+            json!(" 0"),
+            json!(true),
+            Value::Null,
+        ] {
+            for key in ["x", "y", "width", "height"] {
+                let mut widget = valid.clone();
+                widget[key] = invalid.clone();
+                assert!(widget_geometry(&widget).is_none(), "{key}: {invalid}");
+            }
+        }
+    }
+
+    #[test]
+    fn repeated_card_mapping_persists_slot_identity_and_reads_old_plans() {
+        let project: TypedProject = serde_json::from_value(json!({
+            "format":"zdashstitch.project/v2","project_id":"dashboard","kind":"dashboard",
+            "declared_compatibility":{"minimum":"8.0.0"},"provenance":{"kind":"local"},
+            "catalogs":[{"id":"metrics","file":"metrics/metrics.yaml"}],
+            "roles":{"hosts":{"cardinality":"many","slots":["second","first","third"]}},
+            "root":{"id":"dashboard","name":"Dashboard","kind":"global","pages":[{"id":"page","name":"Page","widgets":[
+                {"type":"item_value","id":"memory","title":"Memory","expansion":"widget_per_host",
+                 "metric":{"catalog":"metrics","metric":"memory"},"hosts":{"role":"hosts","selection":"all"},
+                 "layout":{"mode":"auto","w":12,"h":5}}
+            ]}]}
+        })).unwrap_or_else(|error| panic!("project: {error}"));
+        let document = json!({"pages":[{"dashboard_pageid":"100","widgets":[
+            {"widgetid":"101","x":"0","y":"0","width":"12","height":"5"},
+            {"widgetid":"102","x":"12","y":"0","width":"12","height":"5"},
+            {"widgetid":"103","x":"24","y":"0","width":"12","height":"5"}
+        ]}]});
+        let mapping = PlannedDeployment::from_materialized(&project, false, [&document])
+            .unwrap_or_else(|error| panic!("plan: {error}"));
+        let saved = serde_json::to_string(&mapping).unwrap_or_default();
+        let reopened: PlannedDeployment =
+            serde_json::from_str(&saved).unwrap_or_else(|error| panic!("reopen: {error}"));
+        assert_eq!(reopened, mapping);
+        let slots: Vec<_> = mapping.pages[0]
+            .widgets
+            .iter()
+            .map(|widget| widget.slot_id.as_deref())
+            .collect();
+        assert_eq!(slots, vec![Some("second"), Some("first"), Some("third")]);
+        let mut reordered = document.clone();
+        reordered["pages"][0]["widgets"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("widgets"))
+            .reverse();
+        let mapped =
+            mapped_pages(&mapping, &reordered).unwrap_or_else(|error| panic!("mapping: {error}"));
+        assert_eq!(
+            mapped[0]
+                .widgets
+                .iter()
+                .map(|widget| (widget.slot_id.as_deref(), widget.widgetid.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                (Some("second"), "101"),
+                (Some("first"), "102"),
+                (Some("third"), "103")
+            ]
+        );
+        let mut ambiguous = reordered.clone();
+        ambiguous["pages"][0]["widgets"][0]["x"] = json!("12");
+        assert!(mapped_pages(&mapping, &ambiguous).is_err());
+        let mut duplicate = mapping.clone();
+        duplicate.pages[0].widgets[1].slot_id = duplicate.pages[0].widgets[0].slot_id.clone();
+        assert!(!duplicate.valid_pages());
+        let mut mixed = mapping.clone();
+        mixed.pages[0].widgets[1].slot_id = None;
+        assert!(!mixed.valid_pages());
+        let legacy = json!({"root_id":"dashboard","page_id":"page","widget_id":"memory","create_another":false,
+            "pages":[{"page_id":"page","widgets":[{"widget_id":"memory","geometry":[0,0,12,5]}]}]});
+        let old: PlannedDeployment =
+            serde_json::from_value(legacy).unwrap_or_else(|error| panic!("legacy: {error}"));
+        assert!(old.valid_pages());
+        assert_eq!(old.pages[0].widgets[0].slot_id, None);
+    }
+
+    #[test]
+    fn mixed_graph_and_repeated_cards_map_from_replayed_journal()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let slots = ["slot-z", "slot-a", "slot-m"];
+        let expected = [
+            ("trend", None, "700"),
+            ("memory", Some("slot-z"), "701"),
+            ("memory", Some("slot-a"), "702"),
+            ("memory", Some("slot-m"), "703"),
+        ];
+        let root = "db-00112233445566778899aabbccddeeff";
+        for count in [2, 3] {
+            let project: TypedProject = serde_json::from_value(json!({
+                "format":"zdashstitch.project/v2","project_id":root,"kind":"dashboard",
+                "declared_compatibility":{"minimum":"8.0.0"},"provenance":{"kind":"local"},
+                "catalogs":[{"id":"metrics","file":"metrics/metrics.yaml"}],
+                "roles":{"hosts":{"cardinality":"many","slots":&slots[..count]}},
+                "root":{"id":root,"name":"Mixed","kind":"global","pages":[
+                    {"id":"page","name":"Page","widgets":[
+                        {"type":"graph","id":"trend","title":"Trend","expansion":"series_per_host",
+                            "series":[
+                                {"metric":{"catalog":"metrics","metric":"trend"},
+                                 "hosts":{"role":"hosts","selection":"slot","slot_id":"slot-z"}},
+                                {"metric":{"catalog":"metrics","metric":"trend"},
+                                 "hosts":{"role":"hosts","selection":"slot","slot_id":"slot-a"}}
+                            ],
+                            "layout":{"mode":"fixed","x":0,"y":0,"w":72,"h":8}},
+                        {"type":"item_value","id":"memory","title":"Memory","expansion":"widget_per_host",
+                            "metric":{"catalog":"metrics","metric":"memory"},
+                            "hosts":{"role":"hosts","selection":"all"},
+                            "layout":{"mode":"auto","w":12,"h":5}}
+                    ]}
+                ]}
+            }))?;
+            project.validate()?;
+            let mut widgets =
+                vec![json!({"type":"svggraph","x":"0","y":"0","width":"72","height":"8"})];
+            widgets.extend((0..count).map(|index| {
+                json!({"type":"item","x":(index * 12).to_string(),"y":"8","width":"12","height":"5"})
+            }));
+            let document = json!({"pages":[{"widgets":widgets}]});
+            let mapping = PlannedDeployment::from_materialized(&project, false, [&document])?;
+            let directory = tempfile::tempdir()?;
+            let journal = PublishJournal::new(directory.path().to_owned());
+            let operation_id = format!("zds-unit-mixed-deployment-{count}");
+            let record = OperationRecord {
+                kind: OperationKind::Create,
+                intent: "create_dashboard",
+                connection_id: "conn-0123456789abcdef0123456789abcdef".into(),
+                server_version: "8.0.0".into(),
+                endpoint_fingerprint: "a".repeat(64),
+                server_identity: "b".repeat(64),
+                target: JournalTarget::NewDashboard {
+                    name: "Mixed".into(),
+                },
+                source: Some(JournalSource {
+                    local_id: root.into(),
+                    revision: 1,
+                }),
+                planned_deployment: Some(mapping.clone()),
+                portable_update: None,
+                source_fingerprint: "c".repeat(64),
+                expected_fingerprint: "d".repeat(64),
+                owner_userid: Some("3".into()),
+                plan_created_at_ms: 10,
+                confirmed_at_ms: 11,
+            };
+            let mut handle = journal.begin(&operation_id, &record)?;
+            assert!(handle.admit_send());
+            handle.finish_with(Finish::state(JournalState::UnknownOutcome))?;
+            let replay = PublishJournal::new(directory.path().to_owned()).entry(&operation_id)?;
+            assert_eq!(replay.state, JournalState::UnknownOutcome);
+            assert_eq!(replay.sends, 1);
+            let restored = replay.planned_deployment.ok_or_else(unverified)?;
+            assert_eq!(restored, mapping);
+
+            let mut raw = document;
+            raw["pages"][0]["dashboard_pageid"] = json!("100");
+            let widgets = raw["pages"][0]["widgets"]
+                .as_array_mut()
+                .ok_or_else(unverified)?;
+            for (widget, (_, _, remote_id)) in widgets.iter_mut().zip(&expected) {
+                widget["widgetid"] = json!(remote_id);
+            }
+            widgets.reverse();
+            let pages = mapped_pages(&restored, &raw)?;
+            assert_eq!(pages[0].logical_id, "page");
+            assert_eq!(pages[0].dashboard_pageid, "100");
+            assert_eq!(
+                pages[0]
+                    .widgets
+                    .iter()
+                    .map(|widget| (
+                        widget.logical_id.as_str(),
+                        widget.slot_id.as_deref(),
+                        widget.widgetid.as_str()
+                    ))
+                    .collect::<Vec<_>>(),
+                expected[..=count]
+            );
+            assert!(!covers_graph_composition(&pages, &raw));
+            raw["pages"][0]["widgets"][0]["x"] = json!("0");
+            assert!(matches!(
+                mapped_pages(&restored, &raw),
+                Err(error) if error.code() == "deployment_read_back_unverified"
+            ));
+        }
+        Ok(())
     }
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! Portable and local data formats, including typed `project/v2` and `project/v3` and legacy v1.
+//! Portable and local data formats, including typed project v2 through v4 and legacy v1.
 //!
 //! This module reads and writes in-memory YAML/JSON. Safe filesystem and ZIP
 //! access intentionally belongs to P0-03.

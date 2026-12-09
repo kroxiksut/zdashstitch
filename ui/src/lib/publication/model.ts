@@ -3,22 +3,204 @@
 // plan, a payload or Zabbix JSON-RPC. Times are epoch milliseconds (parsed from RFC 3339, O-035).
 
 import type { CompatibilityReport, ReplaceHostPreview } from '../bindings/model';
-import type { PortablePageWidget } from '../library/client';
-import type { AccessState } from './client';
+import type { OfflineDashboard, OfflinePage, PortablePageWidget } from '../library/client';
+import { mixedLayoutPreview, supportsMixedRepeatedCardCount } from '../library/editor-geometry';
+import { widgetRequestFromSaved } from '../library/offline-edit';
+import type { AccessState, PortableDeploymentLink } from './client';
+
+/** Do not prepare writes while local deployment and recovery state is unavailable. */
+export function canPrepareWithHistory(ready: boolean, loaded: boolean, loading: boolean, failed: boolean): boolean {
+  return ready && loaded && !loading && !failed;
+}
+
+/** Present the access options of the mixed Create shape; authority stays with the planner. */
+export function usesPrivateMixedCreate(draft: OfflineDashboard | OfflinePage): boolean {
+  const { project, catalogs } = draft.bundle;
+  if (project.kind !== 'dashboard') return false;
+  if (project.root.pages.length !== 1) return sharedMixedSlots(draft)?.length === 2;
+  const widgets = project.root.pages[0].widgets.map(widgetRequestFromSaved);
+  const metrics = Object.fromEntries(Object.entries(catalogs).map(([id, catalog]) => [id, catalog.metrics]));
+  return mixedLayoutPreview(project.root, widgets, project.roles, metrics) !== null;
+}
+
+/** Present private-only access for the copied graph pair; the server checks the write contract. */
+export function usesPrivateCopiedGraphPairCreate(draft: OfflineDashboard | OfflinePage): boolean {
+  const { project } = draft.bundle;
+  if (project.kind !== 'dashboard') return false;
+  const { pages } = project.root;
+  if (pages.length === 1) return isCopiedGraphPair(pages[0].widgets, 2);
+  if (pages.length === 3) {
+    return pages.some(({ widgets }) => isCopiedGraphPair(widgets, 4)) &&
+      pages.some(({ widgets }) => widgets.length === 1 && isFixedCopiedWidget(widgets[0]) &&
+        isAppendGraph(widgets[0])) &&
+      pages.some(({ widgets }) => widgets.length === 2 && widgets.every(widget =>
+        isFixedCopiedWidget(widget) && copiedItemSourceKind(widget) === 'metric'));
+  }
+  if (pages.length !== 2) return false;
+  return pages.some((main, index) => {
+    const { widgets } = pages[1 - index];
+    if (widgets.length === 1 && isCopiedClock(widgets[0])) {
+      return main.widgets.length === 3 && main.widgets.every(isFixedCopiedWidget) &&
+        main.widgets.filter(isAppendGraph).length === 1 &&
+        main.widgets.filter(widget => copiedItemSourceKind(widget) === 'metric').length === 1 &&
+        main.widgets.filter(isCopiedClock).length === 1;
+    }
+    return isCopiedGraphPair(main.widgets, 4) && widgets.length === 1 &&
+      isFixedCopiedWidget(widgets[0]) &&
+      (isAppendGraph(widgets[0]) || copiedItemSourceKind(widgets[0]) === 'metric');
+  });
+}
+
+function isCopiedClock(widget: PortablePageWidget): boolean {
+  if (widget.type !== 'zabbix' || widget.registry_state !== 'known' ||
+      widget.layout.mode !== 'fixed' || widget.widget_type !== 'clock') return false;
+  if (widget.fields.length === 0) return true;
+  const [field] = widget.fields;
+  return widget.fields.length === 1 && !!field && typeof field === 'object' &&
+    'name' in field && field.name === 'clock_type' && 'field_type' in field && field.field_type === 0 &&
+    'registry_state' in field && field.registry_state === 'known' &&
+    'value' in field && !!field.value && typeof field.value === 'object' &&
+    'kind' in field.value && field.value.kind === 'integer' && 'value' in field.value && field.value.value === 1;
+}
+
+function isFixedCopiedWidget(widget: PortablePageWidget): boolean {
+  return widget.type === 'zabbix' && widget.layout.mode === 'fixed';
+}
+
+function isCopiedGraphPair(widgets: readonly PortablePageWidget[], minimum: number): boolean {
+  if (widgets.length < minimum || widgets.length > 6) return false;
+  let graphs = 0;
+  for (const widget of widgets) {
+    if (!isFixedCopiedWidget(widget)) return false;
+    if (isAppendGraph(widget)) graphs += 1;
+    else if (copiedItemSourceKind(widget) !== 'metric') return false;
+  }
+  return graphs === 2;
+}
+
+/** A known unsupported count in a saved Graph and repeated-card draft. */
+export function unsupportedMixedRepeatedCardCount(draft: OfflineDashboard | OfflinePage): number | null {
+  const { project } = draft.bundle;
+  if (project.kind !== 'dashboard' || project.root.pages.length !== 1) return null;
+  const widgets = project.root.pages[0].widgets;
+  const [graph, card] = widgets;
+  if (widgets.length !== 2 || graph.type !== 'graph' || card.type !== 'item_value' ||
+      card.expansion !== 'widget_per_host' || card.hosts.selection !== 'all') return null;
+  const role = project.roles[card.hosts.role];
+  const count = role?.slots?.length;
+  return role?.cardinality === 'many' && count && !supportsMixedRepeatedCardCount(count) ? count : null;
+}
+
+export type DeploymentSlotStatus = 'repeated' | 'without_repeat_slots' | 'unknown';
+
+/** Classify the recorded mapping only. The server determines write capabilities. */
+export function deploymentSlotStatus(dashboard: PortableDeploymentLink['dashboard']): DeploymentSlotStatus {
+  const pages = dashboard.pages;
+  const widgets = pages?.flatMap((page) => page.widgets ?? []) ?? [];
+  if (widgets.some((widget) => typeof widget.slot_id === 'string' && widget.slot_id.trim().length > 0)) return 'repeated';
+  if (!pages?.length || pages.some((page) => !page.widgets?.length) || widgets.some((widget) => widget.slot_id != null)) return 'unknown';
+  return 'without_repeat_slots';
+}
+
+export function canCheckPublishedRoleGrowth(draft: OfflineDashboard | OfflinePage, link: PortableDeploymentLink): boolean {
+  const { project } = draft.bundle;
+  const [linkedPage, ...otherLinks] = link.dashboard.pages ?? [];
+  if (project.kind !== 'dashboard' || draft.revision <= link.source_revision ||
+      link.target_server_version !== '8.0.0' || !linkedPage) return false;
+  if (otherLinks.length) {
+    const slots = sharedMixedSlots(draft);
+    const linkedPages = [linkedPage, ...otherLinks];
+    if (!slots || slots.length < 3 || linkedPages.length !== project.root.pages.length || link.dashboard_name !== project.root.name) return false;
+    return project.root.pages.every((page, p) => {
+      const linked = linkedPages[p];
+      const expected = page.widgets.flatMap<{ id: string; slot?: string }>(widget =>
+        widget.type === 'item_value'
+          ? slots.slice(0, -1).map(slot => ({ id: widget.id, slot }))
+          : [{ id: widget.id }]
+      );
+      return linked.logical_id === page.id && linked.widgets?.length === expected.length &&
+        expected.every(({ id, slot }, w) =>
+          linked.widgets?.[w].logical_id === id && (linked.widgets?.[w].slot_id ?? undefined) === slot);
+    });
+  }
+  const [page, ...otherPages] = project.root.pages;
+  if (!page || otherPages.length || page.id !== linkedPage.logical_id) return false;
+  const [graph, card] = page.widgets;
+  const series = graph?.type === 'graph' && graph.series.length === 1 ? graph.series[0] : null;
+  if (page.widgets.length !== 2 || graph?.type !== 'graph' || card?.type !== 'item_value' ||
+      card.expansion !== 'widget_per_host' || card.hosts.selection !== 'all' ||
+      series?.hosts.selection !== 'all' || series.hosts.role !== card.hosts.role ||
+      series.metric.catalog !== card.metric.catalog || series.metric.metric !== card.metric.metric) return false;
+  const role = project.roles[card.hosts.role];
+  const slots = role?.slots ?? [];
+  const [linkedGraph, ...linkedCards] = linkedPage.widgets ?? [];
+  return role?.cardinality === 'many' && (slots.length === 3 || slots.length === 4) &&
+    linkedGraph?.logical_id === graph.id && linkedGraph.slot_id == null &&
+    slots.length === linkedCards.length + 1 &&
+    linkedCards.every((linked, index) => linked.logical_id === card.id && linked.slot_id === slots[index]);
+}
+
+function sharedMixedSlots(draft: OfflineDashboard | OfflinePage): readonly string[] | undefined {
+  const { project } = draft.bundle;
+  if (project.kind !== 'dashboard' || project.root.pages.length < 2 || project.root.pages.length > 4) return;
+  const widgets = project.root.pages.flatMap(page => page.widgets);
+  const cards = widgets.filter(widget => widget.type === 'item_value');
+  if (cards.length < 2 || cards.length > 3) return;
+  const roleId = cards[0].hosts.role;
+  const role = project.roles[roleId];
+  const slots = role?.slots;
+  if (role?.cardinality !== 'many' || !slots || slots.length < 2 || slots.length > 4 ||
+      !cards.every(card => card.expansion === 'widget_per_host' && card.layout.mode === 'auto' &&
+        card.hosts.role === roleId && card.hosts.selection === 'all' && card.hosts.slot_id == null)) return;
+  const graphs = widgets.filter(widget => widget.type === 'graph');
+  const shared = graphs.filter(graph => graph.series.length === 1 && graph.series[0].hosts.role === roleId &&
+    graph.series[0].hosts.selection === 'all' && graph.series[0].hosts.slot_id == null);
+  const cardPages = project.root.pages.filter(page => page.widgets.some(widget => widget.type === 'item_value'));
+  if (shared.length < 2 || shared.length > 4 || graphs.length > shared.length + 1 ||
+      graphs.length + cards.length !== widgets.length || cardPages.length < 2 ||
+      graphs.length + cards.length * slots.length > 16) return;
+  return slots;
+}
+
+/** Offer a check for the linked shape. Only the server can verify its current or legacy baseline. */
+export function canCheckRepeatedGraphTitle(draft: OfflineDashboard | OfflinePage, link: PortableDeploymentLink): boolean {
+  const { project } = draft.bundle;
+  if (project.kind !== 'dashboard' || draft.revision <= link.source_revision ||
+      project.root.pages.length !== 1 ||
+      link.target_server_version !== '8.0.0' ||
+      link.dashboard_name !== project.root.name || !usesPrivateMixedCreate(draft)) return false;
+  const [page] = project.root.pages;
+  const [graph, card] = page.widgets;
+  if (graph.type !== 'graph' || card.type !== 'item_value' || !graph.series.every(({ metric, hosts }) =>
+    hosts.role === card.hosts.role && metric.catalog === card.metric.catalog && metric.metric === card.metric.metric
+  )) return false;
+  const slots = project.roles[card.hosts.role]?.slots;
+  const pages = link.dashboard.pages;
+  if (!slots || (slots.length !== 2 && slots.length !== 3) ||
+      !pages || pages.length !== 1 || pages[0].logical_id !== page.id) return false;
+  const deployed = pages[0].widgets;
+  if (!deployed || deployed.length !== slots.length + 1) return false;
+  const [linkedGraph, ...linkedCards] = deployed;
+  return linkedGraph.logical_id === graph.id && linkedGraph.slot_id == null &&
+    linkedCards.every((linked, index) => linked.logical_id === card.id && linked.slot_id === slots[index]);
+}
 
 function isAppendGraph(widget: PortablePageWidget): boolean {
   return widget.type === 'graph' ||
     (widget.type === 'zabbix' && widget.registry_state === 'known' && widget.widget_type === 'svggraph');
 }
 
-function isAppendItem(widget: PortablePageWidget): boolean {
-  if (widget.type === 'item_value') return widget.expansion === 'single';
-  if (widget.type !== 'zabbix' || widget.registry_state !== 'known' || widget.widget_type !== 'item' || widget.fields.length !== 1) return false;
+function copiedItemSourceKind(widget: PortablePageWidget): 'metric' | 'lld_instance' | undefined {
+  if (widget.type !== 'zabbix' || widget.registry_state !== 'known' || widget.widget_type !== 'item' || widget.fields.length !== 1) return;
   const [field] = widget.fields;
   if (!field || typeof field !== 'object' || !('name' in field) || field.name !== 'itemid.0' ||
       !('field_type' in field) || field.field_type !== 4 || !('registry_state' in field) || field.registry_state !== 'known' ||
-      !('value' in field) || !field.value || typeof field.value !== 'object' || !('kind' in field.value)) return false;
-  return field.value.kind === 'metric' || field.value.kind === 'lld_instance';
+      !('value' in field) || !field.value || typeof field.value !== 'object' || !('kind' in field.value)) return;
+  if (field.value.kind === 'metric' || field.value.kind === 'lld_instance') return field.value.kind;
+}
+
+function isAppendItem(widget: PortablePageWidget): boolean {
+  return widget.type === 'item_value' ? widget.expansion === 'single' : copiedItemSourceKind(widget) !== undefined;
 }
 
 export function portableAppendWidget(widget: PortablePageWidget): boolean {

@@ -174,6 +174,7 @@ impl WorkcopyService {
             source_checked_at_ms: read_at_ms,
             page_count,
             widget_count,
+            preview_observation: None,
         };
         current.source.dashboard_name = raw
             .get("name")

@@ -15,6 +15,9 @@ use zdashstitch_core::formats::ProjectRoot;
 use crate::{
     offline_dashboards::OfflineDashboardStore,
     offline_pages::{CatalogChoice, OfflinePage, OfflinePageStore},
+    offline_preview::{
+        ConvertedDraft, PreviewEvidence, PreviewMap, WithPreviews, decode_preview_map,
+    },
     workcopy::{
         WorkcopyError, WorkcopyService,
         store::{LocalStore, read_bounded, write_atomic},
@@ -41,6 +44,8 @@ pub struct LibraryPage {
     #[serde(default)]
     pub embedded_catalogs: Vec<String>,
     pub bundle: zdashstitch_core::formats::TypedPortableBundle,
+    #[serde(skip)]
+    pub(crate) preview: PreviewEvidence,
 }
 
 #[derive(Serialize)]
@@ -90,6 +95,8 @@ impl LibraryPage {
 #[serde(deny_unknown_fields)]
 struct PageFile {
     pages: Vec<LibraryPage>,
+    #[serde(default, skip_serializing, deserialize_with = "decode_preview_map")]
+    preview_evidence: PreviewMap,
 }
 
 pub struct PageLibrary {
@@ -109,12 +116,16 @@ impl PageLibrary {
         let Some(raw) = read_bounded(&dir, FILE, MAX_BYTES)? else {
             return Ok(PageFile::default());
         };
-        let file: PageFile = serde_json::from_slice(&raw).map_err(|_| corrupt())?;
+        let mut file: PageFile = serde_json::from_slice(&raw).map_err(|_| corrupt())?;
         if file.pages.len() > MAX_PAGES {
             return Err(corrupt());
         }
         let mut ids = BTreeSet::new();
-        for page in &file.pages {
+        for page in &mut file.pages {
+            page.preview = file
+                .preview_evidence
+                .remove(&page.library_id)
+                .unwrap_or_default();
             let pin_ids: BTreeSet<_> = page
                 .catalog_versions
                 .iter()
@@ -259,7 +270,16 @@ impl PageLibrary {
     }
 
     fn write(&self, file: &PageFile) -> Result<(), WorkcopyError> {
-        let raw = serde_json::to_vec(file).map_err(|_| corrupt())?;
+        let raw = serde_json::to_vec(&WithPreviews {
+            file,
+            preview_evidence: file
+                .pages
+                .iter()
+                .filter(|page| !page.preview.is_empty())
+                .map(|page| (page.library_id.as_str(), &page.preview))
+                .collect(),
+        })
+        .map_err(|_| corrupt())?;
         if raw.len() > MAX_BYTES {
             return Err(WorkcopyError::new("storage_limit_reached"));
         }
@@ -284,6 +304,8 @@ impl PageLibrary {
             source.bundle,
             source.catalog_versions,
             source.embedded_catalogs,
+            source.preview,
+            id,
         )
     }
 
@@ -301,18 +323,8 @@ impl PageLibrary {
 
     /// Save only a page workcopy that can be converted without server bindings.
     pub fn save_workcopy_page(&self, id: &str) -> Result<LibraryPageSummary, WorkcopyError> {
-        let mut bundle =
-            WorkcopyService::new(self.root.clone()).convert_dependency_free_page(id)?;
-        bundle.project.project_id = id.to_owned();
-        self.save_page(OfflinePage {
-            local_id: id.to_owned(),
-            created_at_ms: 0,
-            updated_at_ms: 0,
-            revision: 1,
-            catalog_versions: Vec::new(),
-            embedded_catalogs: Vec::new(),
-            bundle,
-        })
+        let converted = WorkcopyService::new(self.root.clone()).convert_page_draft(id)?;
+        self.save_converted_page(id, converted)
     }
 
     /// Snapshot one explicitly selected page of a dashboard Workcopy.
@@ -321,8 +333,25 @@ impl PageLibrary {
         id: &str,
         page_id: &str,
     ) -> Result<LibraryPageSummary, WorkcopyError> {
-        let mut bundle = WorkcopyService::new(self.root.clone())
-            .convert_dependency_free_dashboard_page(id, page_id)?;
+        let converted =
+            WorkcopyService::new(self.root.clone()).convert_dashboard_page_draft(id, page_id)?;
+        self.save_converted_page(id, converted)
+    }
+
+    fn save_converted_page(
+        &self,
+        id: &str,
+        converted: ConvertedDraft,
+    ) -> Result<LibraryPageSummary, WorkcopyError> {
+        let ConvertedDraft {
+            mut bundle,
+            preview,
+        } = converted;
+        let ProjectRoot::Page(root) = &bundle.project.root else {
+            return Err(corrupt());
+        };
+        let mut metadata = PreviewEvidence::default();
+        metadata.copy_page(&preview, &bundle.project.project_id, root, id, root);
         bundle.project.project_id = id.to_owned();
         self.save_page(OfflinePage {
             local_id: id.to_owned(),
@@ -332,6 +361,7 @@ impl PageLibrary {
             catalog_versions: Vec::new(),
             embedded_catalogs: Vec::new(),
             bundle,
+            preview: metadata,
         })
     }
 
@@ -356,6 +386,11 @@ impl PageLibrary {
             return Err(WorkcopyError::new("storage_write_failed"));
         }
         let saved_at_ms = now_ms()?;
+        let ProjectRoot::Page(root) = &source.bundle.project.root else {
+            return Err(corrupt());
+        };
+        let mut preview = PreviewEvidence::default();
+        preview.copy_page(&source.preview, &source.local_id, root, &id, root);
         let page = LibraryPage {
             library_id: id,
             source_local_id: source.local_id,
@@ -365,6 +400,7 @@ impl PageLibrary {
             catalog_versions: source.catalog_versions,
             embedded_catalogs: source.embedded_catalogs,
             bundle: source.bundle,
+            preview,
         };
         let summary = page.summary()?;
         file.pages.push(page);

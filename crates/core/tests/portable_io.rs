@@ -87,6 +87,46 @@ fn dashboard_rotation_is_versioned_and_survives_yaml_and_zip() {
 }
 
 #[test]
+fn v4_page_display_period_survives_yaml_and_zip_and_requires_v4() {
+    let fixture = root().join("examples/page-v4.yaml");
+    let mut bundle =
+        load_typed_project_file(&fixture).unwrap_or_else(|error| panic!("v4: {error}"));
+    assert_eq!(bundle.project.format, TypedProjectFormat::V4);
+    for period in [0, 10, 30, 60, 120, 600, 1800, 3600] {
+        let ProjectRoot::Page(page) = &mut bundle.project.root else {
+            panic!("page root");
+        };
+        page.display_period = Some(period);
+        let yaml = build_typed_yaml_bytes(&bundle).unwrap_or_else(|error| panic!("YAML: {error}"));
+        assert_eq!(
+            from_yaml_str::<TypedProject>(std::str::from_utf8(&yaml).unwrap_or_default()).ok(),
+            Some(bundle.project.clone()),
+        );
+        let zip = build_typed_package_bytes(&bundle).unwrap_or_else(|error| panic!("ZIP: {error}"));
+        assert_eq!(read_typed_package_bytes(&zip).ok(), Some(bundle.clone()));
+        for format in [TypedProjectFormat::V2, TypedProjectFormat::V3] {
+            let mut older = bundle.clone();
+            older.project.format = format;
+            assert_eq!(
+                build_typed_package_bytes(&older)
+                    .err()
+                    .map(|error| error.code()),
+                Some("page_display_period")
+            );
+        }
+    }
+    let yaml = fs::read_to_string(fixture).unwrap_or_else(|error| panic!("read example: {error}"));
+    for invalid in ["null", "true", "'60'", "60.0", "15", "-1", "3601"] {
+        assert!(
+            from_yaml_str::<TypedProject>(
+                &yaml.replace("display_period: 60", &format!("display_period: {invalid}"))
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
 fn mixed_catalog_versions_round_trip_in_both_project_packages() {
     let mut legacy = read_package(&root().join("examples/db-pilot-package.zip"))
         .unwrap_or_else(|error| panic!("legacy package: {error}"));

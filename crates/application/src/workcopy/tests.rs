@@ -101,6 +101,7 @@ fn workcopy_file(snapshot: &SnapshotFile, id: &str) -> WorkcopyFile {
             source_checked_at_ms: 2,
             page_count: 1,
             widget_count: 1,
+            preview_observation: None,
         },
         operations: Vec::new(),
         created_dashboards: Vec::new(),

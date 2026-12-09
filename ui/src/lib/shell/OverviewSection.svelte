@@ -10,6 +10,10 @@
   import { draftPath } from './router';
   import { DEFAULT_SCREEN_WIDTH, previewAspectRatio, rowsUsed, widgetBox } from './preview';
   import GraphAppearance from './GraphAppearance.svelte';
+  import ItemAppearance from './ItemAppearance.svelte';
+  import StaticWidgetAppearance from './StaticWidgetAppearance.svelte';
+  import { previewShowsHeader, staticWidgetShape } from './static-widget-preview';
+  import WidgetSources from './WidgetSources.svelte';
 
   // «Overview» (P1-01B, mockup 07-01): source, target, composition in grid cells and next steps.
   let { i18n, draft, connected = false, appendPage, inventory = null, inventoryLoading = false, inventoryUnavailable = false, refreshNames, namesBusy = false, namesFailed = false }: {
@@ -49,6 +53,9 @@
         <section class="card" aria-labelledby="overview-preview-title">
           <h3 id="overview-preview-title">{i18n.t('draft.preview.title')}</h3>
           <p class="muted">{i18n.t('server.preview.layout_only')}</p>
+          {#if previewPage.widgets.some((widget) => staticWidgetShape(widget.type))}
+            <p class="muted">{i18n.t('draft.preview.static_note')}</p>
+          {/if}
           {#if missingGraphNames && refreshNames}
             <Button {i18n} label={{ id: 'draft.preview.refresh_names' }} busy={namesBusy} disabled={namesBusy} onclick={() => void refreshNames()} />
             {#if namesFailed}<p role="alert">{i18n.t('draft.preview.refresh_names_failed')}</p>{/if}
@@ -63,9 +70,11 @@
             {#each previewPage.widgets as widget (widget.id)}
               {@const box = widgetBox(widget, previewRows)}
               <div class="preview-widget" class:graph-preview={widget.type === 'svggraph'} style:left={`${box.left}%`} style:width={`${box.width}%`} style:top={`${box.top}%`} style:height={`${box.height}%`}>
-                {#if widget.graph_appearance?.show_header !== false}<span class="widget-name">{displayName(widget.name, widgetTypeName(i18n, widget.type))}</span>{/if}
-                {#if widget.type !== 'svggraph'}<span class="muted">{widgetTypeName(i18n, widget.type)}</span>{/if}
-                {#if widget.type === 'svggraph'}<GraphAppearance {i18n} appearance={widget.graph_appearance} />{/if}
+                <span class={previewShowsHeader(widget) ? 'widget-name' : 'visually-hidden'}>{displayName(widget.name, widgetTypeName(i18n, widget.type))}</span>
+                {#if widget.type === 'svggraph'}<GraphAppearance {i18n} appearance={widget.graph_appearance} />
+                {:else if widget.type === 'item'}<ItemAppearance {i18n} {widget} />
+                {:else if staticWidgetShape(widget.type)}<StaticWidgetAppearance {i18n} type={widget.type} appearance={widget.static_appearance} />
+                {:else}<span class="muted">{widgetTypeName(i18n, widget.type)}</span>{/if}
               </div>
             {/each}
           </div>
@@ -149,6 +158,12 @@
                 {/if}
                 {#if inventory?.unattributed.some((ref) => ref.page_index === pageIndex && ref.widget_index === widgetIndex)}
                   <span class="muted">{i18n.t('server.preview.sources_partial')}</span>
+                {/if}
+                {#if widget.type === 'svggraph' || widget.type === 'item'}
+                  <details>
+                    <summary>{i18n.t('draft.preview.widget_sources')}</summary>
+                    <WidgetSources {i18n} {widget} />
+                  </details>
                 {/if}
                 {#if unsupported(widget)}<StatusBadge {i18n} label={{ id: 'common.state.edit_unsupported' }} tone="warning" />{/if}
               </li>

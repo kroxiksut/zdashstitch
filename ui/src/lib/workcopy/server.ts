@@ -119,13 +119,13 @@ export function searchProblem(value: string): 'too_long' | 'control' | null {
 }
 
 /**
- * How a new copy is named (P2-08A): `base` is the source dashboard or page name (server data),
- * `numbered` renders the localized «<name> (copy N)». `pageNumber` is the 1-based source page of
- * «Take page».
+ * How a new copy is named: dashboards propose a localized, regionally dated name; `numbered`
+ * retains the existing fallback for page copies and refetch. `pageNumber` is 1-based.
  */
 export interface CopyNaming {
   readonly base: string;
   readonly numbered: (name: string, number: number) => string;
+  readonly initial?: string;
   readonly pageNumber?: number;
 }
 
@@ -180,5 +180,13 @@ export function previewStructure(
 /** Localized naming of a new copy (P2-08A): «<name> (copy N)» through `drafts.copy_name`. */
 export function copyNaming(i18n: I18n, base: string, pageNumber?: number): CopyNaming {
   const numbered = (name: string, number: number): string => i18n.t('drafts.copy_name', { name, number });
-  return pageNumber === undefined ? { base, numbered } : { base, numbered, pageNumber };
+  if (pageNumber !== undefined) return { base, numbered, pageNumber };
+  // Use the system/browser regional date order independently of the interface language.
+  const date = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: '2-digit', day: '2-digit' }).format(Date.now())
+    .replace(/[\p{Cc}\p{Cf}]/gu, '').replace(/[\\/:*?"<>|]/g, '-');
+  const render = (name: string): string => i18n.t('drafts.copy_dated', { name, date }).trim();
+  const clean = base.replace(/[\p{Cc}\p{Cf}]/gu, '').trim();
+  const excess = Math.max(0, [...render(clean)].length - MAX_DRAFT_NAME_CHARS);
+  const initial = render([...clean].slice(0, Math.max(0, [...clean].length - excess)).join('').trimEnd());
+  return { base, numbered, initial };
 }

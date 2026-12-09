@@ -88,6 +88,7 @@ export class ServerDashboardsStore {
 
   clearSelection(): void {
     this.#previewAbort?.abort();
+    this.#previewRequest += 1;
     this.selectedId = null;
     this.selectedRow = null;
     this.preview = null;
@@ -128,18 +129,21 @@ export class ServerDashboardsStore {
   }
 
   applySearch(): Promise<void> {
+    this.clearSelection();
     this.search = this.searchInput.trim();
     this.page = 1;
     return this.load();
   }
 
   setAccess(access: AccessFilter): Promise<void> {
+    this.clearSelection();
     this.access = access;
     this.page = 1;
     return this.load();
   }
 
   setPage(page: number): Promise<void> {
+    this.clearSelection();
     this.page = page;
     return this.load();
   }
@@ -188,8 +192,8 @@ export class ServerDashboardsStore {
   /**
    * «Скопировать с сервера» / «Взять страницу» (P1-03D): one consistent import. There is no
    * cancel: the server finishes or rejects the whole copy, so a cancelled request could still
-   * create it. Returns the outcome, or `null` with `importFailure` set. With `naming`, another
-   * copy of the same source is named «<name> (copy N)» (P2-08A).
+   * create it. Returns the outcome, or `null` with `importFailure` set. With `naming`, dashboard
+   * copies receive a localized dated name; page copies retain their existing naming policy.
    */
   async importCopy(scope: ImportScope, naming?: CopyNaming): Promise<ImportOutcome | null> {
     const connectionLocalId = this.connectionLocalId;
@@ -213,11 +217,12 @@ export class ServerDashboardsStore {
   }
 
   /**
-   * The name of a new copy, or `undefined` for the source name. Copies of the selected dashboard
-   * come from the server read (`existing_copies`); a page copy counts only for the same page.
-   * Without a readable draft list the backend default name is kept.
+   * The name of a new copy, or `undefined` for the source name. Dashboard names use the proposed
+   * dated name. For pages, existing copies are counted by the source page and a missing draft
+   * list leaves the backend default unchanged.
    */
   async #copyName(scope: ImportScope, naming: CopyNaming): Promise<string | undefined> {
+    if (scope.scope === 'dashboard' && naming.initial) return naming.initial;
     if (this.drafts === null) return undefined;
     let listed;
     try {

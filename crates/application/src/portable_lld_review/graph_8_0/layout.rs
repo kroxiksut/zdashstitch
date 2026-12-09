@@ -12,7 +12,7 @@ type Geometry = [u16; 4];
 
 /// Resolve supported, already expanded widgets in page order. Explicit append
 /// coordinates belong to the target page and take precedence over draft layout.
-pub(super) fn place<'a>(
+pub(crate) fn place<'a>(
     layouts: impl ExactSizeIterator<Item = &'a Layout>,
     append_placements: Option<&[(u32, u32)]>,
 ) -> Result<Vec<Geometry>, WorkcopyError> {

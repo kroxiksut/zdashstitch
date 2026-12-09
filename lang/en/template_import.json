@@ -20,6 +20,10 @@
   "template_import.missing_parent": {"message":"A parent template is missing from this export.","placeholders":{}},
   "template_import.unresolved_macros": {"message":"Some macro values require additional context.","placeholders":{}},
   "template_import.rejected": {"message":"File rejected ({code}).","placeholders":{"code":"text"}},
+  "template_import.invalid_value_type": {"message":"The file contains an unsupported or invalid item value type. Check the template export and its Zabbix version.","placeholders":{}},
+  "template_import.invalid_version": {"message":"The template export version is not supported. Use an export from Zabbix 7.4 or 8.0.","placeholders":{}},
+  "template_import.no_templates": {"message":"The file contains no templates. Export at least one template from Zabbix.","placeholders":{}},
+  "template_import.too_large": {"message":"The file is larger than the allowed import size.","placeholders":{}},
   "template_import.position": {"message":"Line {line}, column {column}.","placeholders":{"line":"number","column":"number"}},
   "template_import.version": {"message":"Catalog version {version} · Zabbix export {export_version}","placeholders":{"version":"number","export_version":"text"}}
 }

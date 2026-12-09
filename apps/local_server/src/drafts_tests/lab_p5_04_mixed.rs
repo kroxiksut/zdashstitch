@@ -17,10 +17,14 @@ use zdashstitch_zabbix::{canonical_document, is_zabbix_id};
 
 use super::*;
 
+#[path = "lab_p5_04_graph_repeated_cards.rs"]
+mod graph_repeated_cards;
 #[path = "lab_p5_04_independent.rs"]
 mod independent;
 #[path = "lab_p5_04_pattern_cards.rs"]
 mod pattern_cards;
+#[path = "lab_p5_04_repeated_cards.rs"]
+mod repeated_cards;
 
 #[derive(Deserialize)]
 struct Fixture {
@@ -29,9 +33,12 @@ struct Fixture {
     tag: String,
     hosts: [Host; 2],
     replacement_host: Option<Host>,
+    #[serde(default)]
+    additional_hosts: Vec<Host>,
     pattern: Option<PatternFixture>,
     pattern_cards: Option<pattern_cards::PatternCardFixture>,
     lld: Option<LldFixture>,
+    lld_growth: Option<LldGrowthFixture>,
     hidden_user: Option<String>,
     hidden_group: Option<String>,
     independent_roles: Option<[IndependentRoleFixture; 2]>,
@@ -66,6 +73,14 @@ struct LldFixture {
 }
 
 #[derive(Deserialize)]
+struct LldGrowthFixture {
+    itemids: [String; 4],
+    template_uuid: String,
+    prototype_uuid: String,
+    prototype_key: String,
+}
+
+#[derive(Deserialize)]
 struct Host {
     items: BTreeMap<String, ItemId>,
 }
@@ -97,13 +112,18 @@ struct MixedProxy {
     second_outside_match: Option<String>,
     revised_second_outside_match: Option<String>,
     lld_origin: Option<(String, String)>,
+    lld_growth_item: Option<String>,
     alternate_lld: Option<String>,
     independent_replacements: Option<[String; 2]>,
     independent_expanded_metric: Option<String>,
     sends: AtomicUsize,
+    forwarded_requests: AtomicUsize,
     fault: AtomicU8,
     hide_reads: AtomicBool,
     write: StdMutex<Option<ExpectedWrite>>,
+    read_order: StdMutex<Option<graph_repeated_cards::ReadOrder>>,
+    large_tail_items: Option<[String; 2]>,
+    large_tail_mutations: AtomicUsize,
 }
 
 struct ExpectedWrite {
@@ -148,6 +168,11 @@ const INVALID_APPEND_TARGET: u8 = 32;
 const STALE_SECOND_PATTERN: u8 = 33;
 const STALE_REVISED_SECOND_PATTERN: u8 = 34;
 const STALE_REFERENCE_GRAPH: u8 = 35;
+const HIDDEN_REPEATED_ITEM: u8 = 36;
+const REPLACED_SHARED_ITEM: u8 = 37;
+const MIXED_TITLE_TARGET_ALIAS: u8 = 38;
+const HIDDEN_PENULTIMATE_CARD: u8 = 39;
+const HIDDEN_TAIL_CARD: u8 = 40;
 const COMPOSITION_SOURCES: [usize; 6] = [0, 1, 2, 5, 4, 3];
 const SWAPPED_COMPOSITION_SOURCES: [usize; 6] = [0, 1, 2, 3, 4, 5];
 const COMPOSITION_SLOTS: &[&str] = &["slot-0", "slot-1"];
@@ -183,6 +208,7 @@ async fn proxy_rpc(
     if let Some(auth) = headers.get(header::AUTHORIZATION) {
         request = request.header(header::AUTHORIZATION, auth);
     }
+    proxy.forwarded_requests.fetch_add(1, Ordering::SeqCst);
     let mut reply: Value = request
         .send()
         .await
@@ -195,6 +221,10 @@ async fn proxy_rpc(
             .as_array()
             .expect("lab accepted scoped write");
         assert!(matches!(ids.as_slice(), [id] if id.as_str().is_some_and(is_zabbix_id)));
+        if let Some(order) = proxy.read_order.lock().expect("read order guard").as_mut() {
+            assert_eq!(method, "dashboard.create");
+            order.observe_create(params, &ids[0]);
+        }
         if expected.drop_response {
             proxy.hide_reads.store(true, Ordering::SeqCst);
             return StatusCode::BAD_GATEWAY.into_response();
@@ -476,8 +506,54 @@ async fn proxy_rpc(
                 items.retain(|item| item["itemid"] != proxy.itemids[0]);
             }
         }
+        (HIDDEN_REPEATED_ITEM, "item.get") => {
+            let id = &proxy.host_replacements.as_ref().expect("third host")[1];
+            if let Some(rows) = reply["result"].as_array_mut() {
+                rows.retain(|row| row["itemid"] != id.as_str());
+            }
+        }
+        (REPLACED_SHARED_ITEM, "item.get") if params.get("selectDiscoveryData").is_some() => {
+            let target = proxy
+                .lld_growth_item
+                .as_deref()
+                .unwrap_or(proxy.itemids[2].as_str());
+            if let Some(item) = reply["result"]
+                .as_array_mut()
+                .and_then(|rows| rows.iter_mut().find(|row| row["itemid"] == target))
+            {
+                item["itemid"] = json!(proxy.itemids[0]);
+            }
+        }
+        (HIDDEN_PENULTIMATE_CARD | HIDDEN_TAIL_CARD, "item.get")
+            if params.get("selectDiscoveryData").is_some() =>
+        {
+            let ids = proxy.large_tail_items.as_ref().expect("scoped tail items");
+            let id = &ids[usize::from(fault == HIDDEN_TAIL_CARD)];
+            if let Some(rows) = reply["result"].as_array_mut() {
+                let before = rows.len();
+                rows.retain(|row| row["itemid"] != id.as_str());
+                if rows.len() < before {
+                    proxy.large_tail_mutations.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        }
+        (MIXED_TITLE_TARGET_ALIAS, "dashboard.get") if params["selectPages"] == "extend" => {
+            if let Some(row) = reply["result"].as_array_mut().and_then(|rows| {
+                rows.iter_mut()
+                    .find(|row| row["dashboardid"] == params["dashboardids"][0])
+            }) {
+                // This identifier is only written to the proxy response.
+                assert_ne!(row["dashboardid"], "9000000000000000000");
+                row["dashboardid"] = json!("9000000000000000000");
+            }
+        }
         (VERSION_CHANGED, "apiinfo.version") => reply["result"] = json!("8.0.1"),
         _ => {}
+    }
+    if method == "dashboard.get"
+        && let Some(order) = proxy.read_order.lock().expect("read order guard").as_mut()
+    {
+        order.reorder_second_read(params, &mut reply["result"]);
     }
     Json(reply).into_response()
 }
@@ -866,6 +942,10 @@ async fn start_fixture() -> RunningFixture {
             .lld
             .as_ref()
             .map(|lld| (lld.chosen_id.clone(), lld.parent_id.clone())),
+        lld_growth_item: fixture
+            .lld_growth
+            .as_ref()
+            .map(|growth| growth.itemids[0].clone()),
         alternate_lld: fixture.lld.as_ref().and_then(|lld| {
             lld.candidates
                 .iter()
@@ -882,9 +962,19 @@ async fn start_fixture() -> RunningFixture {
             .and_then(|[first, _]| first.alternate_ids.as_ref())
             .map(|ids| ids[2].clone()),
         sends: AtomicUsize::new(0),
+        forwarded_requests: AtomicUsize::new(0),
         fault: AtomicU8::new(CLEAN),
         hide_reads: AtomicBool::new(false),
         write: StdMutex::new(None),
+        read_order: StdMutex::new(None),
+        large_tail_items: match fixture.additional_hosts.as_slice() {
+            [.., penultimate, tail] => Some([
+                penultimate.items["zds.au.item"].itemid.clone(),
+                tail.items["zds.au.item"].itemid.clone(),
+            ]),
+            _ => None,
+        },
+        large_tail_mutations: AtomicUsize::new(0),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await

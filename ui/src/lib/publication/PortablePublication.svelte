@@ -11,12 +11,15 @@
   import { createHttpPublicationClient, publicationFailure, type AccessChoices, type AccessSelection, type AccessState, type PortablePublicationClient, type PortableUpdateIntent } from './client';
   import DashboardAccessEditor from './DashboardAccessEditor.svelte';
   import DashboardAccessSummary from './DashboardAccessSummary.svelte';
-  import { intentText, publicationCodeText, REMOTE_CHANGE_LABEL, stateLabel } from './messages';
-  import { portableAppendWidget, supportsPortableAppendSelection, zabbixDashboardUrl, type Outcome, type PublicationFailure } from './model';
+  import PortableLinkedActions from './PortableLinkedActions.svelte';
+  import PortableLinkedStatus from './PortableLinkedStatus.svelte';
+  import PublicationBlocker from './PublicationBlocker.svelte';
+  import { EVIDENCE_CODES, evidenceText, intentText, publicationCodeText, REMOTE_CHANGE_LABEL, resultBody, stateLabel } from './messages';
+  import { canCheckPublishedRoleGrowth, canCheckRepeatedGraphTitle, canPrepareWithHistory, deploymentSlotStatus, NEEDS_RECONCILIATION, portableAppendWidget, supportsPortableAppendSelection, unsupportedMixedRepeatedCardCount, usesPrivateCopiedGraphPairCreate, usesPrivateMixedCreate, zabbixDashboardUrl, type Outcome, type PublicationFailure } from './model';
   import type { RecoveryStore } from './store.svelte';
   import { TargetPicker } from './target-picker.svelte';
 
-  let { i18n, draft, enabled, active, profile, recovery, onpreviewlinked }: {
+  let { i18n, draft, enabled, active, profile, recovery, onpreviewlinked, reviewPending = false, reviewVersion = 0 }: {
     i18n: I18n;
     draft: OfflineDashboard | OfflinePage;
     enabled: boolean;
@@ -24,6 +27,8 @@
     profile: ConnectionProfile | null;
     recovery?: RecoveryStore;
     onpreviewlinked?: (connectionId: string, dashboardid: string) => void;
+    reviewPending?: boolean;
+    reviewVersion?: number;
   } = $props();
 
   const client = createHttpPublicationClient();
@@ -34,7 +39,10 @@
   type Plan = Awaited<ReturnType<PortablePublicationClient['planPortable'] | PortablePublicationClient['planPortableUpdate']>>;
   let links = $state<Links | null>(null);
   let historyLoading = $state(false);
+  let linksLoading = $state(false);
+  let linksFailed = $state(false);
   let plan = $state<Plan | null>(null);
+  let plannedReviewVersion = $state(0);
   let acknowledgeDeletions = $state(false);
   let acknowledgeRepeatAppend = $state(false);
   let acknowledgePublicAccess = $state(false);
@@ -63,11 +71,15 @@
   let sourcePageId = $state('');
   let placements = $state<Record<string, { x: number | undefined; y: number | undefined }>>({});
   const context = $derived(`${draft.local_id}:${draft.revision}:${active?.local_id ?? ''}:${active?.context_generation ?? ''}:${active?.mode ?? ''}`);
-  const ready = $derived(enabled && active?.mode === 'read_write' && profile?.last_check?.server_version === '8.0.0');
+  const connectedReady = $derived(active?.mode === 'read_write' && profile?.last_check?.server_version === '8.0.0');
+  const ready = $derived(enabled && connectedReady);
+  const canPlan = $derived(!reviewPending && canPrepareWithHistory(ready, links !== null, linksLoading, linksFailed));
   const existing = $derived(links?.deployments.some((link) => link.connection_id === active?.local_id) ?? false);
   const recoverable = $derived(links?.recovery.filter((entry) => entry.connection_local_id === active?.local_id) ?? []);
   const localRecovery = $derived(recoverable.filter((entry) => !recovery?.list?.unfinished.some((pending) => pending.operation_id === entry.operation_id)));
   const localPage = $derived(draft.local_id.startsWith('pg-'));
+  const privateCreate = $derived(usesPrivateMixedCreate(draft) || usesPrivateCopiedGraphPairCreate(draft));
+  const unsupportedCardCount = $derived(unsupportedMixedRepeatedCardCount(draft));
   const project = $derived(draft.bundle.project);
   const sourcePages = $derived(project.kind === 'page' ? [project.root] : project.root.pages);
   const sourcePage = $derived(sourcePages.find((page) => page.id === sourcePageId) ?? (sourcePages.length === 1 ? sourcePages[0] : undefined));
@@ -102,6 +114,8 @@
     name = draft.bundle.project.root.name;
     createAnother = false;
     links = null;
+    linksFailed = false;
+    linksLoading = false;
     plan = null;
     acknowledgeDeletions = false;
     acknowledgeRepeatAppend = false;
@@ -124,6 +138,10 @@
     return () => targets.reset();
   });
 
+  $effect(() => {
+    if (plan && plannedReviewVersion !== reviewVersion) untrack(discard);
+  });
+
   async function refreshAccessChoices(key: string) {
     try {
       const result = await client.accessChoices();
@@ -133,15 +151,19 @@
     }
   }
 
+  function hasRepeatedDeploymentSlots(deploymentId: string): boolean {
+    return links?.deployments.some((link) => link.deployment_id === deploymentId && deploymentSlotStatus(link.dashboard) === 'repeated') ?? false;
+  }
+
   async function editAccess(deploymentId: string) {
-    if (!ready || busy || !accessChoices) return;
+    if (!canPlan || busy || !accessChoices || hasRepeatedDeploymentSlots(deploymentId)) return;
     const key = context;
     busy = true;
     failure = null;
     accessTarget = null;
     try {
       const current = await client.deploymentAccess(draft.local_id, deploymentId);
-      if (key === context) {
+      if (key === context && !hasRepeatedDeploymentSlots(deploymentId)) {
         updateAccess = {};
         accessTarget = {deploymentId, current};
       }
@@ -159,17 +181,21 @@
   async function refresh(id = draft.local_id, key = context) {
     if (key !== context) return;
     const request = ++linksRequest;
+    linksLoading = true;
+    linksFailed = false;
     try {
       const result = await client.deployments(id);
       if (request === linksRequest && key === context) links = result;
-    } catch (error) {
-      if (request === linksRequest && key === context) failure = publicationFailure(error);
+    } catch {
+      if (request === linksRequest && key === context) linksFailed = true;
+    } finally {
+      if (request === linksRequest && key === context) linksLoading = false;
     }
   }
 
   async function moreHistory() {
     const cursor = links?.history?.next_cursor;
-    if (!cursor || historyLoading) return;
+    if (!cursor || historyLoading || linksLoading) return;
     const key = context;
     const request = ++linksRequest;
     historyLoading = true;
@@ -191,7 +217,7 @@
   }
 
   function chooseTargets(page?: number) {
-    if (!active || !ready || busy) return;
+    if (!active || !canPlan || busy) return;
     choosing = true;
     resetDestinationPage();
     void targets.load(active.local_id, page);
@@ -275,22 +301,36 @@
   }
 
   async function prepareUpdate(intent: PortableUpdateIntent) {
-    if (!ready || !active || busy || plan) return;
+    if (!canPlan || !active || busy || plan) return;
+    let graphTitleCheck = false;
+    if ((intent.kind === 'update_created' || intent.kind === 'change_access') && hasRepeatedDeploymentSlots(intent.deployment_id)) {
+      const link = links?.deployments.find((entry) => entry.deployment_id === intent.deployment_id && entry.connection_id === active?.local_id);
+      const status = statuses[intent.deployment_id]?.state;
+      if (intent.kind !== 'update_created' || !link ||
+          (!canCheckRepeatedGraphTitle(draft, link) && !canCheckPublishedRoleGrowth(draft, link)) ||
+          (status && status !== 'current')) return;
+      graphTitleCheck = canCheckRepeatedGraphTitle(draft, link);
+    }
     const id = draft.local_id;
     const key = context;
     const connectionId = active.local_id;
+    const bindingVersion = reviewVersion;
     busy = true;
     failure = null;
     outcome = null;
     try {
       const result = await client.planPortableUpdate(id, {connection_id: connectionId, revision: draft.revision, intent});
-      if (key === context && result.plan.write_requests === 1) plan = result;
-      else await client.discard(id, result.handle);
+      if (key === context && bindingVersion === reviewVersion && result.plan.write_requests === 1) {
+        plannedReviewVersion = bindingVersion;
+        plan = result;
+      } else await client.discard(id, result.handle);
     } catch (error) {
-      if (key === context) {
+      if (key === context && bindingVersion === reviewVersion) {
         const rejection = publicationFailure(error);
-        failure = rejection;
-        if (rejection.code === 'plan_invalidated' && rejection.params.reason === 'target_changed') {
+        const targetChanged = rejection.code === 'plan_invalidated' && rejection.params.reason === 'target_changed';
+        const titleUnverified = graphTitleCheck && (targetChanged || rejection.code === 'portable_materialization_unsupported');
+        failure = titleUnverified ? {...rejection, code:'repeated_graph_title_unverified', params:{}} : rejection;
+        if (targetChanged) {
           if (intent.kind === 'update_created' || intent.kind === 'change_access') {
             await readDeploymentStatus(id, intent.deployment_id, key).catch(() => {});
           } else {
@@ -306,21 +346,24 @@
   }
 
   async function prepare() {
-    if (!ready || !active || busy || plan || !name.trim() || !links || (existing && !createAnother)) return;
+    if (!canPlan || !active || busy || plan || !name.trim() || !links || (existing && !createAnother) || unsupportedCardCount !== null) return;
     const id = draft.local_id;
     const key = context;
+    const bindingVersion = reviewVersion;
     busy = true;
     failure = null;
     outcome = null;
     try {
       const result = await client.planPortable(id, {
         connection_id: active.local_id, revision: draft.revision, name: name.trim(), create_another: createAnother,
-        ...(hasAccessSelection(createAccess) ? {access: createAccess} : {})
+        ...(!privateCreate && hasAccessSelection(createAccess) ? {access: createAccess} : {})
       });
-      if (key === context && result.plan.write_requests === 1) plan = result;
-      else await client.discard(id, result.handle);
+      if (key === context && bindingVersion === reviewVersion && result.plan.write_requests === 1) {
+        plannedReviewVersion = bindingVersion;
+        plan = result;
+      } else await client.discard(id, result.handle);
     } catch (error) {
-      if (key === context) failure = publicationFailure(error);
+      if (key === context && bindingVersion === reviewVersion) failure = publicationFailure(error);
     } finally {
       busy = false;
     }
@@ -337,7 +380,7 @@
 
   async function confirm() {
     const current = plan;
-    if (!current || !ready || busy || confirmationPending) return;
+    if (!current || !ready || reviewPending || plannedReviewVersion !== reviewVersion || busy || confirmationPending) return;
     const acknowledged = removesContent && acknowledgeDeletions;
     const repeatAcknowledged = repeatsAppend && acknowledgeRepeatAppend;
     const publicAcknowledged = publicAccess && acknowledgePublicAccess;
@@ -409,6 +452,10 @@
 
 <section aria-labelledby="portable-publication-title">
   <h3 id="portable-publication-title">{i18n.t('publication.title')}</h3>
+  {#if linksLoading}<p role="status">{i18n.t('publication.history.loading')}</p>{/if}
+  {#if linksFailed}
+    <div role="alert"><p>{i18n.t('publication.history.load_failed')}</p><Button {i18n} label={{id:'publication.history.retry'}} disabled={linksLoading} onclick={() => void refresh()} /></div>
+  {/if}
   {#if links?.history}
     <h4>{i18n.t('publication.history.title')}</h4>
     <p>{i18n.t('publication.history.retention')}</p>
@@ -422,25 +469,23 @@
         {/each}
       </ul>
     {:else}<p>{i18n.t('publication.history.empty')}</p>{/if}
-    {#if links.history.next_cursor}<Button {i18n} label={{id:'publication.history.more'}} disabled={historyLoading} onclick={() => void moreHistory()} />{/if}
+    {#if links.history.next_cursor}<Button {i18n} label={{id:'publication.history.more'}} disabled={historyLoading || linksLoading} onclick={() => void moreHistory()} />{/if}
   {/if}
   {#if links?.deployments.length}
     <h4>{i18n.t('publication.portable.created')}</h4>
     <ul>
       {#each links.deployments as link (link.deployment_id)}
         {@const url = profile && link.connection_id === profile.local_id ? zabbixDashboardUrl(profile.endpoint_display, link.dashboard.dashboardid) : null}
+        {@const slotStatus = deploymentSlotStatus(link.dashboard)}
         {@const checked = statuses[link.deployment_id]}
         {@const status = checked?.state}
         <li>
-          {#if url}<a href={url} target="_blank" rel="noreferrer">{link.dashboard_name}</a>{:else}{link.dashboard_name}{/if}
+          {#if url && slotStatus !== 'repeated'}<a href={url} target="_blank" rel="noreferrer">{link.dashboard_name}</a>{:else}{link.dashboard_name}{/if}
           {@render journalAction(link.last_operation_id)}
           {#if active}
             <Button {i18n} label={{id:'publication.portable.check_link'}} disabled={busy} onclick={() => void checkDeployment(link.deployment_id)} />
           {/if}
-          {#if status}
-            <span role="status">{i18n.t(status === 'current' ? 'publication.portable.current' : status === 'changed' ? 'publication.portable.changed'
-              : status === 'other_server' ? 'publication.portable.other_server' : 'publication.portable.missing')}</span>
-          {/if}
+          <PortableLinkedStatus {i18n} {status} {link} draftId={draft.local_id} rootId={draft.bundle.project.root.id} revision={draft.revision} />
           {#if status === 'changed' && link.connection_id === active?.local_id && onpreviewlinked}
             <Button {i18n} label={{id:'server.action.preview'}} disabled={!enabled || busy}
               onclick={() => onpreviewlinked?.(link.connection_id, link.dashboard.dashboardid)} />
@@ -456,15 +501,15 @@
               {/each}
             </ul>
           {/if}
-          {#if ready && link.connection_id === active?.local_id && (!status || status === 'current')}
-            <Button {i18n} label={{id:'publication.portable.update_created'}} disabled={busy || recoverable.length > 0}
-              onclick={() => void prepareUpdate({kind:'update_created', deployment_id:link.deployment_id})} />
-            {#if accessChoices && link.source_revision === draft.revision}
-              <Button {i18n} label={{id:'publication.access.edit'}} disabled={busy || recoverable.length > 0}
-                onclick={() => void editAccess(link.deployment_id)} />
-            {/if}
-          {/if}
-          {#if accessChoices && accessTarget?.deploymentId === link.deployment_id}
+          <PortableLinkedActions {i18n} {slotStatus} url={status === 'other_server' ? null : url}
+            canUpdate={canPlan && link.connection_id === active?.local_id && (!status || status === 'current')}
+            canCheckGraphTitle={canCheckRepeatedGraphTitle(draft, link)}
+            canCheckRoleGrowth={canCheckPublishedRoleGrowth(draft, link)}
+            canEditAccess={accessChoices !== null && link.source_revision === draft.revision}
+            disabled={busy || recoverable.length > 0}
+            onupdate={() => void prepareUpdate({kind:'update_created', deployment_id:link.deployment_id})}
+            oneditaccess={() => void editAccess(link.deployment_id)} />
+          {#if slotStatus !== 'repeated' && accessChoices && accessTarget?.deploymentId === link.deployment_id}
             <DashboardAccessEditor {i18n} choices={accessChoices} current={accessTarget.current}
               bind:selection={updateAccess} disabled={busy} />
             <Button {i18n} label={{id:'publication.action.confirm_dialog'}} disabled={busy || !hasAccessSelection(updateAccess)}
@@ -479,10 +524,19 @@
     <Button {i18n} label={{id:'publication.action.reconcile'}} disabled={busy || entry.progress === 'running'} onclick={() => void reconcile(entry.operation_id)} />
     {@render journalAction(entry.operation_id)}
   {/each}
-  {#if !ready}
-    <p>{i18n.t('publication.portable.require_connection')}</p>
+  {#if !enabled}
+    <p>{i18n.t('publication.portable.finish_edit')}</p>
+  {:else if !connectedReady}
+    <p>{i18n.t(!active ? 'publication.portable.require_connection'
+      : profile?.last_check?.server_version !== '8.0.0' ? 'publication.portable.require_version'
+      : 'publication.portable.enable_writes')}</p>
+    <a class="button-link" href="/connections">{i18n.t('nav.connections')}</a>
   {:else}
     <p>{profile?.name}</p>
+    {#if reviewPending}
+      <p role="status">{i18n.t('publication.portable.finish_review')}</p>
+      <a class="button-link" href="#portable-source-bindings">{i18n.t('draft.nav.bindings')}</a>
+    {/if}
     {#if !localPage}
     <label>
       {i18n.t('publication.target.name')}
@@ -491,12 +545,16 @@
     {#if existing || failure?.code === 'portable_already_deployed'}
       <label><input type="checkbox" bind:checked={createAnother} disabled={busy} />{i18n.t('publication.portable.create_another')}</label>
     {/if}
-    {#if accessChoices}
+    {#if unsupportedCardCount !== null}
+      <p role="status">{i18n.t('publication.portable.mixed_repeat_count_unavailable', { count: unsupportedCardCount })}</p>
+    {:else if privateCreate}
+      <p>{i18n.t('publication.access.private_mixed_create')}</p>
+    {:else if accessChoices}
       <DashboardAccessEditor {i18n} choices={accessChoices} bind:selection={createAccess} disabled={busy} />
     {/if}
-    <Button {i18n} label={{id:'publication.action.confirm_dialog'}} disabled={busy || !links || !name.trim() || (existing && !createAnother) || recoverable.length > 0} onclick={() => void prepare()} />
+    <Button {i18n} label={{id:'publication.action.confirm_dialog'}} disabled={busy || !canPlan || !name.trim() || (existing && !createAnother) || recoverable.length > 0 || unsupportedCardCount !== null} onclick={() => void prepare()} />
     {/if}
-    <Button {i18n} label={{id:'publication.portable.choose_target'}} disabled={busy || recoverable.length > 0} onclick={() => chooseTargets()} />
+    <Button {i18n} label={{id:'publication.portable.choose_target'}} disabled={busy || !canPlan || recoverable.length > 0} onclick={() => chooseTargets()} />
     {#if choosing}
       <form role="search" aria-label={i18n.t('server.search.placeholder')} onsubmit={searchTargets}>
         <label>{i18n.t('server.search.placeholder')}
@@ -597,9 +655,21 @@
       {/if}
     {/if}
   {/if}
-  {#if failure}<p role="alert">{resolveText(i18n, publicationCodeText(i18n, failure))}</p>{/if}
+  {#if failure}
+    <PublicationBlocker {i18n} {failure} bindingsPath="#portable-source-bindings"
+      editorPath={localPage ? '#offline-page-name' : '#offline-dashboard-name'} />
+    {#if failure.code === 'target_blocked' && failure.params.operation_id}
+      {@render journalAction(failure.params.operation_id)}
+    {/if}
+  {/if}
   {#if outcome}
     <p role="status">{resolveText(i18n, stateLabel(outcome.state))}</p>
+    {#if outcome.state === 'failed_before_send' || NEEDS_RECONCILIATION.has(outcome.state)}
+      <p>{resolveText(i18n, resultBody(i18n, outcome.state, outcome.kind, outcome.evidence, outcome.invalidated))}</p>
+      {#if outcome.evidence && EVIDENCE_CODES.includes(outcome.evidence)}
+        <p>{resolveText(i18n, evidenceText(outcome.evidence))}</p>
+      {/if}
+    {/if}
     {#if outcome.journal_error}<p role="alert">{i18n.t('publication.result.journal_error', { code: outcome.journal_error.code })}</p>{/if}
     {#if outcome.record_error}<p role="alert">{i18n.t('publication.portable.link_pending')}</p>{/if}
     {#if outcome.entry && !recoverable.some((entry) => entry.operation_id === outcome?.entry?.operation_id) &&
@@ -638,6 +708,8 @@
               {i18n.t('publication.portable.diff_page', {name:change.name, number:change.number})}
             {:else if change.kind === 'add_widget'}
               {i18n.t('publication.portable.diff_widget', change)}
+            {:else if change.kind === 'unchanged_widget'}
+              {i18n.t('publication.portable.diff_unchanged_widget', change)}
             {:else if change.kind === 'remove_page'}
               {i18n.t('publication.portable.diff_remove_page', change)}
             {:else if change.kind === 'remove_widget'}
@@ -671,7 +743,7 @@
       <label><input type="checkbox" bind:checked={acknowledgePublicAccess} /> {i18n.t('publication.access.public_warning')}</label>
     {/if}
     <Button {i18n} label={{id:'common.action.cancel'}} onclick={discard} />
-    <Button {i18n} label={{id:'publication.action.confirm_write'}} disabled={busy || !ready || confirmationPending} onclick={() => void confirm()} />
+    <Button {i18n} label={{id:'publication.action.confirm_write'}} disabled={busy || !ready || reviewPending || confirmationPending} onclick={() => void confirm()} />
   </Dialog>
 {/if}
 

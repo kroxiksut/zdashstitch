@@ -17,7 +17,12 @@ export class EditorAutosave {
   changed(): void {
     if (this.disposed || !this.enabled) return;
     if (!this.options.dirty()) { this.clear(); this.firstDirty = null; this.failures = 0; return; }
-    this.blocked = false;
+    if (this.blocked) {
+      // A new edit can resolve a permanent error even after earlier retries.
+      this.blocked = false;
+      this.failures = 0;
+      this.firstDirty = Date.now();
+    }
     this.firstDirty ??= Date.now();
     if (this.pending || this.failures > 0) return;
     this.schedule(Math.max(0, Math.min(2_000, this.firstDirty + this.maxIntervalMs - Date.now())));

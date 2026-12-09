@@ -59,6 +59,54 @@ def test_v3_rejects_malformed_rotation(tmp_path, rotation):
     assert failure.value.code == 'dashboard_rotation'
 
 
+@pytest.mark.parametrize('period', [0, 10, 30, 60, 120, 600, 1800, 3600])
+def test_v4_page_display_period_round_trips_in_both_roots(tmp_path, period):
+    import yaml
+
+    project = load(ROOT / 'examples/page-v4.yaml')
+    project['root']['display_period'] = period
+    for kind in ['page', 'dashboard']:
+        if kind == 'dashboard':
+            page = project['root']
+            project['kind'] = kind
+            project['root'] = {
+                'id': 'panel', 'name': 'Panel', 'kind': 'global',
+                'pages': [{'id': 'legacy', 'name': 'Old page', 'widgets': []}, page],
+            }
+        source = tmp_path / f'{kind}.yaml'
+        source.write_text(yaml.safe_dump(project), encoding='utf8')
+        assert validate_project(source) == project
+        assert validate_package(build_package(source, tmp_path / f'{kind}.zip')) == project
+
+
+@pytest.mark.parametrize('period', [None, False, '60', 60.0, -1, 15, 3601])
+def test_v4_rejects_invalid_page_display_period(tmp_path, period):
+    import yaml
+
+    project = load(ROOT / 'examples/page-v4.yaml')
+    project['root']['display_period'] = period
+    source = tmp_path / 'period.yaml'
+    source.write_text(yaml.safe_dump(project), encoding='utf8')
+    with pytest.raises(ProjectValidationError) as failure:
+        validate_project(source)
+    assert failure.value.code == 'page_display_period'
+
+
+@pytest.mark.parametrize(('file', 'version'), [
+    ('db-pilot.yaml', 1), ('page-v2.yaml', 2), ('dashboard-v3.yaml', 3),
+])
+def test_old_schemas_reject_explicit_page_display_period(file, version):
+    project = load(ROOT / 'examples' / file)
+    page = (
+        project['dashboards'][0]['pages'][0] if version == 1
+        else project['root'] if version == 2
+        else project['root']['pages'][0]
+    )
+    page['display_period'] = 0
+    with pytest.raises(ValueError, match='Schema'):
+        assert_valid(project, schema(f'project-v{version}.schema.json'))
+
+
 @pytest.mark.parametrize('filename', ['clock-page-v2.yaml', 'global-view-v2.yaml'])
 def test_generic_zabbix_widgets_and_empty_bindings_round_trip(tmp_path, filename):
     source = ROOT / 'examples' / filename

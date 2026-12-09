@@ -18,10 +18,111 @@ use crate::clone_mapping::{
     revalidate_clone_mapping_from_source,
 };
 use crate::resolver::{
-    Applicability, FieldAddress, SourceKind, clone_source_model, collect_source_facts,
-    host_inventory,
+    Applicability, Evidence, FieldAddress, SourceKind, SourceValue, clone_source_model,
+    collect_source_facts, host_inventory,
 };
 use crate::workcopy::{WorkcopyError, WorkcopyService};
+
+fn retained_item_matches(
+    current: Option<&zdashstitch_zabbix::ItemDetails>,
+    saved: &crate::resolver::ItemEvidence,
+    hostid: &str,
+) -> bool {
+    current.is_some_and(|item| {
+        let same_origin = match &saved.origin {
+            crate::resolver::ItemOrigin::Own => {
+                item.templateid.is_none() && item.flags == zdashstitch_zabbix::ItemFlags::Plain
+            }
+            crate::resolver::ItemOrigin::Template {
+                template_itemid, ..
+            } => item.templateid.as_ref() == Some(template_itemid),
+            crate::resolver::ItemOrigin::Discovered { prototype_key } => {
+                item.flags == zdashstitch_zabbix::ItemFlags::Discovered
+                    && item.discovery.as_ref().is_some_and(|link| {
+                        &link.prototype_key == prototype_key
+                            && link.currently_discovered != Some(false)
+                    })
+            }
+        };
+        item.itemid == saved.itemid
+            && item.hostid == hostid
+            && item.key == saved.key
+            && item.value_type == saved.value_type
+            && item.units == saved.units
+            && item.enabled != Some(false)
+            && same_origin
+    })
+}
+
+#[cfg(test)]
+mod retained_item_tests {
+    use super::retained_item_matches;
+    use crate::resolver::{ItemEvidence, ItemOrigin};
+    use zdashstitch_zabbix::{ItemDetails, ItemDiscoveryLink, ItemFlags};
+
+    #[test]
+    fn retained_item_must_still_exist_on_the_same_host_with_the_same_metric_shape() {
+        let saved = ItemEvidence {
+            itemid: "10".into(),
+            key: "memory.used".into(),
+            name: "Memory".into(),
+            value_type: 3,
+            units: "B".into(),
+            origin: ItemOrigin::Own,
+        };
+        let mut item = ItemDetails {
+            itemid: "10".into(),
+            hostid: "20".into(),
+            key: "memory.used".into(),
+            name: "Memory".into(),
+            value_type: 3,
+            units: "B".into(),
+            flags: ItemFlags::Plain,
+            enabled: Some(true),
+            templateid: None,
+            discovery: None,
+            owner_name: None,
+        };
+        assert!(retained_item_matches(Some(&item), &saved, "20"));
+        assert!(!retained_item_matches(None, &saved, "20"));
+        assert!(!retained_item_matches(Some(&item), &saved, "21"));
+        item.key = "different".into();
+        assert!(!retained_item_matches(Some(&item), &saved, "20"));
+        item.key = saved.key.clone();
+        item.units = "%".into();
+        assert!(!retained_item_matches(Some(&item), &saved, "20"));
+        item.units = saved.units.clone();
+        item.enabled = Some(false);
+        assert!(!retained_item_matches(Some(&item), &saved, "20"));
+        item.enabled = Some(true);
+        item.templateid = Some("30".into());
+        assert!(!retained_item_matches(Some(&item), &saved, "20"));
+
+        let mut template = saved.clone();
+        template.origin = ItemOrigin::Template {
+            template_itemid: "30".into(),
+            template_name: None,
+        };
+        assert!(retained_item_matches(Some(&item), &template, "20"));
+        item.templateid = None;
+        item.flags = ItemFlags::Discovered;
+        item.discovery = Some(ItemDiscoveryLink {
+            parent_itemid: "40".into(),
+            prototype_key: "memory[{#ID}]".into(),
+            currently_discovered: Some(true),
+        });
+        let mut discovered = saved.clone();
+        discovered.origin = ItemOrigin::Discovered {
+            prototype_key: "memory[{#ID}]".into(),
+        };
+        assert!(retained_item_matches(Some(&item), &discovered, "20"));
+        item.discovery
+            .as_mut()
+            .unwrap_or_else(|| panic!("discovery"))
+            .currently_discovered = Some(false);
+        assert!(!retained_item_matches(Some(&item), &discovered, "20"));
+    }
+}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct CloneKeptSource {
@@ -203,12 +304,25 @@ impl WorkcopyService {
     ) -> Result<CloneLocalPreview, WorkcopyError> {
         let intent = branch.draft().intent();
         let mapping = branch.draft().mapping();
-        let current = self.begin_clone_workcopy(intent.clone())?;
-        if current.mapping() != mapping {
-            return Err(WorkcopyError::new("clone_mapping_changed"));
-        }
+        self.validate_saved_clone_current(branch)?;
         let kept = kept_sources(source, branch)?;
         let local = branch.local();
+        if mapping
+            .mappings
+            .iter()
+            .any(|host| host.added_series.is_some())
+        {
+            let rebuilt = crate::clone_mapping::materialize_clone(
+                source,
+                &mapping.mappings,
+                &[],
+                &mapping.pattern_decisions,
+            )
+            .map_err(|error| WorkcopyError::new(error.code()))?;
+            if rebuilt.storage_fingerprint() != local.storage_fingerprint() {
+                return Err(WorkcopyError::new("clone_local_changed"));
+            }
+        }
         validate_clone_references(local)?;
         check_layout(local)?;
         let missing_contracts = if local.server_version().major == 8 {
@@ -323,6 +437,22 @@ impl WorkcopyService {
             {
                 return Err(WorkcopyError::new("clone_mapping_changed"));
             }
+            if host.decision == SourceHostDecision::KeepSource {
+                for reference in &host.references {
+                    if let SourceValue::Item { itemid } = &reference.source {
+                        let Some(Evidence::Item(saved)) = &reference.source_evidence else {
+                            return Err(WorkcopyError::new("clone_mapping_changed"));
+                        };
+                        if !retained_item_matches(
+                            facts.items.get(itemid),
+                            saved,
+                            &host.source_host.hostid,
+                        ) {
+                            return Err(WorkcopyError::new("clone_mapping_changed"));
+                        }
+                    }
+                }
+            }
         }
         let fresh = revalidate_clone_mapping_from_source(
             reader,
@@ -353,10 +483,7 @@ impl WorkcopyService {
         if named.truncated {
             return Err(WorkcopyError::new("clone_name_visibility_incomplete"));
         }
-        let current = self.begin_clone_workcopy(intent.clone())?;
-        if current.mapping() != mapping {
-            return Err(WorkcopyError::new("clone_mapping_changed"));
-        }
+        self.validate_saved_clone_current(branch)?;
         Ok(preview)
     }
 }

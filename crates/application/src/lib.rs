@@ -13,6 +13,7 @@ pub use clone_comparison::CloneComparison;
 pub mod catalog_library;
 mod catalog_pin_lock;
 mod compatibility;
+mod copied_graph_rows;
 pub mod connections;
 mod create_dashboard;
 mod generated_message_ids;
@@ -20,6 +21,7 @@ pub mod library_index;
 pub mod offline_dashboards;
 pub mod offline_page_sessions;
 pub mod offline_pages;
+mod offline_preview;
 pub mod page_library;
 mod portable_bindings;
 mod portable_deployment;
@@ -67,8 +69,8 @@ pub use clone_dashboard::{
 };
 pub use clone_preflight::{CloneKeptSource, CloneLocalPreview};
 pub use clone_setup::{
-    CloneGrowthPreview, CloneLldRow, ClonePatternReview, ClonePatternReviewRequest,
-    CloneSeriesOption, CloneSetup, CloneSetupRequest,
+    CloneGrowthEdit, CloneGrowthEditRequest, CloneGrowthHost, CloneGrowthHosts, CloneGrowthPreview, CloneLldRow, ClonePatternReview,
+    ClonePatternReviewRequest, CloneSeriesOption, CloneSetup, CloneSetupRequest, SavedCloneGrowth,
 };
 pub use compatibility::{
     CompatibilityKnowledge, CompatibilityNotice, CompatibilityNoticeLevel,

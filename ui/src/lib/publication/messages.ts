@@ -85,7 +85,10 @@ function resolveInvalidated(i18n: I18n, code: string | null): string {
 
 const EVIDENCE = {
   read_back_matches: 'publication.evidence.read_back_matches',
+  read_back_mismatch: 'publication.evidence.read_back_mismatch',
+  read_back_unavailable: 'publication.evidence.read_back_unavailable',
   reconcile_confirmed: 'publication.evidence.reconcile_confirmed',
+  reconcile_read_failed: 'publication.evidence.reconcile_read_failed',
   dashboard_name_taken: 'publication.evidence.dashboard_name_taken',
   reconcile_not_found: 'publication.evidence.reconcile_not_found',
   reconcile_ambiguous: 'publication.evidence.reconcile_ambiguous',
@@ -156,7 +159,16 @@ const ERRORS = {
   dashboard_name_taken: 'errors.publication.name_taken_maybe_hidden',
   portable_already_deployed: 'publication.portable.already_deployed',
   portable_create_item_unverified: 'publication.portable.create_item_unverified',
+  repeated_graph_title_unverified: 'publication.portable.repeated_graph_title_unverified',
+  portable_lld_binding_missing: 'publication.portable.binding_missing',
+  portable_lld_review_changed: 'publication.portable.binding_changed',
+  portable_lld_review_invalid: 'publication.portable.binding_check_failed',
+  portable_lld_identity_unavailable: 'publication.portable.binding_identity_unavailable',
+  portable_lld_inventory_truncated: 'publication.portable.binding_inventory_truncated',
   portable_materialization_unsupported: 'publication.portable.materialization_unsupported',
+  portable_repeated_growth_unverified: 'publication.portable.repeated_growth_unverified',
+  portable_shared_mixed_growth_unverified: 'publication.portable.shared_mixed_growth_unverified',
+  portable_shared_mixed_growth_missing_baseline: 'publication.portable.shared_mixed_growth_missing_baseline',
   no_layout_space: 'publication.portable.no_layout_space',
   portable_dashboard_rotation_create_unverified: 'publication.portable.rotation_create_unverified',
   portable_dashboard_rotation_update_unverified: 'publication.portable.rotation_update_unverified',
@@ -164,7 +176,45 @@ const ERRORS = {
 } as const;
 
 /** Every code the publication routes add to the draft and connection codes. */
-export const PUBLICATION_ERROR_CODES: ReadonlyArray<string> = [...Object.keys(ERRORS), 'plan_invalidated', 'target_blocked', 'journal_damaged'];
+export const PUBLICATION_ERROR_CODES: ReadonlyArray<string> = [...Object.keys(ERRORS), 'plan_invalidated', 'target_blocked', 'journal_damaged', 'offline_copied_graph_rows_blocked', 'portable_copied_widget_unverified'];
+
+export type PublicationRecovery = 'connection' | 'bindings' | 'refresh' | 'composition';
+
+/** Present a next action only where the server's diagnostic identifies one. */
+export function publicationRecovery({ code, params }: Pick<PublicationFailure, 'code' | 'params'>): PublicationRecovery | null {
+  switch (code) {
+    case 'connection_required':
+    case 'write_mode_required':
+      return 'connection';
+    case 'portable_lld_binding_missing':
+    case 'portable_lld_review_changed':
+    case 'portable_lld_review_invalid':
+    case 'portable_lld_identity_unavailable':
+    case 'portable_lld_inventory_truncated':
+    case 'portable_diff_item_not_visible':
+      return 'bindings';
+    case 'plan_invalidated':
+      if (params.reason === 'connection_changed' || params.reason === 'session_ended') return 'connection';
+      if (params.reason === 'bindings_changed') return 'bindings';
+      return 'refresh';
+    case 'plan_not_found':
+    case 'plan_mismatch':
+    case 'local_mismatch':
+      return 'refresh';
+    case 'portable_create_item_unverified':
+    case 'offline_copied_graph_rows_blocked':
+    case 'portable_copied_widget_unverified':
+    case 'portable_materialization_unsupported':
+    case 'portable_repeated_growth_unverified':
+    case 'portable_shared_mixed_growth_unverified':
+    case 'repeated_graph_title_unverified':
+    case 'portable_dashboard_rotation_create_unverified':
+    case 'portable_dashboard_rotation_update_unverified':
+      return 'composition';
+    default:
+      return null;
+  }
+}
 
 /** User-facing text of a refused publication command. */
 export function publicationCodeText(i18n: I18n, failure: Pick<PublicationFailure, 'code' | 'params'>): LocalizedText {
@@ -173,8 +223,29 @@ export function publicationCodeText(i18n: I18n, failure: Pick<PublicationFailure
     return { id: 'reusable.unverified_blueprint_publish' };
   }
   if (params.step === 'blueprint_binding_or_permission') return { id: 'reusable.copy_blueprint_publish' };
-  if (code in ERRORS) return { id: ERRORS[code as keyof typeof ERRORS] } as LocalizedText;
+  if (code === 'portable_lld_binding_missing') {
+    const page = Number(params.page_number);
+    const widget = Number(params.widget_number);
+    const field = Number(params.field_number);
+    if ([page, widget, field].every(value => Number.isSafeInteger(value) && value > 0)) {
+      return { id: 'publication.portable.binding_missing_at', params: { page, widget, field } };
+    }
+  }
+  if (code === 'offline_copied_graph_rows_blocked') {
+    return { id: 'copied_graph.publish_blocked', params: { reason: params.reason ?? 'other' } };
+  }
+  if (code === 'portable_copied_widget_unverified') {
+    const page = Number(params.page_number);
+    const widget = Number(params.widget_number);
+    if ([page, widget].every(value => Number.isSafeInteger(value) && value > 0)) {
+      return { id: 'publication.portable.copied_widget_unverified', params: { page, widget, reason: params.reason ?? 'other' } };
+    }
+    return { id: 'publication.portable.materialization_unsupported' };
+  }
+  if (Object.hasOwn(ERRORS, code)) return { id: ERRORS[code as keyof typeof ERRORS] } as LocalizedText;
   switch (code) {
+    case 'connection_required':
+      return { id: 'publication.finding.connection_required' };
     case 'plan_invalidated':
       return planInvalidText(i18n, params.reason ?? 'unknown');
     case 'target_blocked':
@@ -182,8 +253,13 @@ export function publicationCodeText(i18n: I18n, failure: Pick<PublicationFailure
     case 'journal_damaged':
       return { id: 'errors.publication.journal_damaged', params: { operation_id: params.operation_id ?? '—' } };
     case 'write_contract_unverified':
+      if (params.contract === 'create_portable_graph_8_0_0') return { id: 'publication.portable.graph_create_unverified' };
       if (params.contract === 'dashboard_access_8_0_0') return { id: 'publication.access.rejected' };
       if (params.contract === 'create_portable_graph_dashboard_rotation_8_0_0') return { id: 'publication.portable.rotation_create_unverified' };
+      if (params.contract === 'create_or_append_portable_graph_page_period_8_0_0') return { id: 'publication.portable.page_period_unverified' };
+      if (params.contract === 'update_portable_mixed_repeated_graph_title_8_0_0') return { id: 'publication.portable.repeated_graph_title_unverified' };
+      if (params.contract === 'expand_portable_graph_and_repeated_items_8_0_0') return { id: 'publication.portable.repeated_growth_unverified' };
+      if (params.contract === 'portable_shared_graphs_and_cards_8_0_0') return { id: 'publication.portable.shared_mixed_growth_unverified' };
       return { id: 'errors.publication.code', params: { code } };
     case 'changed_page_widget_unproven':
     case 'create_link_outside_page':

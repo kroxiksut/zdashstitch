@@ -17,7 +17,7 @@ use crate::{
     },
     portable_conversion::{
         append_converted_blueprints, apply_workcopy_name, convert_dashboard_bound,
-        convert_page_bound,
+        convert_page_bound, with_preview_evidence,
     },
     replace_host::materialize_existing_widgets,
     resolver::{SourceFacts, SourceKind, collect_source_facts, source_model},
@@ -238,7 +238,7 @@ impl WorkcopyService {
         if file.revision != expected_revision {
             return Err(WorkcopyError::new("workcopy_revision_conflict"));
         }
-        let local = materialize_existing_widgets(base, &operations)?;
+        let local = materialize_existing_widgets(base.clone(), &operations)?;
         if local.server_version() != &reader.capabilities().version {
             return Err(WorkcopyError::new("clone_intent_server_changed"));
         }
@@ -289,9 +289,23 @@ impl WorkcopyService {
         )?;
         add_pattern_choices(&mut bindings, &model, pattern_choices)?;
         let evidence = bindings.for_snapshot(&scoped);
+        let verified_implicit_page_order = page_id.is_none()
+            && scoped.has_implicit_page_order()
+            && file
+                .base
+                .preview_observation
+                .as_ref()
+                .and_then(|observation| observation.version_for(&base))
+                .is_some()
+            && reader.matches_live_version().await.unwrap_or(false);
         let mut bundle = match &page_id {
             Some(id) => convert_page_bound(&scoped, id, "portable".to_owned(), Some(evidence))?,
-            None => convert_dashboard_bound(&scoped, "portable".to_owned(), Some(evidence))?,
+            None => convert_dashboard_bound(
+                &scoped,
+                "portable".to_owned(),
+                Some(evidence),
+                verified_implicit_page_order,
+            )?,
         };
         append_converted_blueprints(&mut bundle, &scoped, page_id.as_deref(), &operations)?;
         apply_workcopy_name(&mut bundle, &file.name)?;
@@ -303,11 +317,30 @@ impl WorkcopyService {
             return Err(WorkcopyError::new("workcopy_revision_conflict"));
         }
         let root = self.store.root_path();
+        let mut converted = with_preview_evidence(
+            bundle,
+            file.base.preview_observation.as_ref(),
+            &base,
+            &scoped,
+            page_id.as_deref(),
+        );
+        if file.source.matches_publication_identity(reader) {
+            let labels = choices.iter().filter_map(|choice| {
+                let item = facts.items.get(&choice.itemid)?;
+                let host = facts.hosts.get(&item.hostid)?;
+                Some(((choice.role.as_str(), choice.slot.as_str()), host.name.as_str()))
+            }).collect();
+            converted.preview.label_graph_hosts(&converted.bundle, &labels);
+        }
         let saved_id = match file.kind {
-            DraftKind::Page => OfflinePageStore::new(root).save_converted(bundle)?.local_id,
+            DraftKind::Page => {
+                OfflinePageStore::new(root)
+                    .save_converted(converted)?
+                    .local_id
+            }
             DraftKind::Dashboard => {
                 OfflineDashboardStore::new(root)
-                    .save_converted(bundle)?
+                    .save_converted(converted)?
                     .local_id
             }
         };

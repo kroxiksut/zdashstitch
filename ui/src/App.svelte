@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
+  import { SvelteMap } from 'svelte/reactivity';
 
   import { loadHealth } from './lib/api';
   import { createHttpReplaceHostClient, type ReplaceHostClient } from './lib/bindings/client';
@@ -80,6 +81,7 @@
   let backendUnavailable = $state(false);
   let draftList = $state<DraftListResult | null>(null);
   let draftLoad = $state<{ localId: string; result: DraftLoadResult | null } | null>(null);
+  const savedDashboardRevisions = new SvelteMap<string, number>();
   /** Result of the last user command, announced politely (P1-00E §2 `success`). */
   let announcement = $state<{ text: LocalizedText; detail?: LocalizedText } | null>(null);
   let listRequest = 0;
@@ -131,6 +133,10 @@
     if (request === loadRequest) draftLoad = { localId, result };
   }
 
+  function dashboardPageSaved(localId: string, revision: number): void {
+    if (revision > (savedDashboardRevisions.get(localId) ?? 0)) savedDashboardRevisions.set(localId, revision);
+  }
+
   async function renameDraft(localId: string, name: string): Promise<DraftRenameResult> {
     const result = await drafts.rename(localId, name);
     if (result.status !== 'ready') return result;
@@ -146,9 +152,9 @@
   }
 
   /** A copy was created (P1-01E E6 → E7): announce it and open the new draft. */
-  function imported(outcome: ImportOutcome, draftName: string): void {
+  function imported(outcome: ImportOutcome, draftName: string, configureClone = false): void {
     draftList = null;
-    navigate(draftPath(outcome.local_id));
+    navigate(draftPath(outcome.local_id, configureClone ? 'bindings' : 'overview'));
     const detail: LocalizedText | undefined =
       outcome.item_metadata === 'partial'
         ? { id: 'copy.result.metadata_partial' }
@@ -336,12 +342,12 @@
   {#if namedLoad?.status === 'offline_dashboard' && draftLoad?.localId === route.localId}
     <main id="main-content" tabindex="-1">
       {#if route.pageId}
-        {#key `${route.localId}/${route.pageId}`}<OfflineDashboardPage {i18n} dashboardId={route.localId} pageId={route.pageId} clipboard={pageClipboard} onchanged={(dashboard) => { draftLoad = { localId: dashboard.local_id, result: { status: 'offline_dashboard', dashboard } }; }} />{/key}
+        {#key `${route.localId}/${route.pageId}`}<OfflineDashboardPage {i18n} dashboard={namedLoad.dashboard} pageId={route.pageId} clipboard={pageClipboard} onpagesaved={dashboardPageSaved} />{/key}
       {:else}<div class="screen">
         <a href="/drafts">{i18n.t('drafts.title')}</a>
         <p>{i18n.t('object.kind.dashboard')} · {i18n.t('object.origin.local')}</p>
         <RecoveryBanner {i18n} store={recovery} localId={route.localId} profileName={profileNameOf} draftName={draftNameOf} activeConnectionId={activeId} />
-        {#key route.localId}<OfflineDashboardBuilder {i18n} {recovery} initialDashboard={namedLoad.dashboard} active={connections.list?.active ?? null} profile={activeId ? connections.profile(activeId) : null} onpreviewlinked={previewLinkedDashboard} onchanged={(dashboard) => { draftLoad = { localId: dashboard.local_id, result: { status: 'offline_dashboard', dashboard } }; }} />{/key}
+        {#key route.localId}<OfflineDashboardBuilder {i18n} {recovery} initialDashboard={namedLoad.dashboard} minimumRevision={savedDashboardRevisions.get(route.localId) ?? 0} active={connections.list?.active ?? null} profile={activeId ? connections.profile(activeId) : null} onpreviewlinked={previewLinkedDashboard} onchanged={(dashboard) => { draftLoad = { localId: dashboard.local_id, result: { status: 'offline_dashboard', dashboard } }; }} />{/key}
       </div>{/if}
     </main>
   {:else if namedLoad?.status === 'offline_page' && draftLoad?.localId === route.localId}
@@ -368,6 +374,7 @@
     {publication}
     {recovery}
     onportablecreated={portableCreated}
+    onrename={renameDraft}
     profileName={profileNameOf}
     draftNames={knownDraftNames}
     activeConnectionId={activeId}

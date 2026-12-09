@@ -16,7 +16,9 @@ use crate::resolver::{
 };
 
 mod cardinality;
+mod kept_growth;
 mod lld;
+pub use kept_growth::AddedCloneSeries;
 mod patterns;
 mod revalidation;
 mod storage;
@@ -47,6 +49,7 @@ pub use target_area::{
     FrozenTargetSelection, TargetAreaCandidate, TargetAreaLookup, TargetAreaSearch,
     TargetSelectionError, search_target_groups, search_target_hosts,
 };
+pub(crate) use transform::extend_kept_growth;
 pub use transform::{
     CloneCardinalityTransform, CloneTransformError, complete_clone_series_colors, materialize_clone,
 };
@@ -142,6 +145,8 @@ pub struct ReferenceMapping {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SourceHostMapping {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added_series: Option<AddedCloneSeries>,
     pub role_id: SourceRoleId,
     pub source_host: HostDetails,
     pub decision: SourceHostDecision,
@@ -161,6 +166,16 @@ pub struct ExplicitKeptReference {
 }
 
 impl SourceHostMapping {
+    pub(crate) fn selected_slots(&self) -> &[TargetSlot] {
+        match &self.decision {
+            SourceHostDecision::TargetSlots(slots) => slots,
+            SourceHostDecision::KeepSource => self
+                .added_series
+                .as_ref()
+                .map_or(&[], |added| std::slice::from_ref(&added.slot)),
+        }
+    }
+
     /// Materialize the informational `kept_on_source` rows for an explicit
     /// host decision. Other decisions return no rows.
     #[must_use]
@@ -213,7 +228,11 @@ impl SourceHostMapping {
             }
         }
 
-        if !local_id(&self.role_id.0)
+        if self
+            .added_series
+            .as_ref()
+            .is_some_and(|added| !added.valid_for(self))
+            || !local_id(&self.role_id.0)
             || !zdashstitch_zabbix::is_zabbix_id(&self.source_host.hostid)
             || self.references.iter().any(|reference| {
                 reference.field.field_name.is_empty()

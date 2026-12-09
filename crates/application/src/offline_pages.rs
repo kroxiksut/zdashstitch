@@ -20,6 +20,7 @@ use zdashstitch_core::formats::{
 use zdashstitch_zabbix::{AdapterProfile, WidgetFieldType};
 
 use crate::compatibility::{is_svggraph_pattern_field, project_evaluation_profile};
+use crate::copied_graph_rows::{self, CopiedGraphRows, GraphDatasetRows};
 
 use crate::{
     catalog_library::CatalogLibrary,
@@ -80,6 +81,8 @@ pub enum WidgetChoice {
         layout: Option<Layout>,
         #[serde(default)]
         patterns: BTreeMap<String, String>,
+        #[serde(default)]
+        graph_rows: Option<Vec<GraphDatasetRows>>,
     },
 }
 
@@ -104,6 +107,8 @@ pub struct SeriesChoice {
 #[serde(deny_unknown_fields)]
 pub struct CreatePage {
     pub name: String,
+    #[serde(default)]
+    pub display_period: Option<u32>,
     #[serde(default)]
     pub evaluation_profile: Option<AdapterProfile>,
     pub catalogs: Vec<CatalogChoice>,
@@ -150,6 +155,8 @@ pub struct OfflinePage {
     #[serde(default)]
     pub embedded_catalogs: Vec<String>,
     pub bundle: TypedPortableBundle,
+    #[serde(skip)]
+    pub(crate) preview: crate::offline_preview::PreviewEvidence,
 }
 
 pub(crate) fn catalog_sources_valid(
@@ -217,6 +224,10 @@ pub struct OfflinePageView {
     pub recovery: RecoveryInfo,
     #[serde(skip_serializing_if = "ReusableInfo::is_empty")]
     pub reusable: ReusableInfo,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub static_appearances: BTreeMap<String, crate::workcopy::StaticWidgetAppearance>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub copied_graph_rows: BTreeMap<String, CopiedGraphRows>,
 }
 
 /// Local registry recognition only. Logical composition and the authorization
@@ -251,6 +262,13 @@ impl OfflinePage {
     pub fn view(self) -> Result<OfflinePageView, WorkcopyError> {
         let composition = logical_composition(&self.bundle.project)?;
         let widget_evaluation = evaluate_widgets(&self.bundle.project)?;
+        let ProjectRoot::Page(root) = &self.bundle.project.root else {
+            return Err(corrupt());
+        };
+        let static_appearances = self.preview.appearances(&self.local_id, root);
+        let copied_graph_rows = root.widgets.iter().filter_map(|widget| {
+            self.inspect_copied_graph(root, widget).map(|view| (widget.id().to_owned(), view))
+        }).collect();
         Ok(OfflinePageView {
             recovery: RecoveryInfo {
                 may_have_unsaved_changes: false,
@@ -260,7 +278,20 @@ impl OfflinePage {
             composition,
             widget_evaluation,
             reusable: ReusableInfo::default(),
+            static_appearances,
+            copied_graph_rows,
         })
+    }
+
+    fn inspect_copied_graph(&self, page: &Page, widget: &Widget) -> Option<CopiedGraphRows> {
+        let source_hosts = self.preview.observed_graph_hosts(&self.local_id, &page.id, widget);
+        copied_graph_rows::inspect(
+            widget,
+            &self.bundle.project.roles,
+            &self.bundle.catalogs,
+            source_hosts.is_some(),
+            source_hosts.unwrap_or_default(),
+        )
     }
 }
 
@@ -341,6 +372,12 @@ struct PageFile {
     removed_widgets: BTreeMap<String, RemovedWidgets>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     reusable: BTreeMap<String, PageReusableState>,
+    #[serde(
+        default,
+        skip_serializing,
+        deserialize_with = "crate::offline_preview::decode_preview_map"
+    )]
+    preview_evidence: crate::offline_preview::PreviewMap,
 }
 
 impl Default for PageFile {
@@ -350,6 +387,7 @@ impl Default for PageFile {
             pages: Vec::new(),
             removed_widgets: BTreeMap::new(),
             reusable: BTreeMap::new(),
+            preview_evidence: BTreeMap::new(),
         }
     }
 }
@@ -361,17 +399,22 @@ pub struct OfflinePageStore {
 impl OfflinePageStore {
     pub(crate) fn save_converted(
         &self,
-        bundle: TypedPortableBundle,
+        converted: crate::offline_preview::ConvertedDraft,
     ) -> Result<OfflinePage, WorkcopyError> {
-        if bundle.project.provenance != ProjectProvenance::ServerSnapshot {
+        if converted.bundle.project.provenance != ProjectProvenance::ServerSnapshot {
             return Err(WorkcopyError::new("portable_conversion_unsupported_data"));
         }
-        self.save_imported(bundle)
+        self.save_bundle(converted.bundle, converted.preview)
     }
 
-    pub fn save_imported(
+    pub fn save_imported(&self, bundle: TypedPortableBundle) -> Result<OfflinePage, WorkcopyError> {
+        self.save_bundle(bundle, Default::default())
+    }
+
+    fn save_bundle(
         &self,
         mut bundle: TypedPortableBundle,
+        preview: crate::offline_preview::PreviewEvidence,
     ) -> Result<OfflinePage, WorkcopyError> {
         let _pin_lock = crate::catalog_pin_lock::lock()?;
         let _lock = WRITE_LOCK
@@ -396,11 +439,18 @@ impl OfflinePageStore {
         if file.pages.iter().any(|page| page.local_id == id) {
             return Err(WorkcopyError::new("storage_write_failed"));
         }
-        bundle.project.project_id.clone_from(&id);
+        let source_owner = std::mem::replace(&mut bundle.project.project_id, id.clone());
         let ProjectRoot::Page(root) = &mut bundle.project.root else {
             return Err(WorkcopyError::new("portable_conversion_unsupported_data"));
         };
-        root.id.clone_from(&id);
+        let mut metadata = crate::offline_preview::PreviewEvidence::default();
+        if !preview.is_empty() {
+            let source = root.clone();
+            root.id.clone_from(&id);
+            metadata.copy_page(&preview, &source_owner, &source, &id, root);
+        } else {
+            root.id.clone_from(&id);
+        }
         bundle
             .validate()
             .map_err(|_| WorkcopyError::new("portable_conversion_unsupported_data"))?;
@@ -414,6 +464,7 @@ impl OfflinePageStore {
             catalog_versions: Vec::new(),
             embedded_catalogs,
             bundle,
+            preview: metadata,
         };
         file.pages.push(page.clone());
         self.write(&file)?;
@@ -425,6 +476,8 @@ impl OfflinePageStore {
         mut bundle: TypedPortableBundle,
         catalog_versions: Vec<CatalogChoice>,
         embedded_catalogs: Vec<String>,
+        preview: crate::offline_preview::PreviewEvidence,
+        source_owner: &str,
     ) -> Result<OfflinePage, WorkcopyError> {
         let _pin_lock = crate::catalog_pin_lock::lock()?;
         let _lock = WRITE_LOCK
@@ -476,6 +529,7 @@ impl OfflinePageStore {
         let ProjectRoot::Page(page_root) = &mut bundle.project.root else {
             return Err(corrupt());
         };
+        let source = (!preview.is_empty()).then(|| page_root.clone());
         page_root.id.clone_from(&id);
         for widget in &mut page_root.widgets {
             let new_id = new_widget_id()?;
@@ -484,6 +538,10 @@ impl OfflinePageStore {
                 | Widget::ItemValue { id, .. }
                 | Widget::Zabbix { id, .. } => *id = new_id,
             }
+        }
+        let mut metadata = crate::offline_preview::PreviewEvidence::default();
+        if let Some(source) = source {
+            metadata.copy_page(&preview, source_owner, &source, &id, page_root);
         }
         bundle.validate().map_err(|_| corrupt())?;
         let now = now_ms();
@@ -495,6 +553,7 @@ impl OfflinePageStore {
             catalog_versions,
             embedded_catalogs,
             bundle,
+            preview: metadata,
         };
         file.pages.push(page.clone());
         self.write(&file)?;
@@ -513,12 +572,16 @@ impl OfflinePageStore {
         let Some(raw) = read_bounded(&dir, FILE, MAX_BYTES)? else {
             return Ok(PageFile::default());
         };
-        let file: PageFile = serde_json::from_slice(&raw).map_err(|_| corrupt())?;
+        let mut file: PageFile = serde_json::from_slice(&raw).map_err(|_| corrupt())?;
         if file.format != "zdashstitch.offline-pages/v0" || file.pages.len() > MAX_PAGES {
             return Err(corrupt());
         }
         let mut ids = BTreeSet::new();
-        for page in &file.pages {
+        for page in &mut file.pages {
+            page.preview = file
+                .preview_evidence
+                .remove(&page.local_id)
+                .unwrap_or_default();
             let version_ids: BTreeSet<_> = page
                 .catalog_versions
                 .iter()
@@ -686,6 +749,7 @@ impl OfflinePageStore {
             catalog_versions,
             embedded_catalogs: Vec::new(),
             bundle,
+            preview: Default::default(),
         };
         file.pages.push(page.clone());
         self.write(&file)?;
@@ -723,6 +787,12 @@ impl OfflinePageStore {
         if !removed.is_empty() {
             file.removed_widgets.insert(local_id.to_owned(), removed);
         }
+        if let (ProjectRoot::Page(previous), ProjectRoot::Page(next)) =
+            (&page.bundle.project.root, &bundle.project.root)
+        {
+            page.preview.retain_graph_edits(local_id, previous, next);
+        }
+        page.preview.retain_current(&bundle, local_id);
         page.bundle = bundle;
         if let Some(state) = file.reusable.get_mut(local_id)
             && let ProjectRoot::Page(data) = &page.bundle.project.root
@@ -786,6 +856,7 @@ impl OfflinePageStore {
             &asset,
             &preview,
         );
+        page.preview.retain_current(&next, local_id);
         page.bundle = next;
         let mut view = page.clone().view()?;
         view.reusable = state.info(page.revision);
@@ -839,7 +910,16 @@ impl OfflinePageStore {
     }
 
     fn write(&self, file: &PageFile) -> Result<(), WorkcopyError> {
-        let raw = serde_json::to_vec(file).map_err(|_| corrupt())?;
+        let raw = serde_json::to_vec(&crate::offline_preview::WithPreviews {
+            file,
+            preview_evidence: file
+                .pages
+                .iter()
+                .filter(|page| !page.preview.is_empty())
+                .map(|page| (page.local_id.as_str(), &page.preview))
+                .collect(),
+        })
+        .map_err(|_| corrupt())?;
         if raw.len() > MAX_BYTES {
             return Err(WorkcopyError::new("storage_limit_reached"));
         }
@@ -1119,12 +1199,39 @@ fn compose_with_removed(
                 }
             }
             WidgetChoice::Preserved {
-                layout, patterns, ..
+                layout, patterns, graph_rows, ..
             } => {
                 let Some(widget @ Widget::Zabbix { .. }) = previous else {
                     return Err(invalid());
                 };
                 let mut retained = widget.clone();
+                if let Some(patch) = graph_rows {
+                    let existing = existing.ok_or_else(invalid)?;
+                    let ProjectRoot::Page(page) = &existing.bundle.project.root else {
+                        return Err(corrupt());
+                    };
+                    let blocked = |reason| {
+                        WorkcopyError::new("offline_copied_graph_rows_blocked").with("reason", reason)
+                    };
+                    if !patterns.is_empty() {
+                        return Err(blocked("patterns"));
+                    }
+                    match existing.inspect_copied_graph(page, widget) {
+                        Some(CopiedGraphRows::Editable { datasets, .. }) => {
+                            copied_graph_rows::apply(&mut retained, &datasets, patch, &request.roles, &catalogs)?;
+                        }
+                        Some(CopiedGraphRows::Blocked { reason: "version" })
+                            if matches!(copied_graph_rows::inspect(
+                                widget, &existing.bundle.project.roles, &existing.bundle.catalogs, true, &[],
+                            ), Some(CopiedGraphRows::Editable { datasets, .. }) if datasets == patch) =>
+                        {
+                            // An editor can restore an unchanged archived widget whose local
+                            // preview provenance was removed along with the active widget.
+                        }
+                        Some(CopiedGraphRows::Blocked { reason }) => return Err(blocked(reason)),
+                        None => return Err(blocked("unknown")),
+                    }
+                }
                 if !patterns.is_empty() {
                     let old_roles = &existing.ok_or_else(invalid)?.bundle.project.roles;
                     edit_graph_patterns(&mut retained, patterns, old_roles, &request.roles)?;
@@ -1155,6 +1262,7 @@ fn compose_with_removed(
         root: ProjectRoot::Page(Page {
             id,
             name: request.name,
+            display_period: request.display_period,
             widgets,
         }),
     };
@@ -1168,6 +1276,13 @@ fn compose_with_removed(
             return Err(corrupt());
         };
         new_root.id.clone_from(&old_root.id);
+        new_root.display_period = new_root.display_period.or(old_root.display_period);
+        project.format = existing.bundle.project.format;
+    }
+    if let ProjectRoot::Page(root) = &project.root
+        && root.display_period.is_some()
+    {
+        project.format = TypedProjectFormat::V4;
     }
     validate_typed_project(&project, &catalogs).map_err(|_| invalid())?;
     Ok(TypedPortableBundle { project, catalogs })
@@ -1399,6 +1514,7 @@ mod tests {
             .save(imported)
             .unwrap_or_else(|error| panic!("{error}"));
         let request = CreatePage {
+            display_period: None,
             name: "ClickHouse and OS".to_owned(),
             evaluation_profile: None,
             catalogs: ids
@@ -1453,6 +1569,7 @@ mod tests {
         assert_eq!(reopened, Some(created));
 
         let rejected = store.create(CreatePage {
+            display_period: None,
             name: "Unsafe graph".to_owned(),
             evaluation_profile: None,
             catalogs: vec![CatalogChoice {
@@ -1525,6 +1642,7 @@ mod tests {
             .collect();
         let metric = &imported[0].catalog.metrics[0];
         let request = CreatePage {
+            display_period: None,
             name: "Local fixture".to_owned(),
             evaluation_profile: None,
             catalogs,
@@ -1857,6 +1975,7 @@ mod tests {
             panic!("page");
         };
         CreatePage {
+            display_period: root.display_period,
             name: root.name.clone(),
             evaluation_profile: None,
             catalogs: page.catalog_versions.clone(),
@@ -1908,6 +2027,7 @@ mod tests {
                         widget_id: id.clone(),
                         layout: Some(layout.clone()),
                         patterns: BTreeMap::new(),
+                        graph_rows: None,
                     },
                 })
                 .collect(),

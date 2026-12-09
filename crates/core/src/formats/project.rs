@@ -22,6 +22,31 @@ pub enum TypedProjectFormat {
     V2,
     #[serde(rename = "zdashstitch.project/v3")]
     V3,
+    #[serde(rename = "zdashstitch.project/v4")]
+    V4,
+}
+
+impl TypedProjectFormat {
+    /// Select the oldest format that can represent a newly composed root.
+    #[must_use]
+    pub fn for_dashboard(rotation: Option<DashboardRotation>, pages: &[Page]) -> Self {
+        if pages.iter().any(|page| page.display_period.is_some()) {
+            Self::V4
+        } else if rotation.is_some() {
+            Self::V3
+        } else {
+            Self::V2
+        }
+    }
+
+    #[must_use]
+    pub const fn for_page(page: &Page) -> Self {
+        if page.display_period.is_some() {
+            Self::V4
+        } else {
+            Self::V2
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -209,7 +234,35 @@ pub enum DashboardKind {
 pub struct Page {
     pub id: String,
     pub name: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_page_period"
+    )]
+    pub display_period: Option<u32>,
     pub widgets: Vec<Widget>,
+}
+
+impl Page {
+    #[must_use]
+    pub const fn valid_display_period(seconds: u32) -> bool {
+        seconds == 0 || DashboardRotation::valid_period(seconds)
+    }
+
+    fn validate_period(&self, allowed: bool) -> Result<()> {
+        ensure(
+            self.display_period
+                .is_none_or(|period| allowed && Self::valid_display_period(period)),
+            "page_display_period",
+            "page display period must be a supported interval in project/v4",
+        )
+    }
+}
+
+fn deserialize_page_period<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<u32>, D::Error> {
+    u32::deserialize(deserializer).map(Some)
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -411,6 +464,9 @@ impl Validate for PortableProject {
                 "project/v1 cannot carry dashboard rotation",
             )?;
             dashboard.validate_with_page_limit(PROJECT_V1_MAX_PAGES)?;
+            for page in &dashboard.pages {
+                page.validate_period(false)?;
+            }
             ensure(
                 dashboard.pages.iter().all(|page| {
                     page.widgets
@@ -430,10 +486,12 @@ impl Validate for TypedProject {
         ensure_slug(&self.project_id, "project_id")?;
         self.declared_compatibility.validate()?;
         validate_catalogs_and_roles(&self.catalogs, &self.roles, true)?;
+        let allow_page_period = self.format == TypedProjectFormat::V4;
         match (self.kind, &self.root) {
             (ProjectKind::Dashboard, ProjectRoot::Dashboard(dashboard)) => {
                 ensure(
-                    dashboard.rotation.is_some() == (self.format == TypedProjectFormat::V3),
+                    allow_page_period
+                        || dashboard.rotation.is_some() == (self.format == TypedProjectFormat::V3),
                     "dashboard_rotation",
                     "dashboard rotation is required in project/v3 and forbidden in project/v2",
                 )?;
@@ -444,9 +502,15 @@ impl Validate for TypedProject {
                         "invalid dashboard display period",
                     )?;
                 }
-                dashboard.validate_with_page_limit(PROJECT_V2_MAX_PAGES)?
+                dashboard.validate_with_page_limit(PROJECT_V2_MAX_PAGES)?;
+                for page in &dashboard.pages {
+                    page.validate_period(allow_page_period)?;
+                }
             }
-            (ProjectKind::Page, ProjectRoot::Page(page)) => page.validate()?,
+            (ProjectKind::Page, ProjectRoot::Page(page)) => {
+                page.validate()?;
+                page.validate_period(allow_page_period)?;
+            }
             _ => {
                 return Err(FormatError::validation(
                     "project_kind_root",

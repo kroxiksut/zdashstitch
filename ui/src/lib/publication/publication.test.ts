@@ -7,10 +7,13 @@ import PublicationSection from '../bindings/PublicationSection.svelte';
 import { ReplaceHostStore } from '../bindings/store.svelte';
 import { resolveText } from '../components';
 import { catalogs, createI18n, type MessageId } from '../i18n';
-import type { PortablePageWidget } from '../library/client';
-import { createHttpPublicationClient, createMemoryPublicationClient, publicationFailure } from './client';
+import type { OfflineDashboard, PortablePageWidget } from '../library/client';
+import { createHttpPublicationClient, createMemoryPublicationClient, publicationFailure, type PortableDeploymentLink, type PortableLinkStatus } from './client';
 import { EVIDENCE_CODES, JOURNAL_STATES, PUBLICATION_ERROR_CODES, evidenceText, intentText, publicationCodeText, resultBody, STATE_LABEL } from './messages';
-import { portableAppendWidget, supportsPortableAppendSelection, zabbixDashboardUrl, type JournalEntry, type JournalList } from './model';
+import { canCheckPublishedRoleGrowth, canCheckRepeatedGraphTitle, canPrepareWithHistory, deploymentSlotStatus, portableAppendWidget, supportsPortableAppendSelection, usesPrivateCopiedGraphPairCreate, usesPrivateMixedCreate, zabbixDashboardUrl, type JournalEntry, type JournalList } from './model';
+import PortableLinkedActions from './PortableLinkedActions.svelte';
+import PortableLinkedStatus from './PortableLinkedStatus.svelte';
+import PublicationBlocker from './PublicationBlocker.svelte';
 import RecoveryBanner from './RecoveryBanner.svelte';
 import { PublicationStore, RecoveryStore } from './store.svelte';
 import WriteStep from './WriteStep.svelte';
@@ -18,6 +21,193 @@ import WriteStep from './WriteStep.svelte';
 // Fixtures are the synthetic DEMO data; no real infrastructure.
 const i18n = createI18n('ru');
 const en = createI18n('en');
+
+it('shows private-only access for supported pages with copied graphs and direct cards', () => {
+  const common = { type: 'zabbix', registry_state: 'known', name: '', layout: { mode: 'fixed', x: 0, y: 0, w: 12, h: 4 } } as const;
+  const graphs = [0, 1].map(id => ({ ...common, id: `graph-${id}`, widget_type: 'svggraph', fields: [] }));
+  const cards = [0, 1, 2, 3, 4].map(id => ({ ...common, id: `card-${id}`, widget_type: 'item', fields: [
+    { name: 'itemid.0', field_type: 4, registry_state: 'known', value: { kind: 'metric' } }
+  ] }));
+  const view = (...pages: PortablePageWidget[][]) => usesPrivateCopiedGraphPairCreate({
+    local_id: 'db-copy', revision: 1, bundle: { catalogs: {}, project: { kind: 'dashboard', catalogs: [], roles: {},
+      root: { id: 'db-copy', name: '', pages: pages.map((widgets, id) => ({ id: `page-${id}`, name: '', widgets })) } } }
+  });
+  for (const count of [0, 1, 2, 3, 4]) expect(view([...cards.slice(0, count), ...graphs])).toBe(true);
+  expect(view([...graphs, ...cards])).toBe(false);
+  expect(view([graphs[0], ...cards.slice(0, 2)])).toBe(false);
+  const linked = { ...cards[0], fields: [{ ...cards[0].fields[0], value: { kind: 'widget_reference' } }] };
+  expect(view([...graphs, linked, cards[1]])).toBe(false);
+  const main = [...graphs, ...cards.slice(0, 3)];
+  expect(view(main, [cards[4]])).toBe(true);
+  expect(view([{ ...graphs[0], id: 'graph-single' }], main)).toBe(true);
+  expect(view(main, [linked])).toBe(false);
+  expect(view(main, [cards[3], cards[4]])).toBe(false);
+  expect(view([...graphs, cards[0]], [cards[4]])).toBe(false);
+  expect(view(main, [cards[3]], [cards[4]])).toBe(false);
+  const graphPage = [{ ...graphs[0], id: 'graph-single' }];
+  const cardPage = [cards[3], cards[4]];
+  expect(view(main, graphPage, cardPage)).toBe(true);
+  expect(view(cardPage, main, graphPage)).toBe(true);
+  expect(view(graphPage, cardPage, main)).toBe(true);
+  expect(view(graphPage, [cards[3], linked], main)).toBe(false);
+  expect(view(cardPage, main, [cards[4]])).toBe(false);
+  expect(view(main, graphPage, [...cardPage, cards[0]])).toBe(false);
+  const analogue = { ...common, id: 'clock-analogue', widget_type: 'clock', fields: [] };
+  const digital = { ...analogue, id: 'clock-digital', fields: [
+    { name: 'clock_type', field_type: 0, registry_state: 'known', value: { kind: 'integer', value: 1 } }
+  ] };
+  const clockMain = [analogue, graphs[0], cards[0]];
+  expect(view(clockMain, [digital])).toBe(true);
+  expect(view([digital], [...clockMain].reverse())).toBe(true);
+  expect(view(clockMain, [{ ...digital, fields: [...digital.fields, ...digital.fields] }])).toBe(false);
+  expect(view(clockMain, [cards[1]])).toBe(false);
+});
+
+describe('linked dashboard actions', () => {
+  const dashboardid = '42';
+  const singleSlot = { dashboardid, pages: [{ widgets: [{ slot_id: 'node-a' }] }] };
+  const severalSlots = { dashboardid, pages: [{ widgets: [{}] }, { widgets: [{ slot_id: 'node-a' }, { slot_id: 'node-b' }] }] };
+  const ordinary = { dashboardid, pages: [{ widgets: [{}, { slot_id: null }] }] };
+
+  it('distinguishes a repeated slot from an ordinary or unavailable widget mapping', () => {
+    expect(deploymentSlotStatus(singleSlot)).toBe('repeated');
+    expect(deploymentSlotStatus(severalSlots)).toBe('repeated');
+    expect(deploymentSlotStatus(ordinary)).toBe('without_repeat_slots');
+    for (const partial of [
+      { dashboardid }, { dashboardid, pages: [] }, { dashboardid, pages: [{}] },
+      { dashboardid, pages: [{ widgets: [{ slot_id: ' ' }] }] }
+    ]) expect(deploymentSlotStatus(partial)).toBe('unknown');
+  });
+
+  it('offers growth for multiple linked graphs and card groups with a shared trailing slot', () => {
+    const hosts = { role: 'targets', selection: 'all' } as const;
+    const metric = { catalog: 'db', metric: 'cpu' };
+    const graph: PortablePageWidget = {
+      type: 'graph', id: 'graph', title: 'Graph', expansion: 'series_per_host',
+      layout: { mode: 'fixed', x: 0, y: 0, w: 18, h: 4 }, series: [{ hosts, metric }]
+    };
+    const card: PortablePageWidget = {
+      type: 'item_value', id: 'cards', title: 'Cards', expansion: 'widget_per_host',
+      layout: { mode: 'auto', w: 12, h: 4 }, hosts, metric
+    };
+    const first = { id: 'first', name: 'First', widgets: [graph, card] };
+    const second = { id: 'second', name: 'Second', widgets: [graph, card] };
+    const draft: OfflineDashboard = { local_id: 'db-fixture', revision: 3, bundle: { catalogs: {}, project: {
+      kind: 'dashboard', catalogs: [], root: { id: 'db-fixture', name: 'Dashboard', pages: [first, second] },
+      roles: { targets: { cardinality: 'many', slots: ['a', 'b', 'c'] } }
+    } } };
+    const pages = [first, second].map(({ id }) => ({
+      logical_id: id, widgets: [
+        { logical_id: graph.id },
+        { logical_id: card.id, slot_id: 'a' },
+        { logical_id: card.id, slot_id: 'b' }
+      ]
+    }));
+    const link = { dashboard_name: 'Dashboard', target_server_version: '8.0.0', source_revision: 2,
+      dashboard: { dashboardid, pages } } as PortableDeploymentLink;
+    expect(canCheckPublishedRoleGrowth(draft, link)).toBe(true);
+    expect(canCheckRepeatedGraphTitle(draft, link)).toBe(false);
+    pages[1].widgets.reverse();
+    expect(canCheckPublishedRoleGrowth(draft, link)).toBe(false);
+    const project = draft.bundle.project;
+    if (project.kind !== 'dashboard') throw new Error('dashboard fixture');
+    project.roles.targets.slots = ['a', 'b'];
+    expect(usesPrivateMixedCreate(draft)).toBe(true);
+    expect(canCheckRepeatedGraphTitle(draft, link)).toBe(false);
+  });
+
+  it.each(['en', 'ru'] as const)('uses the recorded slots to choose linked actions in %s', (locale) => {
+    const text = createI18n(locale);
+    const url = zabbixDashboardUrl(`https:${'/'.repeat(2)}zabbix.example.invalid/`, dashboardid);
+    const view = (dashboard: typeof ordinary | typeof singleSlot | { dashboardid: string }, targetUrl = url, canCheckGraphTitle = false, canCheckRoleGrowth = false) =>
+      render(PortableLinkedActions, { props: {
+        i18n: text, slotStatus: deploymentSlotStatus(dashboard), url: targetUrl, canUpdate: true, canEditAccess: true,
+        canCheckGraphTitle, canCheckRoleGrowth, disabled: false, onupdate: () => {}, oneditaccess: () => {}
+      } }).body;
+    for (const repeated of [singleSlot, severalSlots]) {
+      const body = view(repeated);
+      expect(body).toContain(text.t('publication.portable.repeated_link_read_only'));
+      expect(body).toContain(text.t('publication.action.open_in_zabbix'));
+      expect(body).toContain('dashboardid=42');
+      expect(body).toContain('rel="noopener noreferrer"');
+      expect(body).not.toContain(text.t('publication.portable.update_created'));
+      expect(body).not.toContain(text.t('publication.portable.check_repeated_graph_title'));
+      expect(body).not.toContain(text.t('publication.access.edit'));
+    }
+    const needsConnection = view(singleSlot, null);
+    expect(needsConnection).toContain(text.t('publication.portable.repeated_link_address_unavailable'));
+    expect(needsConnection).toContain('href="/connections"');
+    expect(needsConnection).not.toContain(text.t('publication.action.open_in_zabbix'));
+    const normal = view(ordinary);
+    const unavailable = view({ dashboardid });
+    for (const body of [normal, unavailable]) {
+      expect(body).toContain(text.t('publication.portable.update_created'));
+      expect(body).toContain(text.t('publication.access.edit'));
+      expect(body).not.toContain(text.t('publication.portable.repeated_link_read_only'));
+    }
+    expect(unavailable).toContain(text.t('publication.portable.link_mapping_unavailable'));
+    const firstGraphTitle = view(severalSlots, url, true);
+    expect(firstGraphTitle).toContain(text.t('publication.portable.check_repeated_graph_title'));
+    expect(firstGraphTitle).toContain(text.t('publication.portable.repeated_graph_title_conditions'));
+    expect(firstGraphTitle).toContain(text.t('publication.action.open_in_zabbix'));
+    expect(firstGraphTitle).not.toContain(text.t('publication.portable.update_created'));
+    expect(firstGraphTitle).not.toContain(text.t('publication.access.edit'));
+    expect(resolveText(text, publicationCodeText(text, {
+      code: 'write_contract_unverified', params: { contract: 'update_portable_mixed_repeated_graph_title_8_0_0' }
+    }))).toBe(text.t('publication.portable.repeated_graph_title_unverified'));
+    const growth = view(severalSlots, url, false, true);
+    expect(growth).toContain(text.t('publication.portable.check_repeated_growth'));
+    expect(growth).toContain(text.t('publication.portable.repeated_growth_conditions'));
+    expect(growth).not.toContain(text.t('publication.access.edit'));
+    expect(resolveText(text, publicationCodeText(text, {
+      code: 'write_contract_unverified', params: { contract: 'expand_portable_graph_and_repeated_items_8_0_0' }
+    }))).toBe(text.t('publication.portable.repeated_growth_unverified'));
+    expect(resolveText(text, publicationCodeText(text, {
+      code: 'portable_shared_mixed_growth_missing_baseline', params: {}
+    }))).toBe(text.t('publication.portable.shared_mixed_growth_missing_baseline'));
+  });
+});
+
+describe('linked dashboard observations', () => {
+  it.each(['en', 'ru'] as const)('reports server status separately from revision history in %s', (locale) => {
+    const text = createI18n(locale);
+    const link = { project_id: 'db-current', root_id: 'root-current', source_revision: 3 };
+    const view = (status: PortableLinkStatus | undefined, revision: number, entry: Partial<typeof link> = link) =>
+      render(PortableLinkedStatus, { props: {
+        i18n: text, status, draftId: 'db-current', rootId: 'root-current', revision, link: entry
+      } }).body;
+    const note = text.t('publication.portable.later_local_revision', { local: 4, published: 3 });
+    const current = text.t('publication.portable.current');
+    const changed = text.t('publication.portable.changed');
+    expect(current).toContain(locale === 'ru' ? 'опубликованным снимком' : 'published snapshot');
+    expect(current).toContain(locale === 'ru' ? 'только настройки панели' : 'only the dashboard configuration');
+    expect(view('current', 4)).toContain(current);
+    expect(view('current', 4)).toContain(note);
+    expect(view('changed', 4)).toContain(changed);
+    expect(view('changed', 4)).toContain(note);
+    expect(view('changed', 4)).not.toContain(current);
+    expect(view(undefined, 4)).toContain(note);
+    expect(view(undefined, 4)).not.toContain(current);
+    expect(view('other_server', 4)).toContain(text.t('publication.portable.other_server'));
+    expect(view('missing_or_denied', 4)).toContain(text.t('publication.portable.missing'));
+
+    for (const revision of [2, 3, 0, Number.NaN]) {
+      const body = view('current', revision);
+      expect(body).toContain(current);
+      expect(body).not.toContain('<p>');
+    }
+    for (const entry of [
+      { ...link, project_id: 'db-other' }, { ...link, root_id: 'root-other' },
+      { project_id: link.project_id, root_id: link.root_id },
+      { source_revision: 3 }, { ...link, source_revision: 0 },
+      { ...link, source_revision: 2.5 }, {}
+    ]) {
+      const body = view('current', 4, entry);
+      expect(body).toContain(current);
+      expect(body).not.toContain('<p>');
+    }
+  });
+});
 
 it('offers the verified standalone cards and the Graph with three cards for append review', () => {
   const layout = { mode: 'fixed', x: 0, y: 0, w: 12, h: 4 } as const;
@@ -64,6 +254,13 @@ async function stores(localId = 'demo-synthetic-01') {
 }
 
 describe('publication codes → message IDs', () => {
+  it('only prepares changes after links and recovery history have loaded successfully', () => {
+    expect(canPrepareWithHistory(true, true, false, false)).toBe(true);
+    expect(canPrepareWithHistory(false, true, false, false)).toBe(false);
+    expect(canPrepareWithHistory(true, false, false, false)).toBe(false);
+    expect(canPrepareWithHistory(true, true, true, false)).toBe(false);
+    expect(canPrepareWithHistory(true, true, false, true)).toBe(false);
+  });
   it('names every journal state, evidence and error in EN and RU', () => {
     for (const state of JOURNAL_STATES) {
       const id = STATE_LABEL[state].id as MessageId;
@@ -80,6 +277,78 @@ describe('publication codes → message IDs', () => {
       const text = publicationCodeText(i18n, { code, params: { reason: 'source_changed', operation_id: 'zds-1' } });
       expect(text.id, code).not.toBe('errors.publication.code');
       expect(resolveText(i18n, text), code).not.toMatch(/\{[a-z_]+\}/);
+    }
+  });
+
+  it('explains how to resolve missing source bindings in both languages', () => {
+    for (const locale of ['en', 'ru'] as const) {
+      const localized = createI18n(locale);
+      const result = publicationCodeText(localized, { code: 'portable_lld_binding_missing', params: {} });
+      expect(result.id).toBe('publication.portable.binding_missing');
+      expect(resolveText(localized, result)).not.toContain('portable_lld_binding_missing');
+      const withAddress = publicationCodeText(localized, {
+        code: 'portable_lld_binding_missing',
+        params: { page_number: '3', widget_number: '2', field_number: '1' }
+      });
+      expect(withAddress).toEqual({ id: 'publication.portable.binding_missing_at', params: { page: 3, widget: 2, field: 1 } });
+      expect(resolveText(localized, withAddress).toLowerCase()).toContain(localized.t('portable_lld.source_address', { page: 3, widget: 2, field: 1 }).toLowerCase());
+    }
+  });
+
+  it('explains changed, incomplete and unverifiable source checks', () => {
+    const cases = {
+      portable_lld_review_changed: 'publication.portable.binding_changed',
+      portable_lld_review_invalid: 'publication.portable.binding_check_failed',
+      portable_lld_identity_unavailable: 'publication.portable.binding_identity_unavailable',
+      portable_lld_inventory_truncated: 'publication.portable.binding_inventory_truncated'
+    } as const;
+    for (const locale of ['en', 'ru'] as const) {
+      const localized = createI18n(locale);
+      for (const [code, id] of Object.entries(cases)) {
+        const result = publicationCodeText(localized, { code, params: {} });
+        expect(result.id).toBe(id);
+        expect(resolveText(localized, result)).not.toContain(code);
+      }
+    }
+  });
+
+  it('identifies the unverified copied widget and explains the supported Clock settings', () => {
+    for (const [locale, expected] of [[en, 'Page 2, widget 1'], [i18n, 'Страница 2, виджет 1']] as const) {
+      const localized = publicationCodeText(locale, { code: 'portable_copied_widget_unverified',
+        params: { page_number: '2', widget_number: '1', reason: 'clock' } });
+      expect(localized.id).toBe('publication.portable.copied_widget_unverified');
+      const message = resolveText(locale, localized);
+      expect(message).toContain(expected);
+      expect(message).toMatch(/analogue|аналоговые/u);
+    }
+  });
+
+  it('shows the next step and preserves the exact refusal in details', () => {
+    const cases = [
+      { code: 'write_mode_required', params: {}, section: 'connection', path: '/connections' },
+      { code: 'portable_lld_binding_missing', params: {}, section: 'bindings', path: '#sources' },
+      { code: 'offline_copied_graph_rows_blocked', params: { reason: 'lld' }, section: 'composition', path: '#editor' },
+      { code: 'portable_copied_widget_unverified', params: { page_number: '2', widget_number: '1', reason: 'clock' }, section: 'composition', path: '#editor' },
+      { code: 'plan_invalidated', params: { reason: 'target_changed' }, section: 'refresh', path: undefined },
+      { code: 'portable_materialization_unsupported', params: {}, section: 'composition', path: '#editor' }
+    ] as const;
+    for (const locale of [i18n, en]) {
+      for (const { code, params, section, path } of cases) {
+        const failure = { code, params };
+        const body = render(PublicationBlocker, { props: { i18n: locale, failure, bindingsPath: '#sources', editorPath: '#editor' } }).body;
+        const heading = locale.t(`publication.blocker.${section}`);
+        expect(body).toContain(heading);
+        expect(body).toContain('<details>');
+        expect(body.indexOf(heading)).toBeLessThan(body.indexOf('<details>'));
+        const detail = resolveText(locale, publicationCodeText(locale, failure));
+        expect(body.indexOf(detail)).toBeGreaterThan(body.indexOf('<details>'));
+        if (path) expect(body).toContain(`href="${path}"`);
+        else expect(body).not.toContain('href=');
+      }
+      const body = render(PublicationBlocker, { props: { i18n: locale,
+        failure: { code: 'target_blocked', params: { operation_id: 'test-operation' } }, bindingsPath: '#sources', editorPath: '#editor' } }).body;
+      expect(body).toContain('test-operation');
+      expect(body).not.toContain('href=');
     }
   });
 
@@ -115,6 +384,18 @@ describe('publication codes → message IDs', () => {
 });
 
 describe('HTTP client', () => {
+  it('keeps already returned physical slot mappings on linked dashboards', async () => {
+    const dashboard = { dashboardid: '42', pages: [{ widgets: [{ logical_id: 'card', widgetid: '63', slot_id: 'node-a' }] }] };
+    const link = { deployment_id: 'zds-linked', project_id: 'db-test', root_id: 'db-test', source_revision: 3, dashboard };
+    const fetcher: typeof fetch = async (input) => {
+      expect(String(input)).toBe('/api/drafts/db-test/deployments');
+      return Response.json({ deployments: [link], recovery: [] });
+    };
+    const links = await createHttpPublicationClient(fetcher).deployments('db-test');
+    expect(links.deployments[0]).toEqual(link);
+    expect(deploymentSlotStatus(links.deployments[0].dashboard)).toBe('repeated');
+  });
+
   it('passes the opaque history cursor and preserves completed operation summaries', async () => {
     const paths: string[] = [];
     const fetcher = (async (input: RequestInfo | URL) => {

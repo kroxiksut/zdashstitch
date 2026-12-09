@@ -147,6 +147,7 @@ fn setup(raw: Value) -> Setup {
                 source_checked_at_ms: 2,
                 page_count: 3,
                 widget_count: 5,
+                preview_observation: None,
             },
             operations: Vec::new(),
             created_dashboards: Vec::new(),

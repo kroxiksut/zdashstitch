@@ -225,7 +225,7 @@
     "placeholders": {}
   },
   "reusable.blueprint_action": {
-    "message": "Вставить заготовку",
+    "message": "Добавить виджет из библиотеки",
     "placeholders": {}
   },
   "reusable.request_save": {
@@ -326,6 +326,17 @@
       "count": "number"
     }
   },
+  "reusable.blueprint_placement_title": { "message": "Расположение на странице", "placeholders": {} },
+  "reusable.blueprint_position_settings": { "message": "Уточнить положение", "placeholders": {} },
+  "reusable.blueprint_preview_sources": { "message": "Выбранные источники", "placeholders": {} },
+  "reusable.blueprint_preview_hosts": { "message": "Узлы сети: {names}", "placeholders": { "names": "text" } },
+  "reusable.blueprint_preview_metrics": { "message": "Метрики: {names}", "placeholders": { "names": "text" } },
+  "reusable.blueprint_preview_sources_help": { "message": "Это выбранные источники виджета. Перед публикацией они проверяются повторно.", "placeholders": {} },
+  "reusable.blueprint_suggested_place": { "message": "Место предложено по открытой странице. Его можно изменить; перед вставкой сервер проверит размещение.", "placeholders": {} },
+  "reusable.blueprint_no_suggested_place": { "message": "Не удалось предложить свободное место. Выберите координаты или освободите место на странице.", "placeholders": {} },
+  "reusable.blueprint_placement_help": { "message": "Выделен проверенный вариант размещения. Остальные виджеты показаны по открытому черновику; их вид и значения на сервере могут отличаться.", "placeholders": {} },
+  "reusable.blueprint_placement_new": { "message": "Выбранный виджет", "placeholders": {} },
+  "reusable.blueprint_placement_unavailable": { "message": "Не удалось показать расположение. Проверьте координаты виджета и заново откройте черновик.", "placeholders": {} },
   "reusable.insert_ready": {
     "message": "Виджет готов к вставке.",
     "placeholders": {}

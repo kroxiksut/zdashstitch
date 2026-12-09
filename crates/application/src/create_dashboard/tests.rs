@@ -1010,6 +1010,7 @@ async fn pinned_clone_fixture(create_reply: CreateReply) -> (Mock, crate::SavedC
                 server_version: "7.4.16".to_owned(),
                 local_fingerprint: Some(base.fingerprint().to_owned()),
                 mappings: vec![SourceHostMapping {
+                    added_series: None,
                     role_id: SourceRoleId("source".to_owned()),
                     source_host: host("11"),
                     decision: SourceHostDecision::TargetSlots(vec![TargetSlot {

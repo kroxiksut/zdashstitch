@@ -21,6 +21,7 @@ struct Observer {
     composite: bool,
     composite_pages: usize,
     geometry: bool,
+    page_period: u32,
     title: String,
     sends: AtomicUsize,
     hide_reads: AtomicBool,
@@ -96,6 +97,10 @@ async fn forward(
             "verified"
         };
         let widget = &params["pages"][0]["widgets"][0];
+        assert_eq!(
+            params["pages"][0]["display_period"],
+            observer.page_period.to_string()
+        );
         assert!(
             (current < 2 || composite) && params["name"] == format!("{} {suffix}", observer.title)
         );
@@ -222,6 +227,10 @@ async fn forward(
             1 => {
                 assert!(params.get("name").is_none());
                 assert_eq!(params["pages"].as_array().map(Vec::len), Some(2));
+                assert_eq!(
+                    params["pages"][1]["display_period"],
+                    observer.page_period.to_string()
+                );
                 assert_eq!(
                     params["pages"][0].as_object().map(serde_json::Map::len),
                     Some(1)
@@ -564,6 +573,16 @@ async fn bind_sources_for(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires an authorized Zabbix 8.0.0 laboratory and a dedicated account"]
 async fn lab_p5_04_portable_create_http_link_and_recovery() {
+    verify_portable_create_http(None).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires an authorized Zabbix 8.0.0 laboratory and dedicated ordinary items"]
+async fn lab_p5_04_portable_page_period_create_and_append() {
+    verify_portable_create_http(Some(60)).await;
+}
+
+async fn verify_portable_create_http(page_period: Option<u32>) {
     assert_eq!(env("ZDS_P504_ACK"), "private-lab-create");
     let upstream = reqwest::Url::parse(&env("ZDS_P504_URL")).unwrap_or_else(|_| panic!("lab URL"));
     assert_eq!(upstream.host_str(), Some("127.0.0.1"));
@@ -649,6 +668,7 @@ async fn lab_p5_04_portable_create_http_link_and_recovery() {
         composite,
         composite_pages,
         geometry,
+        page_period: page_period.unwrap_or(0),
         title: title.clone(),
         sends: AtomicUsize::new(0),
         hide_reads: AtomicBool::new(false),
@@ -831,12 +851,16 @@ async fn lab_p5_04_portable_create_http_link_and_recovery() {
     let slots: Vec<_> = (0..slots_count)
         .map(|index| format!("slot-{index}"))
         .collect();
+    let mut portable_page = json!({"id":"page","name":"Graph","widgets":[widget]});
+    if let Some(period) = page_period {
+        portable_page["display_period"] = json!(period);
+    }
     let bundle = serde_json::from_value(json!({"project":{
-        "format":"zdashstitch.project/v2","project_id":"p504-fixture","kind":"dashboard",
+        "format":if page_period.is_some() {"zdashstitch.project/v4"} else {"zdashstitch.project/v2"},
+        "project_id":"p504-fixture","kind":"dashboard",
         "provenance":{"kind":"local"},"declared_compatibility":{"minimum":"8.0.0"},
         "catalogs":refs,"roles":{"targets":{"cardinality":"many","slots":slots}},
-        "root":{"id":"p504-fixture","kind":"global","name":"Graph","pages":[{"id":"page","name":"Graph",
-            "widgets":[widget]}]}
+        "root":{"id":"p504-fixture","kind":"global","name":"Graph","pages":[portable_page]}
     },"catalogs":catalogs})).unwrap_or_else(|_| panic!("portable fixture"));
     let draft = OfflineDashboardStore::new(app.storage.path().to_path_buf())
         .save_imported(bundle)
@@ -958,6 +982,22 @@ async fn lab_p5_04_portable_create_http_link_and_recovery() {
     let target_pageid = destination["dashboard"]["pages"][0]["dashboard_pageid"]
         .as_str()
         .unwrap_or_else(|| panic!("append page ID"));
+    if page_period.is_some() {
+        assert!(masks.is_none() && !geometry && !composite && ids == replacements);
+        verify_portable_period_append(
+            &app,
+            &observer,
+            &draft,
+            connection,
+            (source_dashboardid, target_dashboardid, target_pageid),
+            &items,
+        )
+        .await;
+        app.call("POST", &format!("{prefix}/disconnect"), Some(json!({})))
+            .await;
+        proxy_task.abort();
+        return;
+    }
     let link_id = source["deployment_id"]
         .as_str()
         .unwrap_or_else(|| panic!("deployment ID"));
@@ -1518,6 +1558,108 @@ async fn lab_p5_04_portable_create_http_link_and_recovery() {
         }
     }
     proxy_task.abort();
+}
+
+#[allow(clippy::expect_used)]
+async fn verify_portable_period_append(
+    app: &App,
+    observer: &Observer,
+    draft: &OfflineDashboard,
+    connection: &str,
+    (source, target, target_page): (&str, &str, &str),
+    items: &[zdashstitch_zabbix::ItemDetails],
+) {
+    use zdashstitch_application::offline_pages::OfflinePageStore;
+    use zdashstitch_core::formats::{
+        ProjectKind, ProjectRoot, build_typed_package_bytes, read_typed_package_bytes,
+    };
+
+    let read = async |id| {
+        app.connections
+            .service()
+            .expect("lab connection")
+            .lock()
+            .await
+            .reader()
+            .expect("lab reader")
+            .dashboard_snapshot(connection, id)
+            .await
+            .expect("independent read-back")
+            .expect("lab dashboard")
+            .raw_api_document()
+            .clone()
+    };
+    let source_before = read(source).await;
+    let target_before = read(target).await;
+    let period = observer.page_period.to_string();
+    assert_eq!(source_before["display_period"], "30");
+    assert_eq!(source_before["pages"][0]["display_period"], period);
+
+    let mut bundle = draft.bundle.clone();
+    let ProjectRoot::Dashboard(root) = &bundle.project.root else {
+        panic!("dashboard")
+    };
+    let mut page = root.pages[0].clone();
+    page.name = "Transferred Graph page".into();
+    bundle.project.kind = ProjectKind::Page;
+    bundle.project.root = ProjectRoot::Page(page);
+    let zip = build_typed_package_bytes(&bundle).expect("standalone page ZIP");
+    let imported = read_typed_package_bytes(&zip).expect("reopen standalone page ZIP");
+    assert_eq!(imported, bundle);
+    let store = OfflinePageStore::new(app.storage.path().to_path_buf());
+    let page = store
+        .save_imported(imported)
+        .expect("save transferred page");
+    bind_sources(
+        app,
+        &page.local_id,
+        page.revision,
+        &observer.items,
+        items,
+        None,
+    )
+    .await;
+
+    let root = format!("/api/drafts/{}", page.local_id);
+    let prepare = async |intent| {
+        app.call(
+            "POST",
+            &format!("{root}/portable-publication/update-plan"),
+            Some(json!({"connection_id":connection, "revision":page.revision, "intent":intent})),
+        )
+        .await
+    };
+    let (status, _) = prepare(json!({"kind":"append_widget","dashboardid":target,
+        "pageid":target_page,"x":18,"y":0}))
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(observer.updates.load(Ordering::SeqCst), 0);
+
+    let (status, plan) = prepare(json!({"kind":"append_page","dashboardid":target})).await;
+    assert_eq!(status, StatusCode::OK, "{plan}");
+    *observer.update_scope.lock().expect("update scope") = Some((target.into(), 1));
+    let (status, result) = app
+        .call(
+            "POST",
+            &format!("{root}/publication/confirm"),
+            Some(
+                json!({"handle":plan["handle"],"plan_id":plan["plan"]["plan_id"],"confirmed":true}),
+            ),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["state"], "verified", "{result}");
+    assert_eq!(observer.updates.load(Ordering::SeqCst), 1);
+    let mut target_after = read(target).await;
+    let added = target_after["pages"]
+        .as_array_mut()
+        .expect("target pages")
+        .pop()
+        .expect("added page");
+    assert_eq!(added["display_period"], period);
+    assert_eq!(added["name"], "Transferred Graph page");
+    assert_eq!(target_after, target_before);
+    assert_eq!(read(source).await, source_before);
 }
 
 struct TopologyFixture<'a> {

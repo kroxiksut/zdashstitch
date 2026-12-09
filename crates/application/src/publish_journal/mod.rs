@@ -230,23 +230,45 @@ impl JournalEntry {
             )
     }
 
+    pub(crate) fn matches_portable_update_base(
+        &self,
+        deployment: &zdashstitch_core::formats::DeploymentStateV2,
+    ) -> bool {
+        self.portable_update.as_ref().is_some_and(|update| {
+            update.deployment_id.as_deref() == Some(&deployment.deployment_id)
+                && update.mixed_title.as_ref().map_or_else(
+                    || deployment.dashboard.fingerprint == self.source_fingerprint,
+                    |proof| proof.matches(deployment, &self.endpoint_fingerprint),
+                )
+        })
+    }
+
+    pub(crate) fn portable_update_may_need_projection(
+        &self,
+        deployment: &zdashstitch_core::formats::DeploymentStateV2,
+    ) -> bool {
+        deployment.last_operation_id != self.operation_id
+            && self.portable_update.as_ref().is_some_and(|update| {
+                update.deployment_id.as_deref() == Some(&deployment.deployment_id)
+                    && if update.mixed_title.is_some() {
+                        self.source
+                            .as_ref()
+                            .is_some_and(|source| deployment.source_revision < source.revision)
+                    } else {
+                        self.matches_portable_update_base(deployment)
+                    }
+            })
+    }
+
     /// A verified update remains recoverable until its durable link advances.
     pub fn portable_update_projection_pending(
         &self,
         deployments: &[zdashstitch_core::formats::DeploymentStateV2],
     ) -> bool {
         self.needs_portable_update_projection()
-            && self
-                .portable_update
-                .as_ref()
-                .and_then(|update| update.deployment_id.as_deref())
-                .is_some_and(|deployment_id| {
-                    deployments.iter().any(|deployment| {
-                        deployment.deployment_id == deployment_id
-                            && deployment.last_operation_id != self.operation_id
-                            && deployment.dashboard.fingerprint == self.source_fingerprint
-                    })
-                })
+            && deployments
+                .iter()
+                .any(|deployment| self.portable_update_may_need_projection(deployment))
     }
 
     /// Time the `submitting` record was committed.

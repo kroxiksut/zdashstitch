@@ -48,6 +48,9 @@ export function initialResolution(content: ClipboardContent | null, target: Clip
 export function resolveClipboard(content: ClipboardContent | null, target: ClipboardContext, resolution: PasteResolution): { content: ClipboardContent | null; issues: ClipboardIssue[] } {
   if (!content) return { content: null, issues: [{ code: 'empty' }] };
   if (content.cut) return { content, issues: [] }; // Cut is checked by the existing same-page transaction.
+  // Embedded snapshots have no library version to map. Only exact same-page
+  // copies are supported; inspectPaste rechecks catalog, metrics and roles.
+  if (content.embeddedCatalogs?.length) return { content, issues: [] };
   const sourceMetrics = Object.fromEntries(content.catalogs.map((pin) => [pin.catalog_id, metricRequirements(content).filter((entry) => entry.catalog === pin.catalog_id).map((entry) => entry.metric)]));
   const source = new PageClipboard();
   const invalid = source.copy({ sourceId: content.sourceId, page: { name: '', widgets: content.widgets, catalogs: content.catalogs, roles: content.roles }, metrics: sourceMetrics }, content.widgets.map((widget) => widget.widget_id ?? ''), false);

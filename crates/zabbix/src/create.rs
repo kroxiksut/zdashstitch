@@ -83,6 +83,7 @@ mod clone_8_0;
 pub(crate) mod graph_8_0;
 mod portable_update;
 pub use graph_8_0::MAX_PORTABLE_GRAPH_PAGES;
+pub use graph_8_0::{ConfirmedGraphLldRow, ConfirmedGraphOverlays, ConfirmedPatternDataset};
 pub use portable_update::{
     LinkedGraphCompositionPage, LinkedGraphPage, MAX_PORTABLE_APPEND_WIDGETS, PortableGraphChange,
     PortableUpdateDifference, PortableUpdateReadback, VerifiedPortableUpdate,
@@ -1082,6 +1083,9 @@ fn validate_portable_create_document(
         .ok_or_else(|| shape("dashboard"))?
     {
         keys(page, &["name", "display_period", "widgets"], "page")?;
+        if graph_8_0::page_display_period(page) != Some(0) {
+            return Err(shape("page"));
+        }
         for widget in page
             .get("widgets")
             .and_then(Value::as_array)
@@ -1169,11 +1173,15 @@ fn text(value: Option<&Value>) -> Option<String> {
 /// properties, pages in order, widgets and fields sorted, scalars as text,
 /// server IDs, owner and sharing left out.
 fn canonical_content(document: &Value) -> Option<Value> {
+    canonical_content_with_widget_order(document, false)
+}
+
+fn canonical_content_with_widget_order(document: &Value, preserve_order: bool) -> Option<Value> {
     let pages = document
         .get("pages")?
         .as_array()?
         .iter()
-        .map(canonical_page)
+        .map(|page| canonical_page_with_widget_order(page, preserve_order))
         .collect::<Option<Vec<_>>>()?;
     Some(json!({
         "name": text(document.get("name"))?,
@@ -1184,6 +1192,10 @@ fn canonical_content(document: &Value) -> Option<Value> {
 }
 
 fn canonical_page(page: &Value) -> Option<Value> {
+    canonical_page_with_widget_order(page, false)
+}
+
+fn canonical_page_with_widget_order(page: &Value, preserve_order: bool) -> Option<Value> {
     let mut widgets = page
         .get("widgets")?
         .as_array()?
@@ -1210,7 +1222,9 @@ fn canonical_page(page: &Value) -> Option<Value> {
             Some(Value::Object(canonical))
         })
         .collect::<Option<Vec<_>>>()?;
-    widgets.sort_by_cached_key(Value::to_string);
+    if !preserve_order {
+        widgets.sort_by_cached_key(Value::to_string);
+    }
     Some(json!({
         "name": text(page.get("name"))?,
         "display_period": text(page.get("display_period"))?,
@@ -1219,9 +1233,17 @@ fn canonical_page(page: &Value) -> Option<Value> {
 }
 
 fn content_fingerprint(document: &Value) -> Option<String> {
-    let canonical = serde_json::to_vec(&canonical_content(document)?).ok()?;
+    content_fingerprint_with_domain(document, b"zdashstitch-create-content-v1\0")
+}
+
+fn content_fingerprint_with_domain(document: &Value, domain: &[u8]) -> Option<String> {
+    fingerprint_canonical_content(canonical_content(document)?, domain)
+}
+
+fn fingerprint_canonical_content(canonical: Value, domain: &[u8]) -> Option<String> {
+    let canonical = serde_json::to_vec(&canonical).ok()?;
     let mut digest = Sha256::new();
-    digest.update(b"zdashstitch-create-content-v1\0");
+    digest.update(domain);
     digest.update(&canonical);
     let mut output = String::with_capacity(64);
     for byte in digest.finalize() {
@@ -1242,9 +1264,8 @@ pub fn dashboard_comparison_content(snapshot: &VersionedDashboardSnapshot) -> Op
     canonical_content(snapshot.raw_api_document())
 }
 
-/// Content fingerprint of a read dashboard, comparable with
-/// [`VerifiedDashboardCreate::content_fingerprint`]; `None` for a shape the
-/// comparison does not understand.
+/// Standard create content fingerprint of a read dashboard. Use
+/// [`check_created_dashboard`] to check contract-specific expectations.
 #[must_use]
 pub fn dashboard_content_fingerprint(snapshot: &VersionedDashboardSnapshot) -> Option<String> {
     let raw = snapshot.raw_api_document();
@@ -1309,7 +1330,23 @@ pub fn check_created_dashboard(
     if raw.get("name").and_then(Value::as_str) != Some(expectation.name.as_str()) {
         return ReadBackVerdict::NameDiffers;
     }
-    let Some(fingerprint) = dashboard_content_fingerprint(snapshot) else {
+    let scoped_fingerprint = graph_8_0::exact_version(snapshot.server_version())
+        .then(|| {
+            graph_8_0::repeated_item_readback_fingerprint(raw)
+                .or_else(|| graph_8_0::graph_and_repeated_items_readback_fingerprint(raw))
+                .or_else(|| graph_8_0::shared_mixed::readback_fingerprint(raw))
+                .or_else(|| graph_8_0::appearance_readback_fingerprint(raw))
+                .or_else(|| graph_8_0::copied_graphs_readback_fingerprint(raw))
+                .or_else(|| graph_8_0::dynamic_group::readback_fingerprint(raw))
+                .or_else(|| graph_8_0::linked_period::readback_fingerprint(raw))
+        })
+        .flatten();
+    let fingerprint = if scoped_fingerprint.as_ref() == Some(&expectation.content_fingerprint) {
+        scoped_fingerprint
+    } else {
+        dashboard_content_fingerprint(snapshot).or(scoped_fingerprint)
+    };
+    let Some(fingerprint) = fingerprint else {
         return ReadBackVerdict::ShapeInvalid;
     };
     if fingerprint != expectation.content_fingerprint {
@@ -1341,6 +1378,182 @@ pub fn check_created_dashboard(
         return ReadBackVerdict::OwnerDiffers;
     }
     ReadBackVerdict::Matches
+}
+
+/// Match a verified create observation, including its assigned server IDs.
+/// Older journal entries use the unmodified snapshot fingerprint.
+#[must_use]
+pub fn matches_created_dashboard_observation(
+    snapshot: &VersionedDashboardSnapshot,
+    expectation: &CreateExpectation,
+    observed_fingerprint: &str,
+) -> bool {
+    check_created_dashboard(snapshot, expectation) == ReadBackVerdict::Matches
+        && (snapshot.fingerprint() == observed_fingerprint
+            || created_dashboard_observation_fingerprint(snapshot, expectation)
+                == observed_fingerprint)
+}
+
+/// Compare full read-only snapshots for the proven mixed-create shape.
+/// Server IDs, access, geometry and every field remain part of the comparison;
+/// only the known unordered widget and field arrays are normalized.
+/// This comparison reports status only and never grants write authority.
+#[must_use]
+pub fn same_mixed_created_dashboard_state(
+    baseline: &VersionedDashboardSnapshot,
+    observed: &VersionedDashboardSnapshot,
+) -> bool {
+    if !graph_8_0::exact_version(baseline.server_version())
+        || !graph_8_0::exact_version(observed.server_version())
+        || graph_8_0::graph_and_repeated_items_readback_fingerprint(baseline.raw_api_document())
+            .is_none()
+        || graph_8_0::graph_and_repeated_items_readback_fingerprint(observed.raw_api_document())
+            .is_none()
+    {
+        return false;
+    }
+    const DOMAIN: &[u8] = b"zdashstitch-mixed-status-observation-v1\0";
+    matches!(
+        (
+            baseline.fingerprint_with_canonical_order(DOMAIN),
+            observed.fingerprint_with_canonical_order(DOMAIN),
+        ),
+        (Ok(left), Ok(right)) if left == right
+    )
+}
+
+/// Compare full snapshots of the verified three-page copied graph composition.
+/// Only field array order is ignored. This read-only check grants no write authority.
+#[must_use]
+pub fn same_copied_three_page_created_dashboard_state(
+    baseline: &VersionedDashboardSnapshot,
+    observed: &VersionedDashboardSnapshot,
+) -> bool {
+    matches!(
+        (
+            copied_three_page_observation(baseline, None),
+            copied_three_page_observation(observed, None),
+        ),
+        (Some(left), Some(right)) if left == right
+    )
+}
+
+fn copied_three_page_observation(
+    snapshot: &VersionedDashboardSnapshot,
+    expected_content: Option<&str>,
+) -> Option<String> {
+    let document = snapshot.raw_api_document();
+    if !graph_8_0::exact_version(snapshot.server_version())
+        || document["pages"].as_array()?.len() != 3
+    {
+        return None;
+    }
+    let content = graph_8_0::copied_graphs_readback_fingerprint(document)?;
+    if expected_content.is_some_and(|expected| expected != content) {
+        return None;
+    }
+    snapshot
+        .fingerprint_with_canonical_fields(
+            b"zdashstitch-created-copied-three-page-observation-v1\0",
+        )
+        .ok()
+}
+
+/// Compare the complete clock composition, allowing only field array reordering.
+#[must_use]
+pub fn same_copied_clock_created_dashboard_state(
+    baseline: &VersionedDashboardSnapshot,
+    observed: &VersionedDashboardSnapshot,
+) -> bool {
+    matches!(
+        (
+            copied_clock_observation(baseline, None),
+            copied_clock_observation(observed, None),
+        ),
+        (Some(left), Some(right)) if left == right
+    )
+}
+
+fn copied_clock_observation(
+    snapshot: &VersionedDashboardSnapshot,
+    expected_content: Option<&str>,
+) -> Option<String> {
+    if !graph_8_0::exact_version(snapshot.server_version()) {
+        return None;
+    }
+    let content = graph_8_0::copied_clock_readback_fingerprint(snapshot.raw_api_document())?;
+    if expected_content.is_some_and(|expected| expected != content) {
+        return None;
+    }
+    snapshot
+        .fingerprint_with_canonical_fields(b"zdashstitch-created-copied-clock-observation-v1\0")
+        .ok()
+}
+
+/// Compares the complete observation, allowing only field array reordering.
+#[must_use]
+pub fn same_copied_graph_period_created_dashboard_state(
+    baseline: &VersionedDashboardSnapshot,
+    observed: &VersionedDashboardSnapshot,
+) -> bool {
+    matches!(
+        (
+            linked_period_observation(baseline, None),
+            linked_period_observation(observed, None),
+        ),
+        (Some(left), Some(right)) if left == right
+    )
+}
+
+fn linked_period_observation(
+    snapshot: &VersionedDashboardSnapshot,
+    expected_content: Option<&str>,
+) -> Option<String> {
+    if !graph_8_0::exact_version(snapshot.server_version()) {
+        return None;
+    }
+    let content = graph_8_0::linked_period::readback_fingerprint(snapshot.raw_api_document())?;
+    if expected_content.is_some_and(|expected| expected != content) {
+        return None;
+    }
+    snapshot
+        .fingerprint_with_canonical_fields(b"zdashstitch-created-copied-graph-period-v1\0")
+        .ok()
+}
+
+/// Called only after the snapshot matches the complete create expectation.
+fn created_dashboard_observation_fingerprint(
+    snapshot: &VersionedDashboardSnapshot,
+    expectation: &CreateExpectation,
+) -> String {
+    let expected = Some(expectation.content_fingerprint.as_str());
+    if graph_8_0::exact_version(snapshot.server_version())
+        && graph_8_0::dynamic_group::readback_fingerprint(snapshot.raw_api_document()).as_deref()
+            == expected
+        && let Ok(fingerprint) = snapshot
+            .fingerprint_with_canonical_fields(b"zdashstitch-created-dynamic-graph-group-v1\0")
+    {
+        return fingerprint;
+    }
+    if let Some(fingerprint) = copied_three_page_observation(snapshot, expected)
+        .or_else(|| copied_clock_observation(snapshot, expected))
+        .or_else(|| linked_period_observation(snapshot, expected))
+    {
+        return fingerprint;
+    }
+    if graph_8_0::exact_version(snapshot.server_version())
+        && (graph_8_0::graph_and_repeated_items_readback_fingerprint(snapshot.raw_api_document())
+            .as_deref()
+            == Some(expectation.content_fingerprint.as_str())
+            || graph_8_0::shared_mixed::readback_fingerprint(snapshot.raw_api_document())
+                .as_deref()
+                == Some(expectation.content_fingerprint.as_str()))
+        && let Ok(fingerprint) =
+            snapshot.fingerprint_with_canonical_order(b"zdashstitch-created-mixed-observation-v1\0")
+    {
+        return fingerprint;
+    }
+    snapshot.fingerprint().to_owned()
 }
 
 /// Reconciliation by exact name and content fingerprint on one read (P2-06D).
@@ -1378,7 +1591,7 @@ pub fn reconcile_created_dashboard(
         [candidate] => match check_created_dashboard(candidate, expectation) {
             ReadBackVerdict::Matches => CreateReconciliation::Confirmed {
                 dashboardid: candidate.dashboard_id().to_owned(),
-                fingerprint: candidate.fingerprint().to_owned(),
+                fingerprint: created_dashboard_observation_fingerprint(candidate, expectation),
             },
             verdict => CreateReconciliation::Mismatch { verdict },
         },
@@ -1465,7 +1678,10 @@ impl ReadOnlyGateway {
                 Ok(Some(snapshot)) => match check_created_dashboard(&snapshot, expectation) {
                     ReadBackVerdict::Matches => CreateReconciliation::Confirmed {
                         dashboardid: snapshot.dashboard_id().to_owned(),
-                        fingerprint: snapshot.fingerprint().to_owned(),
+                        fingerprint: created_dashboard_observation_fingerprint(
+                            &snapshot,
+                            expectation,
+                        ),
                     },
                     verdict => CreateReconciliation::Mismatch { verdict },
                 },
@@ -1551,10 +1767,15 @@ impl ReadWriteGateway {
             return Err(unverified());
         }
         if scoped.is_graph_and_item()
+            || scoped.is_dynamic_group_create()
+            || scoped.is_appearance_create()
+            || scoped.is_copied_graph_create()
             || scoped.is_special_mixed_pair()
             || scoped.is_independent_role_pairs()
             || scoped.is_graph_and_items_composition()
+            || scoped.is_repeated_item_create()
             || scoped.nondefault_rotation
+            || graph_8_0::has_nondefault_page_period(&create.create_params)
         {
             if selection.private == Some(false)
                 || selection.owner.is_some()
@@ -1889,7 +2110,10 @@ impl ReadWriteGateway {
                 return match verdict {
                     ReadBackVerdict::Matches => DashboardCreateOutcome::Verified {
                         dashboardid,
-                        fingerprint: snapshot.fingerprint().to_owned(),
+                        fingerprint: created_dashboard_observation_fingerprint(
+                            &snapshot,
+                            expectation,
+                        ),
                     },
                     verdict => DashboardCreateOutcome::FailedAfterResponse {
                         reason: CreateFailureReason::ReadBackMismatch(verdict),

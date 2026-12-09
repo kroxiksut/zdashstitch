@@ -17,22 +17,26 @@
     i18n: I18n;
     store: ServerDashboardsStore;
     connectionLocalId: string;
-    onimported: (outcome: ImportOutcome, draftName: string) => void;
+    onimported: (outcome: ImportOutcome, draftName: string, configureClone?: boolean) => void;
   } = $props();
 
   const row = $derived(store.selectedRow);
   const preview = $derived(store.preview && store.preview.dashboardid === store.selectedId ? store.preview : null);
   const name = $derived(preview?.name ?? row?.name ?? '');
-  const existing = $derived(newestCopy([...(preview?.existing_copies ?? []), ...(row?.existing_copies ?? [])]));
+  const existing = $derived(newestCopy([...(preview?.existing_copies ?? []), ...(row?.existing_copies ?? [])]
+    .filter((copy) => copy.kind === 'dashboard')));
   const importing = $derived(store.importing !== null);
 
   onMount(() => {
     if (store.selectedId && !store.preview && !store.previewLoading) void store.loadPreview();
   });
 
-  async function copy(): Promise<void> {
+  let retryClone = $state(false);
+
+  async function copy(configureClone = false): Promise<void> {
+    retryClone = configureClone;
     const outcome = await store.importCopy({ scope: 'dashboard' }, copyNaming(i18n, name));
-    if (outcome) onimported(outcome, outcome.name.trim() === '' ? name : outcome.name);
+    if (outcome) onimported(outcome, outcome.name.trim() === '' ? name : outcome.name, configureClone);
   }
 </script>
 
@@ -185,7 +189,7 @@
 
     {#if store.importFailure}
       <Banner {i18n} heading={{ id: 'copy.result.failed' }} body={workcopyCodeText(store.importFailure.code, store.importFailure.params)} tone="danger">
-        {#snippet actions()}<RecoveryActions {i18n} code={store.importFailure?.code ?? ''} onretry={() => void copy()} />{/snippet}
+        {#snippet actions()}<RecoveryActions {i18n} code={store.importFailure?.code ?? ''} onretry={() => void copy(retryClone)} />{/snippet}
       </Banner>
     {/if}
     {#if importing}<Progress {i18n} label={{ id: 'copy.progress' }} />{/if}
@@ -195,8 +199,10 @@
       {#if existing}
         <Button {i18n} label={{ id: 'copy.action.new_copy' }} busy={importing} disabled={!preview} onclick={() => void copy()} />
         <a class="button-link primary" href={draftPath(existing.local_id)}>{i18n.t('copy.action.open_mine')}</a>
+        <a class="button-link" href={draftPath(existing.local_id, 'bindings')}>{i18n.t('server.preview.clone_action')}</a>
       {:else}
-        <Button {i18n} variant="primary" label={{ id: 'server.action.copy' }} busy={importing} disabled={!preview} onclick={() => void copy()} />
+        <Button {i18n} variant="primary" label={{ id: 'server.action.copy' }} busy={importing && !retryClone} disabled={!preview || importing} onclick={() => void copy()} />
+        <Button {i18n} label={{ id: 'clone.copy_and_configure' }} busy={importing && retryClone} disabled={!preview || importing} onclick={() => void copy(true)} />
       {/if}
     </div>
   </div>

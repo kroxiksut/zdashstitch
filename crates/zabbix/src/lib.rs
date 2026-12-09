@@ -31,16 +31,20 @@ pub use capabilities::{
 };
 pub use client::{Authentication, VersionDetector, ZabbixClient};
 pub use create::{
-    CreateExpectation, CreateFailureReason, CreateReconciliation, CreateRejection,
-    CreateRejectionCode, CreateRequirements, CreateScope, CreateSendRefusal,
-    DashboardCreateOutcome, LinkOutsidePage, LinkedGraphCompositionPage, LinkedGraphPage,
-    MAX_DASHBOARD_NAME_CHARS, MAX_NAMED_DASHBOARDS, MAX_PORTABLE_APPEND_WIDGETS,
-    MAX_PORTABLE_GRAPH_PAGES, NamedDashboards, PortableGraphChange, PortableUpdateDifference,
-    PortableUpdateReadback, ReadBackVerdict, UnknownCopyReason, UnknownCopyWidget,
-    VerifiedDashboardCreate, VerifiedPortableUpdate, check_created_dashboard, create_requirements,
-    create_requirements_for, dashboard_comparison_content, dashboard_content_fingerprint,
-    eight_zero_clone_create_requirements, expected_eight_zero_clone_access,
-    is_valid_dashboard_name, portable_create_requirements, reconcile_created_dashboard,
+    ConfirmedGraphLldRow, ConfirmedGraphOverlays, ConfirmedPatternDataset, CreateExpectation,
+    CreateFailureReason, CreateReconciliation, CreateRejection, CreateRejectionCode,
+    CreateRequirements, CreateScope, CreateSendRefusal, DashboardCreateOutcome, LinkOutsidePage,
+    LinkedGraphCompositionPage, LinkedGraphPage, MAX_DASHBOARD_NAME_CHARS, MAX_NAMED_DASHBOARDS,
+    MAX_PORTABLE_APPEND_WIDGETS, MAX_PORTABLE_GRAPH_PAGES, NamedDashboards, PortableGraphChange,
+    PortableUpdateDifference, PortableUpdateReadback, ReadBackVerdict, UnknownCopyReason,
+    UnknownCopyWidget, VerifiedDashboardCreate, VerifiedPortableUpdate, check_created_dashboard,
+    create_requirements, create_requirements_for, dashboard_comparison_content,
+    dashboard_content_fingerprint, eight_zero_clone_create_requirements,
+    expected_eight_zero_clone_access, is_valid_dashboard_name,
+    matches_created_dashboard_observation, portable_create_requirements,
+    reconcile_created_dashboard, same_copied_clock_created_dashboard_state,
+    same_copied_graph_period_created_dashboard_state,
+    same_copied_three_page_created_dashboard_state, same_mixed_created_dashboard_state,
     verify_dashboard_create, verify_dashboard_create_for, verify_portable_dashboard_create,
 };
 pub use dashboard_access::{

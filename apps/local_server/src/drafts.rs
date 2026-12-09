@@ -36,7 +36,7 @@ use zdashstitch_application::{
     workcopy::{
         AccessFilter, DraftDetail, DraftList, DraftSummary, ExistingCopy, ImportOutcome,
         ImportPreview, ImportRequest, ImportScope, ServerDashboardList, ServerDashboardQuery,
-        WorkcopyError, WorkcopyService,
+        StaticWidgetAppearance, WorkcopyError, WorkcopyService,
     },
 };
 
@@ -220,6 +220,7 @@ fn workcopy_status(code: &str) -> StatusCode {
         | "clone_intent_source_changed"
         | "clone_comparison_shape"
         | "clone_growth_preview_required"
+        | "clone_growth_pair_replacement_required"
         | "clone_growth_single_host_widget"
         | "clone_growth_other_references"
         | "clone_growth_metric_incompatible"
@@ -252,6 +253,9 @@ fn workcopy_status(code: &str) -> StatusCode {
         | "portable_dashboard_rotation_create_unverified"
         | "portable_dashboard_rotation_update_unverified"
         | "portable_create_item_unverified"
+        | "portable_copied_widget_unverified"
+        | "portable_shared_mixed_growth_unverified"
+        | "portable_shared_mixed_growth_missing_baseline"
         | "no_layout_space"
         | "portable_materialization_unsupported"
         | "portable_conversion_unsupported_data"
@@ -271,6 +275,7 @@ fn workcopy_status(code: &str) -> StatusCode {
         | "library_name_invalid"
         | "offline_page_invalid"
         | "offline_page_widget_removal_dependency"
+        | "offline_copied_graph_rows_blocked"
         | "offline_dashboard_invalid"
         | "clone_intent_target_name_invalid"
         | "clone_growth_selection_invalid"
@@ -587,6 +592,8 @@ struct PreviewWidgetBody {
     editable: bool,
     sources: Vec<PreviewGraphSourceBody>,
     sources_partial: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    static_appearance: Option<StaticWidgetAppearance>,
 }
 
 #[derive(Serialize)]
@@ -669,6 +676,7 @@ impl From<ImportPreview> for PreviewBody {
                                 })
                                 .collect(),
                             sources_partial: widget.sources_partial,
+                            static_appearance: widget.static_appearance,
                         })
                         .collect(),
                 })
@@ -912,6 +920,19 @@ struct DraftWidgetBody {
     blueprint_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     graph_appearance: Option<GraphAppearanceBody>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    item_appearance: Option<ItemAppearanceBody>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    static_appearance: Option<StaticWidgetAppearance>,
+}
+
+#[derive(Serialize)]
+struct ItemAppearanceBody {
+    background: Option<String>,
+    value_color: Option<String>,
+    description: Option<String>,
+    host_name: Option<String>,
+    item_name: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -1016,6 +1037,16 @@ impl From<&DraftDetail> for DraftDetailBody {
                             editable: widget.editable,
                             unbound_sources: widget.unbound_sources,
                             blueprint_id: widget.blueprint_id.clone(),
+                            static_appearance: widget.static_appearance.clone(),
+                            item_appearance: widget.item_appearance.as_ref().map(|item| {
+                                ItemAppearanceBody {
+                                    background: item.background.clone(),
+                                    value_color: item.value_color.clone(),
+                                    description: item.description.clone(),
+                                    host_name: item.host_name.clone(),
+                                    item_name: item.item_name.clone(),
+                                }
+                            }),
                             graph_appearance: widget.graph_appearance.as_ref().map(|style| {
                                 GraphAppearanceBody {
                                     show_header: style.show_header,

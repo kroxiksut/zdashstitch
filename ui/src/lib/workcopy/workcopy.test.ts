@@ -420,6 +420,16 @@ describe('server screen logic', () => {
     expect([...(long ?? '')]).toHaveLength(255);
   });
 
+  it('proposes localized dates with portable separators within the name limit', () => {
+    const ruName = copyNaming(ru, 'Панель').initial ?? '';
+    const enName = copyNaming(en, 'Dashboard').initial ?? '';
+    expect(ruName).toMatch(/^Панель — копия .+$/);
+    expect(enName).toMatch(/^Dashboard — copy .+$/);
+    expect(ruName.replace('Панель — копия ', '')).toBe(enName.replace('Dashboard — copy ', ''));
+    expect(ruName).not.toMatch(/[\p{Cc}\p{Cf}\\/:*?"<>|]/u);
+    expect([...(copyNaming(ru, 'я'.repeat(255)).initial ?? '')]).toHaveLength(255);
+  });
+
   it('maps the preview to the «Structure» view of a dashboard (P2-05E)', () => {
     const structure = previewStructure(preview);
     expect(structure.kind).toBe('dashboard');
@@ -439,6 +449,22 @@ describe('server screen logic', () => {
 });
 
 describe('server dashboards store', () => {
+  it('clears selection on a new search and ignores a late preview', async () => {
+    let finish!: (value: ImportPreview) => void;
+    const store = new ServerDashboardsStore(fakeServerClient({
+      preview: async () => new Promise<ImportPreview>((resolve) => { finish = resolve; })
+    }));
+    store.open(CONNECTION);
+    const pending = store.select(row);
+    store.searchInput = 'other';
+    await store.applySearch();
+    finish(preview);
+    await pending;
+    expect(store.selectedId).toBeNull();
+    expect(store.preview).toBeNull();
+    expect(store.previewLoading).toBe(false);
+  });
+
   it('reviews a linked dashboard through a fresh read even outside the current list', async () => {
     const linkedId = '8010';
     const reads: Array<[string, string]> = [];
@@ -511,7 +537,7 @@ describe('server dashboards store', () => {
     expect(store.connectionLocalId).toBeNull();
   });
 
-  it('names a new copy of a dashboard that already has a local copy (P2-08A)', async () => {
+  it('names a new dashboard copy with a localized date', async () => {
     const client = fakeServerClient();
     const existing: DraftDetail = {
       ...(wireDetail as unknown as DraftDetail),
@@ -524,19 +550,21 @@ describe('server dashboards store', () => {
     const store = new ServerDashboardsStore(client, createMemoryDraftsClient([existing, other]));
     store.open(CONNECTION);
     await store.select(row);
-    const named = await store.importCopy({ scope: 'dashboard' }, copyNaming(en, 'Synthetic DB'));
-    expect(named?.name).toBe('Synthetic DB (copy 3)');
+    const naming = copyNaming(en, 'Synthetic DB');
+    const named = await store.importCopy({ scope: 'dashboard' }, naming);
+    expect(named?.name).toBe(naming.initial);
+    expect(named?.name).toMatch(/^Synthetic DB — copy .+$/);
     // A page of this dashboard has no page copy yet: the source name is kept.
     await store.importCopy({ scope: 'page', dashboard_pageid: '5010' }, copyNaming(en, 'Overview', 1));
     expect(client.imports).toEqual([
-      { scope: 'dashboard', name: 'Synthetic DB (copy 3)' },
+      { scope: 'dashboard', name: naming.initial },
       { scope: 'page', dashboard_pageid: '5010' }
     ]);
-    // Without a draft list the backend default name is kept.
+    // A readable draft list is not required for the proposed dashboard name.
     const plain = new ServerDashboardsStore(fakeServerClient());
     plain.open(CONNECTION);
     await plain.select(row);
-    expect((await plain.importCopy({ scope: 'dashboard' }, copyNaming(en, 'Synthetic DB')))?.name).toBe('Synthetic DB');
+    expect((await plain.importCopy({ scope: 'dashboard' }, naming))?.name).toBe(naming.initial);
   });
 
   it('keeps nothing when the import fails', async () => {
@@ -664,6 +692,7 @@ describe('server screens', () => {
       'Панель читается дважды.',
       'Отмена',
       'Скопировать с сервера',
+      'Скопировать и настроить клон',
       'Копирование'
     ]) {
       expect(body, text).toContain(text);
@@ -673,10 +702,14 @@ describe('server screens', () => {
 
   it('makes «Open my copy» the primary action when a copy exists', () => {
     const store = loadedStore(true);
-    store.preview = { ...preview, existing_copies: row.existing_copies };
+    store.preview = { ...preview, existing_copies: [
+      ...row.existing_copies,
+      { local_id: 'draft-test-page', kind: 'page', snapshot_at: Date.UTC(2026, 9, 26) }
+    ] };
     const { body } = render(CopyScreen, { props: { i18n: ru, store, connectionLocalId: CONNECTION, onimported: () => undefined } });
     expect(body).toContain('У вас уже есть копия этой панели от');
     expect(body).toMatch(new RegExp(`class="button-link primary" href="/draft/${COPY_ID}/overview">Открыть мою копию`));
+    expect(body).toMatch(new RegExp(`href="/draft/${COPY_ID}/bindings">Перейти к клонированию`));
     expect(body).toContain('Новая копия');
   });
 

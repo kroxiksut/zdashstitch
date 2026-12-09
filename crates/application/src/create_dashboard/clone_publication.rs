@@ -108,10 +108,7 @@ async fn inspect_clone(
     if !session.is_current(request.session) {
         return Err(invalid(PlanInvalidReason::SessionEnded));
     }
-    if !service
-        .begin_clone_workcopy(intent.clone())
-        .is_ok_and(|current| current.mapping() == branch.draft().mapping())
-    {
+    if service.validate_saved_clone_current(&branch).is_err() {
         return Err(invalid(PlanInvalidReason::DraftChanged));
     }
     journal

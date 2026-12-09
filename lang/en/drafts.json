@@ -271,6 +271,11 @@
     "message": "Created from this copy",
     "placeholders": {}
   },
+  "drafts.editor.prepare_title": { "message": "Prepare a copy for editing", "placeholders": {} },
+  "drafts.editor.prepare_help": { "message": "Check which widgets and sources can be transferred to an editable local draft. The server dashboard is not changed.", "placeholders": {} },
+  "drafts.editor.prepare_action": { "message": "Check editing options…", "placeholders": {} },
+  "drafts.editor.add_from_library": { "message": "Add a widget from the library…", "placeholders": {} },
+  "drafts.editor.add_from_library_help": { "message": "In Structure, select a page and insert a supported widget blueprint from the library. Other widget types may not be editable yet.", "placeholders": {} },
   "drafts.action.make_portable": {
     "message": "Make portable for export…",
     "placeholders": {}
@@ -365,6 +370,10 @@
   },
   "drafts.portable.blocker.dashboard_rotation_unsupported": {
     "message": "The portable format cannot keep this dashboard’s automatic slideshow setting. You can take an individual page instead.",
+    "placeholders": {}
+  },
+  "drafts.portable.blocker.page_period_unsupported": {
+    "message": "This page’s display period cannot be transferred from the source server.",
     "placeholders": {}
   },
   "drafts.portable.blocker.dashboard_period_unsupported": {
@@ -570,6 +579,10 @@
   "drafts.rename.done": {
     "message": "Renamed: {name}",
     "placeholders": {"name": "text"}
+  },
+  "drafts.copy_dated": {
+    "message": "{name} — copy {date}",
+    "placeholders": {"name": "text", "date": "text"}
   },
   "drafts.copy_name": {
     "message": "{name} (copy {number})",

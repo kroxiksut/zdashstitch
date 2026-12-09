@@ -9,12 +9,52 @@ use zdashstitch_core::formats::DashboardRotation;
 use super::{
     CreateRejection, CreateRejectionCode, CreateRequirements, ReadWriteGateway,
     VerifiedDashboardCreate, WIDGET_KEYS, ZabbixVersion, content_fingerprint,
-    is_valid_dashboard_name, shape, text,
+    content_fingerprint_with_domain, is_valid_dashboard_name, shape, text,
 };
 use crate::{ReadMethod, ReadOnlyGateway, is_zabbix_id};
 
+mod copied_pair;
+pub(super) mod dynamic_group;
+pub use dynamic_group::{ConfirmedGraphOverlays, ConfirmedPatternDataset};
+mod graph_and_repeated_items;
+pub(super) mod linked_period;
+pub use linked_period::ConfirmedGraphLldRow;
 mod pattern_cards;
 pub(crate) mod patterns;
+mod repeated_item;
+pub(super) mod shared_growth;
+pub(super) mod shared_mixed;
+
+pub(super) use graph_and_repeated_items::full_sharing_readback_fingerprint as graph_and_repeated_items_full_sharing_fingerprint;
+pub(super) fn repeated_growth_readback(document: &Value) -> Option<()> {
+    graph_and_repeated_items::Sources::growth(document, true).map(|_| ())
+}
+pub(super) use graph_and_repeated_items::readback_fingerprint as graph_and_repeated_items_readback_fingerprint;
+pub(super) use repeated_item::readback_fingerprint as repeated_item_readback_fingerprint;
+
+pub(super) fn copied_graphs_readback_fingerprint(document: &Value) -> Option<String> {
+    let widgets = split_graph_documents(document)?;
+    let composition = match document["pages"].as_array()?.len() {
+        1 => copied_pair::Composition::for_widget_count(widgets.len())?,
+        2 => {
+            let clock = copied_pair::Composition::GraphItemAndClocks;
+            if clock.sources(document, &widgets, true).is_some() {
+                return clock.fingerprint(document);
+            }
+            copied_pair::Composition::PairAndItemsTwoPages
+        }
+        3 => copied_pair::Composition::PairAndItemsThreePages,
+        _ => return None,
+    };
+    composition.sources(document, &widgets, true)?;
+    composition.fingerprint(document)
+}
+
+pub(super) fn copied_clock_readback_fingerprint(document: &Value) -> Option<String> {
+    let composition = copied_pair::Composition::GraphItemAndClocks;
+    composition.sources(document, &split_graph_documents(document)?, true)?;
+    composition.fingerprint(document)
+}
 
 pub(super) const CONTRACT: &str = "create_portable_graph_8_0_0";
 const GRAPH_AND_ITEM_CONTRACT: &str = "create_portable_graph_and_item_8_0_0";
@@ -28,6 +68,7 @@ pub(super) const HOST_EXPANSION_CONTRACT: &str = "expand_portable_graph_and_item
 pub(super) const DIRECT_ITEM_APPEND_CONTRACT: &str = "append_portable_direct_item_8_0_0";
 pub(super) const LINKED_ITEM_APPEND_CONTRACT: &str = "append_item_to_linked_mixed_page_8_0_0";
 const ROTATION_CONTRACT: &str = "create_portable_graph_dashboard_rotation_8_0_0";
+pub(super) const PAGE_PERIOD_CONTRACT: &str = "create_or_append_portable_graph_page_period_8_0_0";
 pub const MAX_PORTABLE_GRAPH_PAGES: usize = 50;
 
 pub(super) const fn exact_version(version: &ZabbixVersion) -> bool {
@@ -164,6 +205,7 @@ impl ScopedGraphCreate {
         } else if self.pattern_cards_have_lld_item() {
             pattern_cards::CREATE_LLD_CONTRACT
         } else if self.widget_count == 1
+            || self.is_copied_graph_create()
             || self.is_graph_and_item()
             || self.is_pattern_graph_and_item()
             || self.is_pattern_graph_and_cards()
@@ -172,6 +214,7 @@ impl ScopedGraphCreate {
             || self.is_linked_item_append()
             || self.is_independent_role_pairs()
             || self.is_independent_role_expansion()
+            || self.is_repeated_item_create()
         {
             self.evidence[0].sources.contract()
         } else {
@@ -184,6 +227,30 @@ impl ScopedGraphCreate {
             if matches!((&evidence.sources, &evidence.inputs),
                 (GraphSources::GraphAndItem { .. }, GraphInputs::Explicit(inputs))
                     if inputs.discovered_origins.is_empty()))
+    }
+
+    pub(super) fn is_appearance_create(&self) -> bool {
+        matches!(self.evidence.as_slice(), [proof] if matches!(proof.sources, GraphSources::ExplicitAppearance(..)))
+    }
+
+    pub(super) fn is_copied_graph_create(&self) -> bool {
+        matches!(self.evidence.as_slice(), [proof] if matches!(
+            proof.sources, GraphSources::CopiedGraphs(_) | GraphSources::LinkedPeriod(_)))
+    }
+
+    pub(super) fn is_dynamic_group_create(&self) -> bool {
+        matches!(self.evidence.as_slice(), [proof] if matches!(proof.sources, GraphSources::DynamicGroup(_)))
+    }
+
+    pub(super) fn is_repeated_item_create(&self) -> bool {
+        matches!(self.evidence.as_slice(), [proof]
+            if matches!(proof.sources,
+                GraphSources::RepeatedItems(_) | GraphSources::GraphAndRepeatedItems(_) | GraphSources::SharedMixed(_)))
+    }
+
+    pub(super) fn is_graph_and_repeated_items(&self) -> bool {
+        matches!(self.evidence.as_slice(), [proof]
+            if matches!(proof.sources, GraphSources::GraphAndRepeatedItems(_)))
     }
 
     pub(super) fn is_pattern_graph_and_item(&self) -> bool {
@@ -273,6 +340,8 @@ impl ScopedGraphCreate {
             || self.is_linked_item_append()
             || self.is_direct_item_append()
             || self.is_reference_append()
+            || matches!(self.evidence.as_slice(), [proof]
+                if matches!(&proof.sources, GraphSources::LinkedPeriod(sources) if sources.is_growth_proposal()))
     }
 
     pub(super) fn is_reference_append(&self) -> bool {
@@ -700,8 +769,16 @@ fn composition_reference_changes_allowed(
 
 #[derive(Eq, PartialEq)]
 enum GraphSources {
+    DynamicGroup(dynamic_group::Sources),
+    LinkedPeriod(linked_period::Sources),
     Explicit(Vec<String>),
+    ExplicitAppearance(Vec<String>, GraphAppearance),
+    CopiedGraphs(copied_pair::Sources),
     DirectItemAppend(String),
+    RepeatedItems(Vec<String>),
+    GraphAndRepeatedItems(graph_and_repeated_items::Sources),
+    SharedGrowth(shared_growth::Sources),
+    SharedMixed(shared_mixed::Sources),
     IndependentRolePairs([[String; 2]; 2]),
     IndependentRoleExpansion([Vec<String>; 2]),
     IndependentRolePairPredecessor {
@@ -741,7 +818,10 @@ enum GraphSources {
 
 #[derive(Eq, PartialEq)]
 enum GraphInputs {
+    DynamicGroup(Vec<patterns::PatternInputs>),
+    LinkedPeriod(Inputs, Vec<patterns::PatternInputs>),
     Explicit(Inputs),
+    CopiedGraphs(Inputs, Vec<Inputs>),
     IndependentRolePairs(Inputs, [(String, String); 2]),
     IndependentRoleExpansion(Inputs, IndependentExpansionRoots),
     Patterns(patterns::PatternInputs),
@@ -760,10 +840,13 @@ impl GraphInputs {
     fn role_id(&self) -> &str {
         match self {
             Self::Explicit(inputs)
+            | Self::LinkedPeriod(inputs, _)
+            | Self::CopiedGraphs(inputs, _)
             | Self::Mixed(inputs, _)
             | Self::IndependentRolePairs(inputs, _)
             | Self::IndependentRoleExpansion(inputs, _) => &inputs.roleid,
             Self::Patterns(inputs) | Self::PairedPatterns([inputs, _]) => inputs.role_id(),
+            Self::DynamicGroup(inputs) => inputs[0].role_id(),
             Self::PatternCards(inputs) => inputs.role_id(),
         }
     }
@@ -771,6 +854,12 @@ impl GraphInputs {
 
 impl GraphSources {
     fn from_document(document: &Value, readback: bool) -> Option<Self> {
+        let period = page_display_period(&document["pages"][0])?;
+        if period != 0 {
+            let fields = widget_fields_with_period(document, readback, "svggraph", period)?;
+            let ids = graph_item_ids(fields)?;
+            return (fields.len() == 5 && ids.len() == 2).then_some(Self::Explicit(ids));
+        }
         let fields = graph_fields(document, readback)?;
         let first = uint(field_value(fields, "ds.0.dataset_type", 0)?)?;
         let second = field_value(fields, "ds.1.dataset_type", 0).and_then(uint);
@@ -812,8 +901,16 @@ impl GraphSources {
 
     fn contract(&self) -> &'static str {
         match self {
+            Self::DynamicGroup(_) => dynamic_group::CONTRACT,
+            Self::LinkedPeriod(_) => linked_period::CONTRACT,
             Self::Explicit(_) => CONTRACT,
+            Self::ExplicitAppearance(_, appearance) => appearance.contract(),
+            Self::CopiedGraphs(sources) => sources.composition.contract(),
             Self::DirectItemAppend(_) => DIRECT_ITEM_APPEND_CONTRACT,
+            Self::RepeatedItems(_) => repeated_item::CONTRACT,
+            Self::GraphAndRepeatedItems(_) => graph_and_repeated_items::CONTRACT,
+            Self::SharedGrowth(_) => shared_growth::CONTRACT,
+            Self::SharedMixed(_) => shared_mixed::CONTRACT,
             Self::IndependentRolePairs(_) | Self::IndependentRolePairPredecessor { .. } => {
                 INDEPENDENT_ROLE_PAIRS_CONTRACT
             }
@@ -838,13 +935,101 @@ impl GraphSources {
 
     async fn read_inputs(&self, client: &ReadWriteGateway) -> crate::Result<Option<GraphInputs>> {
         Ok(match self {
+            Self::DynamicGroup(sources) => sources
+                .read_inputs(client.reader())
+                .await?
+                .map(GraphInputs::DynamicGroup),
+            Self::LinkedPeriod(sources) => sources
+                .read_inputs(client)
+                .await?
+                .map(|(items, masks)| GraphInputs::LinkedPeriod(items, masks)),
             Self::Explicit(ids) => client
                 .graph_create_inputs(ids, GraphCreateRole::Admin)
                 .await?
                 .map(GraphInputs::Explicit),
+            Self::ExplicitAppearance(ids, _) => client
+                .graph_create_inputs_with_discovery_limit(
+                    ids,
+                    GraphCreateRole::Admin,
+                    2..=3,
+                    None,
+                    0,
+                )
+                .await?
+                .map(GraphInputs::Explicit),
+            Self::CopiedGraphs(copied_pair::Sources { graphs, items, .. }) => {
+                let Some((first, remaining_graphs)) = graphs.split_first() else {
+                    return Ok(None);
+                };
+                let Some(first) = client
+                    .graph_create_inputs_with_discovery_limit(
+                        first,
+                        GraphCreateRole::Admin,
+                        2..=3,
+                        None,
+                        0,
+                    )
+                    .await?
+                else {
+                    return Ok(None);
+                };
+                let mut remaining = Vec::with_capacity(remaining_graphs.len() + items.len());
+                let sources = remaining_graphs
+                    .iter()
+                    .map(|ids| (ids.as_slice(), 2..=3))
+                    .chain(items.iter().map(|id| (std::slice::from_ref(id), 1..=1)));
+                for (ids, host_count) in sources {
+                    let Some(inputs) = client
+                        .graph_create_inputs_with_discovery_limit(
+                            ids,
+                            GraphCreateRole::Admin,
+                            host_count,
+                            None,
+                            0,
+                        )
+                        .await?
+                        .filter(|inputs| inputs.roleid == first.roleid)
+                    else {
+                        return Ok(None);
+                    };
+                    remaining.push(inputs);
+                }
+                Some(GraphInputs::CopiedGraphs(first, remaining))
+            }
             Self::DirectItemAppend(id) => client
                 .graph_create_inputs(std::slice::from_ref(id), GraphCreateRole::Admin)
                 .await?
+                .map(GraphInputs::Explicit),
+            Self::RepeatedItems(ids) => client
+                .graph_create_inputs_for_hosts(
+                    ids,
+                    GraphCreateRole::Admin,
+                    ids.len()..=ids.len(),
+                    None,
+                )
+                .await?
+                .filter(repeated_item::ordinary_same_metric)
+                .map(GraphInputs::Explicit),
+            Self::GraphAndRepeatedItems(sources) => client
+                .graph_create_inputs_with_discovery_limit(
+                    &sources.inventory_itemids(),
+                    GraphCreateRole::Admin,
+                    sources.host_count()..=sources.host_count(),
+                    None,
+                    sources.discovery_limit(),
+                )
+                .await?
+                .filter(|inputs| sources.accepts_inputs(inputs))
+                .map(GraphInputs::Explicit),
+            Self::SharedGrowth(sources) => client
+                .graph_create_inputs_for_hosts(&sources.ids(), GraphCreateRole::Admin, 3..=16, None)
+                .await?
+                .filter(|inputs| sources.accepts_inputs(inputs).is_some())
+                .map(GraphInputs::Explicit),
+            Self::SharedMixed(sources) => client
+                .graph_create_inputs_for_hosts(&sources.ids(), GraphCreateRole::Admin, 2..=6, None)
+                .await?
+                .filter(|inputs| sources.accepts_inputs(inputs).is_some())
                 .map(GraphInputs::Explicit),
             Self::IndependentRolePairs(pages) => {
                 client.independent_role_inputs(pages, None).await?
@@ -1477,11 +1662,24 @@ pub(super) fn graph_readback_supported(document: &Value) -> bool {
         return false;
     };
     split_graph_documents(document).is_some_and(|widgets| {
-        if rotation == DashboardRotation::LEGACY_DEFAULT {
+        if rotation == DashboardRotation::LEGACY_DEFAULT && !has_nondefault_page_period(document) {
             return widgets.iter().all(|widget| GraphSources::from_document(widget, true).is_some());
         }
         let [widget] = widgets.as_slice() else { return false };
         matches!(GraphSources::from_document(widget, true), Some(GraphSources::Explicit(ids)) if ids.len() == 2)
+    })
+}
+
+pub(super) fn page_display_period(page: &Value) -> Option<u32> {
+    uint(&page["display_period"])
+        .filter(|period| zdashstitch_core::formats::Page::valid_display_period(*period))
+}
+
+pub(super) fn has_nondefault_page_period(document: &Value) -> bool {
+    document["pages"].as_array().is_some_and(|pages| {
+        pages
+            .iter()
+            .any(|page| page_display_period(page) != Some(0))
     })
 }
 
@@ -1556,6 +1754,15 @@ fn graph_fields(document: &Value, readback: bool) -> Option<&[Value]> {
 /// A single page with one isolated widget. Generated IDs are accepted only
 /// when reading the resulting dashboard.
 fn widget_fields<'a>(document: &'a Value, readback: bool, kind: &str) -> Option<&'a [Value]> {
+    widget_fields_with_period(document, readback, kind, 0)
+}
+
+fn widget_fields_with_period<'a>(
+    document: &'a Value,
+    readback: bool,
+    kind: &str,
+    page_period: u32,
+) -> Option<&'a [Value]> {
     if !readback
         && !allowed_keys(
             document,
@@ -1584,7 +1791,7 @@ fn widget_fields<'a>(document: &'a Value, readback: bool, kind: &str) -> Option<
     ) || page["name"].as_str().is_none()
         || widget["name"].as_str().is_none()
         || widget["type"] != kind
-        || uint(&page["display_period"]) != Some(0)
+        || uint(&page["display_period"]) != Some(page_period)
         || uint(&widget["view_mode"]) != Some(0)
     {
         return None;
@@ -1686,6 +1893,83 @@ fn graph_item_ids(fields: &[Value]) -> Option<Vec<String>> {
     .then_some(ids)
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum GraphAppearance {
+    HostLabels,
+    HiddenLegend,
+    HostLabelsHiddenLegend,
+}
+
+impl GraphAppearance {
+    fn contract(self) -> &'static str {
+        match self {
+            Self::HostLabels => "create_portable_graph_host_labels_8_0_0",
+            Self::HiddenLegend => "create_portable_graph_hidden_legend_8_0_0",
+            Self::HostLabelsHiddenLegend => "create_portable_graph_host_labels_hidden_legend_8_0_0",
+        }
+    }
+
+    fn fingerprint(self, document: &Value) -> Option<String> {
+        let domain: &[u8] = match self {
+            Self::HostLabels => b"zdashstitch-create-graph-host-labels-8-0-0\0",
+            Self::HiddenLegend => b"zdashstitch-create-graph-hidden-legend-8-0-0\0",
+            Self::HostLabelsHiddenLegend => {
+                b"zdashstitch-create-graph-host-labels-hidden-legend-8-0-0\0"
+            }
+        };
+        content_fingerprint_with_domain(document, domain)
+    }
+}
+
+fn explicit_graph_appearance(
+    document: &Value,
+    readback: bool,
+) -> Option<(Vec<String>, GraphAppearance)> {
+    if dashboard_rotation(document)? != DashboardRotation::LEGACY_DEFAULT {
+        return None;
+    }
+    let fields = graph_fields(document, readback)?;
+    let (ids, appearance) = explicit_graph_rows_and_appearance(fields)?;
+    Some((ids, appearance?))
+}
+
+fn explicit_graph_rows_and_appearance(
+    fields: &[Value],
+) -> Option<(Vec<String>, Option<GraphAppearance>)> {
+    let mut labels = false;
+    let mut legend = false;
+    let mut rows = Vec::new();
+    for field in fields {
+        if in_dataset(field, "ds.") {
+            rows.push(field.clone());
+            continue;
+        }
+        if text(field.get("type")).as_deref() != Some("0") {
+            return None;
+        }
+        match (field["name"].as_str()?, text(field.get("value"))?.as_str()) {
+            ("show_hostnames", "0" | "1" | "2") if !labels => labels = true,
+            ("legend", "0") if !legend => legend = true,
+            _ => return None,
+        }
+    }
+    let appearance = match (labels, legend) {
+        (true, false) => Some(GraphAppearance::HostLabels),
+        (false, true) => Some(GraphAppearance::HiddenLegend),
+        (true, true) => Some(GraphAppearance::HostLabelsHiddenLegend),
+        (false, false) => None,
+    };
+    Some((graph_item_ids(&rows)?, appearance))
+}
+
+pub(super) fn appearance_readback_fingerprint(document: &Value) -> Option<String> {
+    if !allowed_readback_dashboard_keys(document) || unique_composition_ids(document).is_none() {
+        return None;
+    }
+    let (_, appearance) = explicit_graph_appearance(document, true)?;
+    appearance.fingerprint(document)
+}
+
 pub(super) async fn monitored_hosts(
     reader: &ReadOnlyGateway,
     hostids: Vec<&str>,
@@ -1752,8 +2036,24 @@ pub(crate) async fn current_lld_origin(
 }
 
 #[derive(Clone, Copy)]
-enum GraphVerification {
+enum GraphVerification<'a> {
     Standard,
+    DynamicGroup(&'a [ConfirmedPatternDataset]),
+    LinkedPeriod {
+        masks: &'a [ConfirmedPatternDataset],
+        lld_rows: &'a [ConfirmedGraphLldRow],
+        for_update: bool,
+    },
+    Appearance(GraphAppearance),
+    CopiedGraphs(copied_pair::Composition),
+    RepeatedItem,
+    GraphAndRepeatedItems,
+    RepeatedGrowth,
+    SharedGrowth(&'a [usize]),
+    SharedMixed {
+        groups: &'a [(usize, bool)],
+        role_len: usize,
+    },
     HostExpansion,
     AppendLinkedItem,
     AppendDirectItem,
@@ -1761,6 +2061,70 @@ enum GraphVerification {
 }
 
 impl ReadWriteGateway {
+    pub async fn verify_eight_zero_linked_period_create(
+        &self,
+        document: &Value,
+        connection_id: &str,
+        local_fingerprint: &str,
+        name: &str,
+        review: &[ConfirmedPatternDataset],
+        lld_rows: &[ConfirmedGraphLldRow],
+    ) -> std::result::Result<VerifiedDashboardCreate, CreateRejection> {
+        self.verify_eight_zero_portable_graphs(
+            document,
+            connection_id,
+            local_fingerprint,
+            name,
+            GraphVerification::LinkedPeriod {
+                masks: review,
+                lld_rows,
+                for_update: false,
+            },
+        )
+        .await
+    }
+
+    pub async fn verify_eight_zero_linked_period_update_proposal(
+        &self,
+        document: &Value,
+        connection_id: &str,
+        local_fingerprint: &str,
+        name: &str,
+        review: &[ConfirmedPatternDataset],
+        lld_rows: &[ConfirmedGraphLldRow],
+    ) -> std::result::Result<VerifiedDashboardCreate, CreateRejection> {
+        self.verify_eight_zero_portable_graphs(
+            document,
+            connection_id,
+            local_fingerprint,
+            name,
+            GraphVerification::LinkedPeriod {
+                masks: review,
+                lld_rows,
+                for_update: true,
+            },
+        )
+        .await
+    }
+
+    pub async fn verify_eight_zero_dynamic_group_create(
+        &self,
+        document: &Value,
+        connection_id: &str,
+        local_fingerprint: &str,
+        name: &str,
+        review: &[ConfirmedPatternDataset],
+    ) -> std::result::Result<VerifiedDashboardCreate, CreateRejection> {
+        self.verify_eight_zero_portable_graphs(
+            document,
+            connection_id,
+            local_fingerprint,
+            name,
+            GraphVerification::DynamicGroup(review),
+        )
+        .await
+    }
+
     async fn graph_create_inputs(
         &self,
         itemids: &[String],
@@ -1777,6 +2141,18 @@ impl ReadWriteGateway {
         role: GraphCreateRole,
         host_count: std::ops::RangeInclusive<usize>,
         replaced_item: Option<&str>,
+    ) -> crate::Result<Option<Inputs>> {
+        self.graph_create_inputs_with_discovery_limit(itemids, role, host_count, replaced_item, 2)
+            .await
+    }
+
+    async fn graph_create_inputs_with_discovery_limit(
+        &self,
+        itemids: &[String],
+        role: GraphCreateRole,
+        host_count: std::ops::RangeInclusive<usize>,
+        replaced_item: Option<&str>,
+        max_discovered: usize,
     ) -> crate::Result<Option<Inputs>> {
         let reader = self.reader();
         let Some(roleid) = role.read(reader).await? else {
@@ -1802,7 +2178,7 @@ impl ReadWriteGateway {
         }
         let mut discovered_origins = Vec::new();
         for item in items.iter().filter(|item| uint(&item["flags"]) == Some(4)) {
-            if discovered_origins.len() == 2 {
+            if discovered_origins.len() == max_discovered {
                 return Ok(None);
             }
             let Some(origin) = current_lld_origin(reader, item).await? else {
@@ -1953,6 +2329,177 @@ impl ReadWriteGateway {
         .await
     }
 
+    /// Also accept one independently verified appearance setting when creating a new private dashboard.
+    pub async fn verify_eight_zero_portable_graph_new_dashboard(
+        &self,
+        document: &Value,
+        connection_id: &str,
+        local_fingerprint: &str,
+        name: &str,
+    ) -> std::result::Result<VerifiedDashboardCreate, CreateRejection> {
+        let scope = explicit_graph_appearance(document, false)
+            .map_or(GraphVerification::Standard, |(_, appearance)| {
+                GraphVerification::Appearance(appearance)
+            });
+        self.verify_eight_zero_portable_graphs(
+            document,
+            connection_id,
+            local_fingerprint,
+            name,
+            scope,
+        )
+        .await
+    }
+
+    /// Create-only proof for a copied page with two explicitly bound graphs.
+    pub async fn verify_eight_zero_copied_graph_pair_create(
+        &self,
+        document: &Value,
+        connection_id: &str,
+        local_fingerprint: &str,
+        name: &str,
+    ) -> std::result::Result<VerifiedDashboardCreate, CreateRejection> {
+        self.verify_eight_zero_portable_graphs(
+            document,
+            connection_id,
+            local_fingerprint,
+            name,
+            GraphVerification::CopiedGraphs(copied_pair::Composition::Pair),
+        )
+        .await
+    }
+
+    /// Create-only proof for two copied graphs and one directly bound Item value widget.
+    pub async fn verify_eight_zero_copied_graph_pair_and_item_create(
+        &self,
+        document: &Value,
+        connection_id: &str,
+        local_fingerprint: &str,
+        name: &str,
+    ) -> std::result::Result<VerifiedDashboardCreate, CreateRejection> {
+        self.verify_eight_zero_portable_graphs(
+            document,
+            connection_id,
+            local_fingerprint,
+            name,
+            GraphVerification::CopiedGraphs(copied_pair::Composition::PairAndItem),
+        )
+        .await
+    }
+
+    /// Create-only proof for two copied graphs and two to four direct Item value widgets.
+    pub async fn verify_eight_zero_copied_graph_pair_and_items_create(
+        &self,
+        document: &Value,
+        connection_id: &str,
+        local_fingerprint: &str,
+        name: &str,
+    ) -> std::result::Result<VerifiedDashboardCreate, CreateRejection> {
+        self.verify_eight_zero_portable_graphs(
+            document,
+            connection_id,
+            local_fingerprint,
+            name,
+            GraphVerification::CopiedGraphs(copied_pair::Composition::PairAndItems),
+        )
+        .await
+    }
+
+    /// Create-only proof for a copied pair with direct cards and a singleton page.
+    pub async fn verify_eight_zero_copied_graph_pair_and_items_two_pages_create(
+        &self,
+        document: &Value,
+        connection_id: &str,
+        local_fingerprint: &str,
+        name: &str,
+    ) -> std::result::Result<VerifiedDashboardCreate, CreateRejection> {
+        self.verify_eight_zero_portable_graphs(
+            document,
+            connection_id,
+            local_fingerprint,
+            name,
+            GraphVerification::CopiedGraphs(copied_pair::Composition::PairAndItemsTwoPages),
+        )
+        .await
+    }
+
+    /// Create-only proof for a copied pair with direct cards, a graph page and a two-card page.
+    pub async fn verify_eight_zero_copied_graph_pair_and_items_three_pages_create(
+        &self,
+        document: &Value,
+        connection_id: &str,
+        local_fingerprint: &str,
+        name: &str,
+    ) -> std::result::Result<VerifiedDashboardCreate, CreateRejection> {
+        self.verify_eight_zero_portable_graphs(
+            document,
+            connection_id,
+            local_fingerprint,
+            name,
+            GraphVerification::CopiedGraphs(copied_pair::Composition::PairAndItemsThreePages),
+        )
+        .await
+    }
+
+    pub async fn verify_eight_zero_copied_graph_item_and_clocks_create(
+        &self,
+        document: &Value,
+        connection_id: &str,
+        local_fingerprint: &str,
+        name: &str,
+    ) -> std::result::Result<VerifiedDashboardCreate, CreateRejection> {
+        self.verify_eight_zero_portable_graphs(
+            document,
+            connection_id,
+            local_fingerprint,
+            name,
+            GraphVerification::CopiedGraphs(copied_pair::Composition::GraphItemAndClocks),
+        )
+        .await
+    }
+
+    /// Verify a private create containing one logical Item value card expanded
+    /// to two or three distinct, monitored hosts on a single page.
+    pub async fn verify_eight_zero_portable_repeated_item_create(
+        &self,
+        document: &Value,
+        connection_id: &str,
+        local_fingerprint: &str,
+        name: &str,
+    ) -> std::result::Result<VerifiedDashboardCreate, CreateRejection> {
+        self.verify_eight_zero_portable_graphs(
+            document,
+            connection_id,
+            local_fingerprint,
+            name,
+            GraphVerification::RepeatedItem,
+        )
+        .await
+    }
+
+    /// Verify a private create containing a two-row explicit Graph followed
+    /// by two through sixteen Item value cards. For four or more cards,
+    /// the Graph uses the first two card hosts in order. It may share both
+    /// card items or use a metric distinct from the card metric in each row.
+    /// Two or three cards also allow independent Graph sources elsewhere
+    /// among the card hosts.
+    pub async fn verify_eight_zero_portable_graph_and_repeated_items_create(
+        &self,
+        document: &Value,
+        connection_id: &str,
+        local_fingerprint: &str,
+        name: &str,
+    ) -> std::result::Result<VerifiedDashboardCreate, CreateRejection> {
+        self.verify_eight_zero_portable_graphs(
+            document,
+            connection_id,
+            local_fingerprint,
+            name,
+            GraphVerification::GraphAndRepeatedItems,
+        )
+        .await
+    }
+
     /// The three-host composition is verified only as input to linked Update.
     pub async fn verify_eight_zero_portable_host_expansion(
         &self,
@@ -2023,19 +2570,96 @@ impl ReadWriteGateway {
         .await
     }
 
+    pub(super) async fn verify_repeated_growth_sources(
+        &self,
+        document: &Value,
+        connection: &str,
+        local_fingerprint: &str,
+        name: &str,
+    ) -> std::result::Result<VerifiedDashboardCreate, CreateRejection> {
+        self.verify_eight_zero_portable_graphs(
+            document,
+            connection,
+            local_fingerprint,
+            name,
+            GraphVerification::RepeatedGrowth,
+        )
+        .await
+    }
+
+    pub(super) async fn verify_shared_growth_sources(
+        &self,
+        document: &Value,
+        connection: &str,
+        local_fingerprint: &str,
+        name: &str,
+        changed: &[usize],
+    ) -> std::result::Result<VerifiedDashboardCreate, CreateRejection> {
+        self.verify_eight_zero_portable_graphs(
+            document,
+            connection,
+            local_fingerprint,
+            name,
+            GraphVerification::SharedGrowth(changed),
+        )
+        .await
+    }
+
+    pub async fn verify_eight_zero_shared_mixed_create(
+        &self,
+        document: &Value,
+        connection: &str,
+        local_fingerprint: &str,
+        name: &str,
+        groups: &[(usize, bool)],
+    ) -> std::result::Result<VerifiedDashboardCreate, CreateRejection> {
+        self.verify_shared_mixed_sources(document, connection, local_fingerprint, name, groups, 2)
+            .await
+    }
+
+    pub(super) async fn verify_shared_mixed_sources(
+        &self,
+        document: &Value,
+        connection: &str,
+        local_fingerprint: &str,
+        name: &str,
+        groups: &[(usize, bool)],
+        role_len: usize,
+    ) -> std::result::Result<VerifiedDashboardCreate, CreateRejection> {
+        self.verify_eight_zero_portable_graphs(
+            document,
+            connection,
+            local_fingerprint,
+            name,
+            GraphVerification::SharedMixed { groups, role_len },
+        )
+        .await
+    }
+
     async fn verify_eight_zero_portable_graphs(
         &self,
         document: &Value,
         connection_id: &str,
         local_fingerprint: &str,
         name: &str,
-        scope: GraphVerification,
+        scope: GraphVerification<'_>,
     ) -> std::result::Result<VerifiedDashboardCreate, CreateRejection> {
         let unverified = || {
             CreateRejection::new(CreateRejectionCode::ContractUnverified).with(
                 "contract",
                 match scope {
                     GraphVerification::Standard => CONTRACT,
+                    GraphVerification::DynamicGroup(_) => dynamic_group::CONTRACT,
+                    GraphVerification::LinkedPeriod { .. } => linked_period::CONTRACT,
+                    GraphVerification::Appearance(appearance) => appearance.contract(),
+                    GraphVerification::CopiedGraphs(composition) => composition.contract(),
+                    GraphVerification::RepeatedItem => repeated_item::CONTRACT,
+                    GraphVerification::GraphAndRepeatedItems => graph_and_repeated_items::CONTRACT,
+                    GraphVerification::RepeatedGrowth => {
+                        super::portable_update::REPEATED_GROWTH_CONTRACT
+                    }
+                    GraphVerification::SharedGrowth(_) => shared_growth::CONTRACT,
+                    GraphVerification::SharedMixed { .. } => shared_mixed::CONTRACT,
                     GraphVerification::HostExpansion => HOST_EXPANSION_CONTRACT,
                     GraphVerification::AppendLinkedItem => LINKED_ITEM_APPEND_CONTRACT,
                     GraphVerification::AppendDirectItem => DIRECT_ITEM_APPEND_CONTRACT,
@@ -2069,7 +2693,62 @@ impl ReadWriteGateway {
                 .with("contract", ROTATION_CONTRACT)
         };
         let widget_count = widgets.len();
+        let standard_page_period = has_nondefault_page_period(document)
+            && !matches!(scope, GraphVerification::LinkedPeriod { .. });
+        let period_unverified = || {
+            CreateRejection::new(CreateRejectionCode::ContractUnverified)
+                .with("contract", PAGE_PERIOD_CONTRACT)
+        };
+        if standard_page_period
+            && !(matches!(scope, GraphVerification::Standard) && widget_count == 1)
+        {
+            return Err(period_unverified());
+        }
         let mixed_shape = match scope {
+            GraphVerification::DynamicGroup(_) => Some(GraphSources::DynamicGroup(
+                dynamic_group::Sources::from_document(document, false)
+                    .ok_or_else(|| shape("widget"))?,
+            )),
+            GraphVerification::LinkedPeriod {
+                lld_rows,
+                for_update,
+                ..
+            } => Some(GraphSources::LinkedPeriod(
+                linked_period::Sources::from_document(document, &widgets, false)
+                    .filter(|sources| for_update || !sources.is_growth_proposal())
+                    .and_then(|sources| sources.with_lld_rows(lld_rows))
+                    .ok_or_else(|| shape("widget"))?,
+            )),
+            GraphVerification::Appearance(expected) => {
+                let (ids, appearance) = explicit_graph_appearance(document, false)
+                    .filter(|(_, appearance)| *appearance == expected)
+                    .ok_or_else(|| shape("widget"))?;
+                Some(GraphSources::ExplicitAppearance(ids, appearance))
+            }
+            GraphVerification::CopiedGraphs(composition) => Some(GraphSources::CopiedGraphs(
+                composition
+                    .sources(document, &widgets, false)
+                    .ok_or_else(|| shape("widget"))?,
+            )),
+            GraphVerification::RepeatedItem => Some(GraphSources::RepeatedItems(
+                repeated_item::item_ids(document, &widgets, false)
+                    .ok_or_else(|| shape("widget"))?,
+            )),
+            GraphVerification::GraphAndRepeatedItems => Some(GraphSources::GraphAndRepeatedItems(
+                graph_and_repeated_items::Sources::from_document(document, &widgets, false)
+                    .ok_or_else(|| shape("widget"))?,
+            )),
+            GraphVerification::RepeatedGrowth => Some(GraphSources::GraphAndRepeatedItems(
+                graph_and_repeated_items::Sources::growth(document, false)
+                    .ok_or_else(unverified)?,
+            )),
+            GraphVerification::SharedGrowth(changed) => Some(GraphSources::SharedGrowth(
+                shared_growth::Sources::from_document(document, changed).ok_or_else(unverified)?,
+            )),
+            GraphVerification::SharedMixed { groups, role_len } => Some(GraphSources::SharedMixed(
+                shared_mixed::Sources::from_document(document, groups, role_len)
+                    .ok_or_else(unverified)?,
+            )),
             GraphVerification::Standard => graph_and_item_sources(document, &widgets, false)
                 .or_else(|| pattern_graph_and_item_sources(document, &widgets, false))
                 .or_else(|| {
@@ -2127,6 +2806,28 @@ impl ReadWriteGateway {
                     CreateRejection::new(CreateRejectionCode::ContractUnverified)
                         .with("contract", sources.contract())
                 })?;
+            if let GraphVerification::DynamicGroup(review)
+            | GraphVerification::LinkedPeriod { masks: review, .. } = scope
+            {
+                let read = match &inputs {
+                    GraphInputs::DynamicGroup(read) => read.as_slice(),
+                    GraphInputs::LinkedPeriod(_, read) => read.as_slice(),
+                    _ => return Err(unverified()),
+                };
+                if read.len() != review.len()
+                    || !read
+                        .iter()
+                        .zip(review)
+                        .all(|(input, reviewed)| input.matches_review(reviewed))
+                {
+                    return Err(unverified());
+                }
+            }
+            if standard_page_period
+                && !matches!(&inputs, GraphInputs::Explicit(inputs) if inputs.hosts.len() == 2 && inputs.discovered_origins.is_empty())
+            {
+                return Err(period_unverified());
+            }
             if nondefault_rotation
                 && !matches!(&inputs, GraphInputs::Explicit(inputs) if inputs.hosts.len() == 2 && inputs.discovered_origins.is_empty())
             {
@@ -2153,7 +2854,19 @@ impl ReadWriteGateway {
         let mut params = document.clone();
         params["name"] = json!(name);
         params["private"] = json!("1");
-        let fingerprint = content_fingerprint(&params).ok_or_else(|| shape("dashboard"))?;
+        let fingerprint = match scope {
+            GraphVerification::DynamicGroup(_) => dynamic_group::fingerprint(&params),
+            GraphVerification::LinkedPeriod { .. } => linked_period::fingerprint(&params),
+            GraphVerification::Appearance(appearance) => appearance.fingerprint(&params),
+            GraphVerification::CopiedGraphs(composition) => composition.fingerprint(&params),
+            GraphVerification::RepeatedItem => repeated_item::fingerprint(&params),
+            GraphVerification::GraphAndRepeatedItems => {
+                graph_and_repeated_items::fingerprint(&params)
+            }
+            GraphVerification::SharedMixed { .. } => shared_mixed::create_fingerprint(&params),
+            _ => content_fingerprint(&params),
+        }
+        .ok_or_else(|| shape("dashboard"))?;
         let page_count = params["pages"]
             .as_array()
             .ok_or_else(|| shape("dashboard"))?
@@ -2330,6 +3043,141 @@ mod tests {
         let mut duplicate = graph;
         duplicate["pages"][0]["widgets"][0]["fields"][3]["value"] = json!("11");
         assert!(GraphSources::from_document(&duplicate, false).is_none());
+    }
+
+    #[test]
+    fn host_labels_shape_preserves_the_field_without_extending_other_graph_contracts() {
+        fn fields(graph: &mut Value) -> &mut Value {
+            &mut graph["pages"][0]["widgets"][0]["fields"]
+        }
+        let mut graph = explicit_graph();
+        let label_index = 5;
+        fields(&mut graph)
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("fields"))
+            .push(json!({"name":"show_hostnames","type":"0","value":"0"}));
+        let mut fingerprints = BTreeSet::new();
+        for value in [json!("0"), json!(1), json!("2")] {
+            fields(&mut graph)[label_index]["value"] = value;
+            assert_eq!(
+                explicit_graph_appearance(&graph, false),
+                Some((vec!["11".into(), "12".into()], GraphAppearance::HostLabels))
+            );
+            assert!(
+                fingerprints.insert(
+                    GraphAppearance::HostLabels
+                        .fingerprint(&graph)
+                        .unwrap_or_else(|| panic!("fingerprint"))
+                )
+            );
+            assert!(GraphSources::from_document(&graph, false).is_none());
+            assert!(two_row_graph_ids(&graph, false).is_none());
+        }
+        for value in [json!("02"), json!(3), json!(-1), json!(true), json!(null)] {
+            let mut invalid = graph.clone();
+            fields(&mut invalid)[label_index]["value"] = value;
+            assert!(explicit_graph_appearance(&invalid, false).is_none());
+        }
+        let mut invalid = graph.clone();
+        fields(&mut invalid)[label_index]["type"] = json!("1");
+        assert!(explicit_graph_appearance(&invalid, false).is_none());
+        for extra in [
+            fields(&mut graph)[label_index].clone(),
+            json!({"name":"unsupported","type":0,"value":"0"}),
+            json!({"name":"ds.0.hosts.0","type":1,"value":"*"}),
+            json!({"name":"time_period._reference","type":1,"value":"ABCDE._timeperiod"}),
+        ] {
+            let mut invalid = graph.clone();
+            fields(&mut invalid)
+                .as_array_mut()
+                .unwrap_or_else(|| panic!("fields"))
+                .push(extra);
+            assert!(explicit_graph_appearance(&invalid, false).is_none());
+        }
+        for (index, key, value) in [
+            (0, "value", json!(1)),
+            (3, "value", json!("11")),
+            (4, "name", json!("ds.0.color.0")),
+        ] {
+            let mut invalid = graph.clone();
+            fields(&mut invalid)[index][key] = value;
+            assert!(explicit_graph_appearance(&invalid, false).is_none());
+        }
+        let mut nondefault = graph.clone();
+        nondefault["auto_start"] = json!("0");
+        assert!(explicit_graph_appearance(&nondefault, false).is_none());
+        let mut multi = graph.clone();
+        multi["pages"] = json!([graph["pages"][0], graph["pages"][0]]);
+        assert!(explicit_graph_appearance(&multi, false).is_none());
+    }
+
+    #[test]
+    fn host_labels_and_hidden_legend_are_bound_together() {
+        let mut graph = explicit_graph();
+        let fields = graph["pages"][0]["widgets"][0]["fields"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("fields"));
+        fields.push(json!({"name":"show_hostnames","type":0,"value":"2"}));
+        fields.push(json!({"name":"legend","type":0,"value":"0"}));
+        assert_eq!(
+            explicit_graph_appearance(&graph, false),
+            Some((
+                vec!["11".into(), "12".into()],
+                GraphAppearance::HostLabelsHiddenLegend
+            ))
+        );
+        let original = GraphAppearance::HostLabelsHiddenLegend.fingerprint(&graph);
+        let mut changed = graph.clone();
+        changed["pages"][0]["widgets"][0]["fields"][5]["value"] = json!("1");
+        assert_ne!(
+            original,
+            GraphAppearance::HostLabelsHiddenLegend.fingerprint(&changed)
+        );
+        changed["pages"][0]["widgets"][0]["fields"][6]["value"] = json!("1");
+        assert!(explicit_graph_appearance(&changed, false).is_none());
+        let mut duplicate = graph.clone();
+        duplicate["pages"][0]["widgets"][0]["fields"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("fields"))
+            .push(json!({"name":"legend","type":0,"value":"0"}));
+        assert!(explicit_graph_appearance(&duplicate, false).is_none());
+    }
+
+    #[test]
+    fn hidden_legend_uses_its_own_fingerprint_and_accepts_only_the_disabled_form() {
+        let mut graph = explicit_graph();
+        assert!(super::super::clone_8_0::supported_content(&graph).is_some());
+        graph["pages"][0]["widgets"][0]["fields"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("fields"))
+            .push(json!({"name":"legend","type":0,"value":"0"}));
+        assert_eq!(
+            explicit_graph_appearance(&graph, false),
+            Some((
+                vec!["11".into(), "12".into()],
+                GraphAppearance::HiddenLegend
+            ))
+        );
+        assert!(GraphSources::from_document(&graph, false).is_none());
+        assert!(two_row_graph_ids(&graph, false).is_none());
+        assert!(super::super::clone_8_0::supported_content(&graph).is_none());
+        assert_ne!(
+            GraphAppearance::HiddenLegend.fingerprint(&graph),
+            GraphAppearance::HostLabels.fingerprint(&graph)
+        );
+        assert_ne!(
+            GraphAppearance::HiddenLegend.fingerprint(&graph),
+            content_fingerprint(&graph)
+        );
+        for field in [
+            json!({"name":"legend","type":0,"value":"1"}),
+            json!({"name":"legend","type":1,"value":"0"}),
+            json!({"name":"legend","type":0,"value":"00"}),
+            json!({"name":"legend_lines","type":0,"value":"2"}),
+        ] {
+            graph["pages"][0]["widgets"][0]["fields"][5] = field;
+            assert!(explicit_graph_appearance(&graph, false).is_none());
+        }
     }
 
     #[test]

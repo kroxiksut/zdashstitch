@@ -1329,6 +1329,11 @@ async fn clone_growth_reviews_and_publishes_only_the_selected_extra_series() {
     assert_eq!(blocked["code"], "clone_growth_single_host_widget");
 
     request["growth"]["sample"] = samples[1]["field"].clone();
+    let mut keep_first = request.clone();
+    keep_first["hosts"]["10"] = Value::Null;
+    let (status, blocked) = app.call("POST", &preview_uri, Some(keep_first)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{blocked}");
+    assert_eq!(blocked["code"], "clone_growth_pair_replacement_required");
     let (status, preview) = app.call("POST", &preview_uri, Some(request.clone())).await;
     assert_eq!(status, StatusCode::OK, "{preview}");
     assert_eq!(preview["before"].as_array().map(Vec::len), Some(2));
@@ -1380,6 +1385,13 @@ async fn clone_growth_reviews_and_publishes_only_the_selected_extra_series() {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{plan}");
+    assert!(plan["handle"].is_string());
+    assert!(plan["plan_id"].is_string());
+    assert!(
+        !app.methods()
+            .iter()
+            .any(|method| matches!(method.as_str(), "dashboard.create" | "dashboard.update"))
+    );
     let (status, outcome) = app
         .call(
             "POST",

@@ -1,0 +1,15 @@
+format: zdashstitch.project/v4
+project_id: page-period-demo
+kind: page
+declared_compatibility:
+  minimum: 8.0.0
+  maximum_exclusive: 8.1.0
+provenance:
+  kind: local
+catalogs: []
+roles: {}
+root:
+  id: page-period-demo
+  name: Details
+  display_period: 60
+  widgets: []

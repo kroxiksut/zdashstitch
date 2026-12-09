@@ -20,7 +20,10 @@ use super::formats::{
     StoredValueMapping, WORKCOPY_FORMAT, WorkcopyFile, WorkcopySource,
 };
 use super::store::LocalStore;
-use super::view::{self, DamagedDraft, DashboardProperties, DraftDetail, DraftList, DraftSummary};
+use super::view::{
+    self, DamagedDraft, DashboardProperties, DraftDetail, DraftList, DraftSummary,
+    StaticWidgetAppearance,
+};
 use super::{WorkcopyError, is_connection_id, is_workcopy_id};
 use crate::AppSettings;
 
@@ -212,6 +215,7 @@ pub struct PreviewWidget {
     pub sources: Vec<PreviewGraphSource>,
     /// Some sources were hidden, unavailable, patterned or beyond the bound.
     pub sources_partial: bool,
+    pub static_appearance: Option<StaticWidgetAppearance>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -511,6 +515,7 @@ impl WorkcopyService {
             .map_err(|error| zabbix_error(&error))?
             .ok_or_else(|| WorkcopyError::new("not_visible_or_denied"))?;
         let registry = Self::registry_for_version(snapshot.server_version())?;
+        let version = snapshot.server_version().to_string();
         let raw = snapshot.raw_api_document();
         let analysis = snapshot.analyze().map_err(|error| zabbix_error(&error))?;
         let mut distinct: BTreeMap<DependencyKind, BTreeSet<String>> = BTreeMap::new();
@@ -627,7 +632,7 @@ impl WorkcopyService {
                     .count();
             }
             // The same structure view as a draft («Структура», P2-05E).
-            let page_view = view::page_view(page, &registry);
+            let page_view = view::page_view_for_version(page, &registry, Some(&version));
             let page_widgets: Vec<PreviewWidget> = page_view
                 .widgets
                 .into_iter()
@@ -692,6 +697,7 @@ impl WorkcopyService {
                         editable: widget.editable,
                         sources,
                         sources_partial,
+                        static_appearance: widget.static_appearance,
                     }
                 })
                 .collect();
@@ -788,6 +794,16 @@ impl WorkcopyService {
             let last_read_at_ms = now_ms();
             match last {
                 Some(last) if last.fingerprint() == first.fingerprint() => {
+                    let selected_page = match &request.scope {
+                        ImportScope::Page { dashboard_pageid } => Some(dashboard_pageid.as_str()),
+                        ImportScope::Dashboard => None,
+                    };
+                    let preview_observation = crate::offline_preview::SnapshotObservation::capture(
+                        reader,
+                        &last,
+                        selected_page,
+                    )
+                    .await;
                     return self.commit(
                         connection_id,
                         reader.identity().fingerprint(),
@@ -797,6 +813,7 @@ impl WorkcopyService {
                         last_read_at_ms,
                         metadata,
                         attempt,
+                        preview_observation,
                     );
                 }
                 last => changes.push((
@@ -840,6 +857,7 @@ impl WorkcopyService {
         last_read_at_ms: u64,
         local_metadata: LocalMetadata,
         attempts: u8,
+        preview_observation: Option<crate::offline_preview::SnapshotObservation>,
     ) -> Result<ImportOutcome, WorkcopyError> {
         let raw = snapshot.raw_api_document();
         let analysis = snapshot.analyze().map_err(|error| zabbix_error(&error))?;
@@ -924,6 +942,7 @@ impl WorkcopyService {
                 source_checked_at_ms: last_read_at_ms,
                 page_count,
                 widget_count,
+                preview_observation,
             },
             operations: Vec::new(),
             created_dashboards: Vec::new(),

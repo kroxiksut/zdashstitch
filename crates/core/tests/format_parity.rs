@@ -470,6 +470,7 @@ fn legacy_migration_requires_an_explicit_root_and_keeps_source_separate() {
 
 fn empty_page(number: usize) -> Page {
     Page {
+        display_period: None,
         id: format!("extra-page-{number:02}"),
         name: format!("Page {number}"),
         widgets: Vec::new(),

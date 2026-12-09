@@ -142,6 +142,12 @@ pub(crate) struct BaseReference {
     /// Size of the draft scope in Base, for lists without reading the snapshot.
     pub page_count: u32,
     pub widget_count: u32,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::offline_preview::SnapshotObservation::decode"
+    )]
+    pub preview_observation: Option<crate::offline_preview::SnapshotObservation>,
 }
 
 /// A dashboard created on the server from this copy (O-022). Written only

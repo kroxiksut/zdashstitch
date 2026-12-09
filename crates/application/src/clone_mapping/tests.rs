@@ -105,6 +105,7 @@ fn mapped(slot_ids: &[(&str, &str)]) -> SourceHostMapping {
         })
         .collect();
     SourceHostMapping {
+        added_series: None,
         role_id: SourceRoleId("postgres".to_owned()),
         source_host: host("100"),
         decision: SourceHostDecision::TargetSlots(slots),
@@ -199,6 +200,7 @@ fn storage_setup_with_snapshot(
                 source_checked_at_ms: 1,
                 page_count,
                 widget_count,
+                preview_observation: None,
             },
             operations: Vec::new(),
             created_dashboards: Vec::new(),
@@ -258,6 +260,7 @@ fn target_slots_and_metric_results_keep_the_explicit_order() {
         .collect::<Vec<_>>();
 
     let mapping = SourceHostMapping {
+        added_series: None,
         role_id: SourceRoleId("postgres".to_owned()),
         source_host: host("100"),
         decision: SourceHostDecision::TargetSlots(slots),
@@ -311,6 +314,7 @@ fn match_and_applicability_are_independent_axes() {
 #[test]
 fn explicit_keep_source_is_informational_and_has_no_target_resolution() {
     let mapping = SourceHostMapping {
+        added_series: None,
         role_id: SourceRoleId("shared-load-balancer".to_owned()),
         source_host: host("100"),
         decision: SourceHostDecision::KeepSource,
@@ -1541,6 +1545,7 @@ fn mapping_for_reference(
     reference: ReferenceMapping,
 ) -> SourceHostMapping {
     SourceHostMapping {
+        added_series: None,
         role_id: SourceRoleId(role.to_owned()),
         source_host: host(source_hostid),
         decision: SourceHostDecision::TargetSlots(slots),
@@ -2399,6 +2404,7 @@ async fn clone_revalidation_marks_disappeared_lld_and_changed_pattern_in_a_new_r
             .unwrap_or_else(|| panic!("target host")),
     };
     let mappings = vec![SourceHostMapping {
+        added_series: None,
         role_id: SourceRoleId("postgres".to_owned()),
         source_host: resolved.source_host,
         decision: SourceHostDecision::TargetSlots(vec![target_slot.clone()]),

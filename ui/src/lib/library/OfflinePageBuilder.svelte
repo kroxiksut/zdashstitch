@@ -2,17 +2,22 @@
   import { onMount, tick, untrack } from 'svelte';
   import { ApiFailure } from '../api';
   import type { I18n, MessageId } from '../i18n';
-  import { createCatalogClient, portableWidgetTitle, type CatalogMetric, type CatalogSummary, type NewOfflinePage, type OfflinePage, type PageMetricChoice, type PageSeriesChoice, type PageRole, type PageHostSelection, type WidgetEvaluationProfile } from './client';
-  import { appendsThirdSlot, validNewRole, validSource, singleSource } from './offline-roles';
-  import { canonicalEditorState, pageRequestFromSaved, savedCatalogChoices, saveKnownPage } from './offline-edit';
+  import { createCatalogClient, portableWidgetTitle, type CatalogMetric, type CatalogSummary, type CopiedGraphDataset, type NewOfflinePage, type OfflinePage, type PageLayout, type PageMetricChoice, type PageSeriesChoice, type PageRole, type PageHostSelection, type WidgetEvaluationProfile } from './client';
+  import { appendsThirdSlot, nextSlotId, validNewRole, validSource, singleSource } from './offline-roles';
+  import { canonicalEditorState, duplicateMetricNames, filterCatalogMetrics, hasPendingEditorInput, isPageSaveRetryable, pageRequestFromSaved, savedCatalogChoices, savedMetricName, saveKnownPage, widgetFormChanged } from './offline-edit';
   import { draftPath, dashboardPagePath, internalLinkPath, parseRoute } from '../shell/router';
+  import { displayName, periodText, widgetTypeName } from '../shell/format';
   import { EditorHistory } from './editor-history';
   import { EditorAutosave } from './editor-autosave';
+  import { LocalCreateGuard } from './local-create-guard';
   import { createEditorSettingsClient, type EditorPreferences } from '../settings/editor';
   import { settingsPath } from '../shell/router';
   import EditorCanvas from './EditorCanvas.svelte';
+  import CopiedGraphRows from './CopiedGraphRows.svelte';
+  import { offlineWidgetPreview, offlineWidgetPreviewText } from './offline-widget-preview';
   import SensitivePreview from './SensitivePreview.svelte';
   import PortablePatternReview from './PortablePatternReview.svelte';
+  import { reviewConnectionKey } from './review-connection';
   import PortableLldReview from './PortableLldReview.svelte';
   import PortablePublication from '../publication/PortablePublication.svelte';
   import type { RecoveryStore } from '../publication/store.svelte';
@@ -20,23 +25,32 @@
   import RedactionPreview from './RedactionPreview.svelte';
   import SaveAsButton from './SaveAsButton.svelte';
   import ReusablePageActions from './ReusablePageActions.svelte';
-  import type { FixedLayout } from './editor-geometry';
+  import DashboardRoleGrowth from './DashboardRoleGrowth.svelte';
+  import { mixedLayoutPreview, repeatedItemLayoutPreview, type PreviewDashboard } from './editor-geometry';
   import { PageEditingSession, type EditorAccess } from './editor-session';
   import { PageClipboard, type ClipboardCode, type ClipboardContent, type ClipboardContext, type ClipboardIssue } from './editor-clipboard';
   import { emptyResolution, initialResolution, inspectResolvedPaste, applyResolvedPaste } from './editor-paste-resolution';
   import PasteResolutionForm from './PasteResolutionForm.svelte';
-  import { acceptsMetricType, compositionFindings, graphRowCount, graphRowForFreeSlot, sameMetric } from './editor-composition';
+  import { acceptsMetricType, compositionFindings, freeGraphPlaces, graphRowCount, graphRowForFreeSlot, MAX_GRAPH_SERIES, moveGraphSource, sameMetric } from './editor-composition';
   import { Dialog, resolveText, type LocalizedText } from '../components';
   import type { LayoutChange } from './editor-geometry';
 
-  let { i18n, initialPage = null, onchanged, clipboard = new PageClipboard(), view = 'edit', dashboardId, active = null, profile = null, recovery }: { i18n: I18n; initialPage?: OfflinePage | null; onchanged?: (page: OfflinePage) => void; clipboard?: PageClipboard; view?: 'edit' | 'checks'; dashboardId?: string; active?: ActiveConnection | null; profile?: ConnectionProfile | null; recovery?: RecoveryStore } = $props();
+  let { i18n, initialPage = null, onchanged, clipboard = new PageClipboard(), view = 'edit', dashboardId, dashboardRoot, active = null, profile = null, recovery }: { i18n: I18n; initialPage?: OfflinePage | null; onchanged?: (page: OfflinePage) => void; clipboard?: PageClipboard; view?: 'edit' | 'checks'; dashboardId?: string; dashboardRoot?: PreviewDashboard; active?: ActiveConnection | null; profile?: ConnectionProfile | null; recovery?: RecoveryStore } = $props();
   const client = createCatalogClient(undefined, untrack(() => dashboardId));
+  const createGuard = new LocalCreateGuard();
+  let createUncertain = $state(false);
+  let createCheckLoading = $state(false);
+  let createCheckFailed = $state(false);
+  let createCandidates = $state<Array<{ local_id: string; name: string }> | null>(null);
+  let createAttemptName = $state('');
   const pagePath = (pageId: string): string => dashboardId ? dashboardPagePath(dashboardId, pageId) : draftPath(pageId, 'structure');
   type EditorCatalog = Omit<CatalogSummary, 'version'> & { version: number | null };
   let catalogs = $state<EditorCatalog[]>([]);
   let chosen = $state<EditorCatalog[]>([]);
   let metrics = $state<Record<string, CatalogMetric[]>>({});
+  const duplicateNames = $derived(Object.fromEntries(Object.entries(metrics).map(([key, entries]) => [key, duplicateMetricNames(entries)])));
   let selected = $state<PageSeriesChoice[]>([]);
+  let metricQuery = $state('');
   let roles = $state<Record<string, PageRole>>({ source: { cardinality: 'one', slots: ['source-01'] } });
   let roleId = $state('');
   let cardinality = $state<'one' | 'many'>('many');
@@ -45,8 +59,13 @@
   let roleInUse = $state(false);
   let editingRole = $state<string | null>(null);
   const newRole = $derived<PageRole>({ cardinality, slots: slotLines.split(/\r?\n/).map((slot) => slot.trim()).filter(Boolean) });
+  const suggestedSlot = $derived(nextSlotId(newRole, roles));
+  const canAddSlot = $derived(suggestedSlot !== null && slotLines.trimEnd().length + suggestedSlot.length + 1 <= 16640
+    && (dashboardId === undefined || (editingRole !== null && appendsThirdSlot(roles[editingRole], { ...newRole, slots: [...(newRole.slots ?? []), suggestedSlot] }))));
   let widgets = $state<NewOfflinePage['widgets']>([]);
   let opened = $state<OfflinePage | null>(null);
+  let lldReviewPending = $state(false);
+  let patternReviewPending = $state(false);
   let evaluationProfile = $state<WidgetEvaluationProfile>('8.0');
   const savedEvaluation = $derived((opened ?? initialPage)?.widget_evaluation);
   let editingWidget = $state<number | null>(null);
@@ -54,15 +73,18 @@
   let conflict = $state(false);
   let loadWarning = $state(false);
   let name = $state('');
+  let displayPeriod = $state<number | undefined>(undefined);
   let widgetTitle = $state('');
   let busy = $state(false);
   let savingPage = $state(false);
-  let error = $state(false);
+  let pageError = $state<'offline_builder.error' | 'offline_builder.save_invalid' | null>(null);
   let removalDependency = $state(false);
+  let dashboardSourcesConflict = $state(false);
   let removalSelection = $state<string[]>([]);
-  let preservedTitles = $state<Record<string, string>>({});
+  const savedWidgets = $derived(Object.fromEntries((opened ?? initialPage)?.bundle.project.root.widgets.map((widget) => [widget.id, widget]) ?? []));
+  const staticAppearances = $derived((opened ?? initialPage)?.static_appearances);
   let patternError = $state<string | null>(null);
-  let saved = $state(false);
+  let graphRowsError = $state<string | null>(null);
   let librarySaved = $state(false);
   let librarySaveFailed = $state(false);
   let librarySaving = $state(false);
@@ -84,6 +106,7 @@
   let retrySeconds = $state<number | null>(null);
   let editAccess = $state<EditorAccess>('claiming');
   let selectedWidgetIds = $state<string[]>([]);
+  const inspectedWidget = $derived(selectedWidgetIds.length === 1 ? widgets.find((widget) => widget.widget_id === selectedWidgetIds[0]) : undefined);
   let clipboardContent = $state<ClipboardContent | null>(null);
   let clipboardIssues = $state<ClipboardIssue[]>([]);
   let pasteOpen = $state(false);
@@ -92,12 +115,14 @@
   let findingFocus = $state<string | null>(null);
   const localScope = `unsaved-${crypto.randomUUID()}`;
   const canEdit = $derived(opened === null || editAccess === 'editing');
-  const request = (): NewOfflinePage => ({ name, catalogs: chosen.filter((item): item is CatalogSummary => item.version !== null).map(({ catalog_id, version }) => ({ catalog_id, version })), roles, widgets });
+  const request = (): NewOfflinePage => ({ name, display_period: displayPeriod, catalogs: chosen.filter((item): item is CatalogSummary => item.version !== null).map(({ catalog_id, version }) => ({ catalog_id, version })), roles, widgets });
   const modelDirty = $derived(canonicalEditorState(request()) !== baseline);
-  const dirty = $derived(modelDirty || widgetTitle.trim() !== '' || selected.length > 0 || roleId.trim() !== '' || slotLines.trim() !== '');
-  const pendingInput = $derived(selected.length > 0 || !!widgetTitle.trim() || !!roleId.trim() || !!slotLines.trim());
+  const pendingInput = $derived(hasPendingEditorInput(editingWidget, widgetTitle, selected, roleId, slotLines));
+  const dirty = $derived(modelDirty || pendingInput);
   const metricsByCatalog = $derived(Object.fromEntries(chosen.map((pin) => [pin.catalog_id, metrics[keyOf(pin)] ?? []])));
-  const findings = $derived(compositionFindings(request(), metricsByCatalog, savedEvaluation));
+  const repeatedPreview = $derived(repeatedItemLayoutPreview(dashboardRoot, widgets, roles, metricsByCatalog));
+  const mixedPreview = $derived(mixedLayoutPreview(dashboardRoot, widgets, roles, metricsByCatalog));
+  const findings = $derived(compositionFindings(request(), metricsByCatalog, savedEvaluation, chosen.filter((catalog) => catalog.version === null).map((catalog) => catalog.catalog_id)));
   $effect(() => {
     if (view === 'edit' && findingFocus !== null) {
       const id = findingFocus; findingFocus = null;
@@ -115,7 +140,7 @@
     if (issue.code === 'catalog' || issue.code === 'role' || issue.code === 'metric') return { id: clipboardMessages[issue.code], params: { value: issue.value ?? '' } };
     return { id: clipboardMessages[issue.code] };
   }
-  function clipboardContext(): ClipboardContext { return { sourceId: opened?.local_id ?? localScope, page: $state.snapshot(request()), metrics: $state.snapshot(metricsByCatalog) }; }
+  function clipboardContext(): ClipboardContext { return { sourceId: opened?.local_id ?? localScope, page: $state.snapshot(request()), metrics: $state.snapshot(metricsByCatalog), embeddedCatalogs: chosen.filter((catalog) => catalog.version === null).map((catalog) => catalog.catalog_id) }; }
   function copySelection(cut: boolean): void {
     if (busy || pendingInput || (cut && (!canEdit || conflict))) return;
     clipboardIssues = clipboard.copy(clipboardContext(), selectedWidgetIds, cut);
@@ -163,15 +188,22 @@
     widgets = widgets.map((widget, index) => byIndex.has(index) ? { ...widget, layout: byIndex.get(index)! } : widget);
     commitChange('editor.op.move');
   }
-  $effect(() => { if (dirty) { saved = false; exportHash = null; exportEntries = null; } });
+  $effect(() => { if (dirty) { exportHash = null; exportEntries = null; } });
   const autosaver = new EditorAutosave({
-    dirty: () => modelDirty && !conflict && canEdit,
+    dirty: () => modelDirty && !conflict && !createUncertain && canEdit,
     save: savePage,
-    retryable: (failure) => opened !== null && !conflict && canEdit && !(failure instanceof Error && failure.message === 'offline_page_invalid') && !(failure instanceof ApiFailure && ['offline_page_invalid', 'offline_page_edit_lost', 'offline_page_widget_removal_dependency'].includes(failure.response?.code ?? '')),
+    retryable: (failure) => opened !== null && !conflict && canEdit && isPageSaveRetryable(failure),
     failed: (failure, retry) => {
-      if (failure instanceof ApiFailure && failure.response?.code === 'offline_page_edit_lost') editingSession.lost();
-      conflict ||= failure instanceof ApiFailure && failure.response?.code === 'offline_page_conflict';
-      error = !conflict && !removalDependency; retrySeconds = retry;
+      const code = failure instanceof ApiFailure ? failure.response?.code : failure instanceof Error ? failure.message : undefined;
+      if (code === 'offline_page_edit_lost') editingSession.lost();
+      conflict ||= code === 'offline_page_conflict';
+      dashboardSourcesConflict = code === 'offline_dashboard_sources_conflict';
+      removalDependency = code === 'offline_page_widget_removal_dependency';
+      graphRowsError = failure instanceof ApiFailure && code === 'offline_copied_graph_rows_blocked'
+        ? failure.response?.params?.reason ?? 'unknown' : null;
+      pageError = conflict || removalDependency || dashboardSourcesConflict || graphRowsError !== null || code === 'offline_page_edit_lost'
+        ? null : code === 'offline_page_invalid' ? 'offline_builder.save_invalid' : 'offline_builder.error';
+      retrySeconds = retry;
     }
   });
   const editingSession = new PageEditingSession(client, (state) => {
@@ -185,8 +217,8 @@
     busy = true;
     try {
       await editingSession.open(opened.local_id, takeOver);
-      if (editAccess === 'editing') { hydrate(await client.page(opened.local_id)); conflict = false; error = false; }
-    } catch { error = true; }
+      if (editAccess === 'editing') { hydrate(await client.page(opened.local_id)); conflict = false; pageError = null; }
+    } catch { pageError = 'offline_builder.error'; }
     finally { busy = false; }
   }
 
@@ -202,14 +234,16 @@
   }
   function applySnapshot(snapshot: NewOfflinePage): void {
     removalDependency = false;
+    dashboardSourcesConflict = false;
     name = snapshot.name; roles = snapshot.roles; widgets = snapshot.widgets;
+    displayPeriod = snapshot.display_period ?? (opened?.bundle.project.root.display_period === undefined ? undefined : 0);
     chosen = [...catalogs.filter((item) => item.version === null), ...snapshot.catalogs.map((pin) => catalogs.find((item) => keyOf(item) === keyOf(pin))).filter((item): item is EditorCatalog => item !== undefined)];
     selected = []; widgetTitle = ''; editingWidget = null; roleId = ''; slotLines = ''; editingRole = null;
     selectedWidgetIds = selectedWidgetIds.filter((id) => snapshot.widgets.some((widget) => widget.widget_id === id));
     syncHistory(); if (opened) autosaver.changed();
   }
   function undo(redo = false): void {
-    if (busy || conflict || !canEdit || selected.length || widgetTitle.trim() || roleId.trim() || slotLines.trim()) return;
+    if (busy || conflict || !canEdit || pendingInput) return;
     commitChange('editor.op.edit_field');
     const snapshot = redo ? memoryHistory?.redo() : memoryHistory?.undo();
     if (snapshot) applySnapshot(snapshot);
@@ -218,18 +252,19 @@
     }
   }
   async function moveReusableHistory(page: OfflinePage, redo: boolean): Promise<void> {
-    busy = true; error = false;
+    busy = true; pageError = null;
     try { const updated = await client.reusableHistory(page.local_id, page.revision, redo); hydrate(updated); onchanged?.(updated); }
     catch (failure) {
       if (failure instanceof ApiFailure && failure.response?.code === 'offline_page_edit_lost') editingSession.lost();
       else if (failure instanceof ApiFailure && failure.response?.code === 'offline_page_conflict') conflict = true;
-      else error = true;
+      else pageError = 'offline_builder.error';
     }
     finally { busy = false; }
   }
   function titleOf(widget: NewOfflinePage['widgets'][number]): string {
     if (widget.kind !== 'preserved') return widget.title;
-    return preservedTitles[widget.widget_id] ?? widget.widget_id;
+    const saved = savedWidgets[widget.widget_id];
+    return saved?.type === 'zabbix' ? displayName(saved.name, widgetTypeName(i18n, saved.widget_type)) : widget.widget_id;
   }
   function changePattern(index: number, field: string, input: HTMLInputElement): void {
     const widget = widgets[index];
@@ -244,7 +279,14 @@
     widget.patterns[field] = expression;
     commitChange('editor.op.edit_field');
   }
-  function geometry(index: number, layout: FixedLayout, action: 'move' | 'resize'): void {
+  function changeCopiedGraphRows(id: string, datasets: CopiedGraphDataset[]): void {
+    if (!canEdit || busy || conflict) return;
+    widgets = widgets.map((widget) => widget.kind === 'preserved' && widget.widget_id === id
+      ? { ...widget, graph_rows: datasets } : widget);
+    graphRowsError = null;
+    commitChange('editor.op.edit_field');
+  }
+  function geometry(index: number, layout: PageLayout, action: 'move' | 'resize'): void {
     if (!canEdit) return;
     widgets = widgets.map((widget, at) => at === index ? { ...widget, layout } : widget);
     commitChange(action === 'move' ? 'editor.op.move' : 'editor.op.resize');
@@ -255,7 +297,7 @@
     const catalog = chosen.find((item) => item.catalog_id === choice.catalog_id);
     return catalog ? metrics[keyOf(catalog)]?.find((metric) => metric.id === choice.metric_id) : undefined;
   };
-  const graphReady = $derived(selected.length > 0 && selected.length <= 32 && selected.every((item) => {
+  const graphReady = $derived(selected.length > 0 && selected.length <= MAX_GRAPH_SERIES && selected.every((item) => {
     const metric = metricFor(item);
     return metric !== undefined && acceptsMetricType('graph', metric.value_type) && validSource(item.hosts, roles);
   }));
@@ -264,16 +306,18 @@
   const singleReady = $derived(itemReady && singleSource(selected[0].hosts, roles));
   const repeatReady = $derived(itemReady && selected[0].hosts.selection === 'all');
   const selectedGraphRows = $derived(graphRowCount(selected, roles));
+  const graphPreview = $derived(selected.length
+    ? offlineWidgetPreview({ kind: 'graph', title: widgetTitle, metrics: selected }, roles, metricsByCatalog, i18n)
+    : null);
   const usesCatalog = (id: string): boolean => widgets.some((widget) => widget.kind === 'graph'
     ? widget.metrics.some((metric) => metric.catalog_id === id)
     : widget.kind === 'item_value' ? widget.metric.catalog_id === id : true);
 
   function hydrate(page: OfflinePage): void {
     patternError = null;
-    preservedTitles = Object.fromEntries(page.bundle.project.root.widgets
-      .filter((widget) => widget.type === 'zabbix')
-      .map((widget) => [widget.id, portableWidgetTitle(widget)]));
+    graphRowsError = null;
     removalDependency = false;
+    dashboardSourcesConflict = false;
     const content = pageRequestFromSaved(page);
     const embedded: EditorCatalog[] = (page.embedded_catalogs ?? []).map((catalog_id) => {
       const catalog = page.bundle.catalogs[catalog_id];
@@ -283,6 +327,7 @@
     const pinned: EditorCatalog[] = [...savedCatalogChoices(page), ...embedded];
     opened = page;
     name = content.name;
+    displayPeriod = content.display_period;
     roles = content.roles;
     widgets = content.widgets;
     chosen = pinned;
@@ -310,7 +355,7 @@
   onMount(() => {
     refreshEditorSettings();
     clipboardContent = clipboard.read();
-    try { if (initialPage) hydrate(initialPage); else { baseline = canonicalEditorState(request()); memoryHistory = new EditorHistory($state.snapshot(request())); } } catch { error = true; }
+    try { if (initialPage) hydrate(initialPage); else { baseline = canonicalEditorState(request()); memoryHistory = new EditorHistory($state.snapshot(request())); } } catch { pageError = 'offline_builder.error'; }
     void client.list().then((items) => catalogs = [...chosen, ...items.filter((item) => !chosen.some((pin) => pin.catalog_id === item.catalog_id))]).catch(() => loadWarning = true);
     if (initialPage) void claimEditor();
     const currentPath = location.pathname;
@@ -323,6 +368,7 @@
       if (autosaveEnabled && opened && modelDirty) void autosaver.flush();
       if (dirty || busy) { event.preventDefault(); event.returnValue = ''; }
     };
+    const pageHidden = (event: PageTransitionEvent): void => editingSession.pageHidden(event.persisted);
     const clicked = (event: MouseEvent): void => {
       const anchor = event.target instanceof Element ? event.target.closest('a') : null;
       if (!anchor) return;
@@ -350,6 +396,7 @@
     };
     const keyboard = (event: KeyboardEvent): void => {
       if (!(event.ctrlKey || event.metaKey)) return;
+      if (event.target instanceof Element && event.target.closest('dialog[aria-labelledby="role-growth-title"]')) return;
       if (event.key.toLowerCase() === 's') { event.preventDefault(); void autosaver.flush(); return; }
       if (event.target instanceof Element && event.target.closest('input,textarea,[contenteditable="true"]')) return;
       if (view === 'edit' && ['c', 'x', 'v'].includes(event.key.toLowerCase())) {
@@ -358,6 +405,7 @@
       if (event.key.toLowerCase() === 'z' || event.key.toLowerCase() === 'y') { event.preventDefault(); undo(event.shiftKey || event.key.toLowerCase() === 'y'); }
     };
     window.addEventListener('beforeunload', beforeUnload);
+    window.addEventListener('pagehide', pageHidden);
     window.addEventListener('popstate', popped, true);
     window.addEventListener('focus', refreshEditorSettings);
     document.addEventListener('click', clicked, true);
@@ -366,6 +414,7 @@
     return () => {
       settingsRequest++;
       window.removeEventListener('beforeunload', beforeUnload);
+      window.removeEventListener('pagehide', pageHidden);
       window.removeEventListener('popstate', popped, true);
       window.removeEventListener('focus', refreshEditorSettings);
       document.removeEventListener('click', clicked, true);
@@ -376,30 +425,39 @@
   async function toggleCatalog(catalog: EditorCatalog, checked: boolean): Promise<void> {
     if (catalog.version === null) return;
     if (busy) return;
-    error = false;
+    pageError = null;
     catalogInUse = false;
     if (usesCatalog(catalog.catalog_id)) { catalogInUse = true; return; }
-    const previous = chosen;
-    chosen = checked
-      ? [...chosen.filter((item) => item.catalog_id !== catalog.catalog_id), catalog]
-      : chosen.filter((item) => keyOf(item) !== keyOf(catalog));
-    selected = selected.filter((item) => item.catalog_id !== catalog.catalog_id);
+    if (selected.some((item) => item.catalog_id === catalog.catalog_id)
+      && !window.confirm(i18n.t('offline_builder.discard_catalog_sources'))) return;
     if (checked && !metrics[keyOf(catalog)]) {
       busy = true;
       try {
         const detail = await client.catalog(catalog.catalog_id, catalog.version);
         metrics = { ...metrics, [keyOf(catalog)]: detail.metrics };
       } catch {
-        chosen = previous;
-        error = true;
+        pageError = 'offline_builder.error';
+        return;
       } finally { busy = false; }
     }
+    chosen = checked
+      ? [...chosen.filter((item) => item.catalog_id !== catalog.catalog_id), catalog]
+      : chosen.filter((item) => keyOf(item) !== keyOf(catalog));
+    selected = selected.filter((item) => item.catalog_id !== catalog.catalog_id);
     commitChange('editor.op.bindings');
+  }
+
+  function changeCatalog(event: Event, catalog: EditorCatalog): void {
+    const input = event.currentTarget as HTMLInputElement;
+    const checked = input.checked;
+    // Keep the control in sync with the committed selection until loading succeeds.
+    input.checked = chosen.some((item) => keyOf(item) === keyOf(catalog));
+    void toggleCatalog(catalog, checked);
   }
 
   function toggleMetric(choice: PageMetricChoice, checked: boolean): void {
     const role = Object.keys(roles)[0];
-    if (!role) return;
+    if (!role || (checked && selected.length >= MAX_GRAPH_SERIES)) return;
     selected = checked
       ? [...selected, { ...choice, hosts: { role, selection: roles[role].cardinality === 'one' ? 'one' : 'all' } }]
       : selected.filter((item) => !sameMetric(item, choice));
@@ -425,8 +483,24 @@
   }
 
   function editRole(id: string): void {
+    if (editingRole === id) return;
+    if (roleInputChanged() && !window.confirm(i18n.t('offline_builder.discard_role_input'))) return;
     editingRole = id; roleId = id; cardinality = roles[id].cardinality; slotLines = (roles[id].slots ?? []).join('\n');
     void tick().then(() => document.getElementById('offline-role-slots')?.focus());
+  }
+
+  function roleInputChanged(): boolean {
+    const original = editingRole === null ? null : roles[editingRole];
+    return original
+      ? roleId !== editingRole || cardinality !== original.cardinality || slotLines !== (original.slots ?? []).join('\n')
+      : !!roleId.trim() || !!slotLines.trim();
+  }
+
+  function addSlot(): void {
+    if (!canAddSlot || suggestedSlot === null) return;
+    const previous = slotLines.trimEnd();
+    slotLines = previous ? `${previous}\n${suggestedSlot}` : suggestedSlot;
+    roleError = false;
   }
 
   function canEditDashboardRole(id: string, role: PageRole): boolean {
@@ -441,8 +515,11 @@
     roleInUse = widgets.some((widget) => widget.kind === 'graph'
       ? widget.metrics.some((metric) => metric.hosts.role === id) : widget.kind === 'item_value' ? widget.hosts.role === id : true);
     if (roleInUse) return;
+    if (selected.some((metric) => metric.hosts.role === id) && !window.confirm(i18n.t('offline_builder.discard_role_sources'))) return;
+    if (editingRole === id && roleInputChanged() && !window.confirm(i18n.t('offline_builder.discard_role_input'))) return;
     roles = Object.fromEntries(Object.entries(roles).filter(([key]) => key !== id));
     selected = selected.filter((metric) => metric.hosts.role !== id);
+    if (editingRole === id) { editingRole = null; roleId = ''; slotLines = ''; roleError = false; }
     commitChange('editor.op.bindings');
   }
 
@@ -458,11 +535,26 @@
     setSource(index, { role: selected[index].hosts.role, selection, ...(selection === 'slot' ? { slot_id: '' } : {}) });
   }
 
-  function addGraphSlotRow(index: number): void {
-    const row = graphRowForFreeSlot(selected, index, roles);
+  function addGraphSlotRow(index: number, place: string): void {
+    const row = graphRowForFreeSlot(selected, index, roles, place);
     if (!row) return;
     selected = [...selected.slice(0, index + 1), row, ...selected.slice(index + 1)];
     void tick().then(() => document.getElementById(`offline-source-slot-${index + 1}`)?.focus());
+  }
+
+  function moveSource(index: number, offset: -1 | 1): void {
+    const reordered = moveGraphSource(selected, index, offset);
+    if (!reordered) return;
+    selected = reordered;
+    const target = index + offset;
+    const control = target === 0 ? 'down' : target === reordered.length - 1 ? 'up' : offset < 0 ? 'up' : 'down';
+    void tick().then(() => document.getElementById(`offline-source-${control}-${target}`)?.focus());
+  }
+
+  function removeGraphSource(index: number): void {
+    selected = selected.filter((_, position) => position !== index);
+    const target = selected.length ? `offline-source-remove-${Math.min(index, selected.length - 1)}` : 'offline-metric-search';
+    void tick().then(() => document.getElementById(target)?.focus());
   }
 
   function addGraph(): void {
@@ -484,9 +576,16 @@
   function editWidget(index: number): void {
     const widget = widgets[index];
     if (widget.kind === 'preserved') return;
+    if (editingWidget === index) return;
+    if (widgetInputChanged() && !window.confirm(i18n.t('offline_builder.discard_widget_input'))) return;
     editingWidget = index; widgetTitle = widget.title;
     selected = structuredClone($state.snapshot(widget.kind === 'graph' ? widget.metrics : [{ ...widget.metric, hosts: widget.hosts }]));
     void tick().then(() => document.getElementById('offline-widget-title')?.focus());
+  }
+
+  function widgetInputChanged(): boolean {
+    if (editingWidget !== null && !widgets[editingWidget]) return true;
+    return widgetFormChanged(editingWidget === null ? null : widgets[editingWidget], widgetTitle, selected);
   }
 
   function removeWidget(index: number): void {
@@ -495,6 +594,7 @@
       if (!busy && canEdit && !conflict) removalSelection = [widget.widget_id];
       return;
     }
+    if (editingWidget === index && widgetInputChanged() && !window.confirm(i18n.t('offline_builder.discard_widget_input'))) return;
     widgets = widgets.filter((_, at) => at !== index);
     if (editingWidget === index) { editingWidget = null; selected = []; widgetTitle = ''; }
     else if (editingWidget !== null && editingWidget > index) editingWidget--;
@@ -519,41 +619,54 @@
 
   async function savePage(): Promise<void> {
     if (!canEdit) throw new ApiFailure(409, { code: 'offline_page_edit_lost', params: {} });
+    if (createUncertain) throw new Error('local_create_outcome_unknown');
     if (!name.trim() || (!opened && widgets.length === 0) || conflict) throw new Error('offline_page_invalid');
     name = name.trim(); commitChange('editor.op.page');
     busy = true;
     savingPage = true;
-    error = false;
+    pageError = null;
     removalDependency = false;
-    saved = false;
+    dashboardSourcesConflict = false;
     try {
       const content = $state.snapshot({ ...request(), name: name.trim() });
       const before = opened;
+      if (!before) { createAttemptName = content.name; createCandidates = null; createCheckFailed = false; }
       const page = before
         ? await saveKnownPage(client, before, content, before.bundle.project.root.widgets
           .filter((widget) => widget.type === 'zabbix' && !content.widgets.some((entry) => entry.kind === 'preserved' && entry.widget_id === widget.id))
           .map((widget) => widget.id))
-        : await client.createPage({ ...content, evaluation_profile: evaluationProfile });
+        : await createGuard.run(() => client.createPage({ ...content, evaluation_profile: evaluationProfile }));
       opened = page; baseline = canonicalEditorState(content); retrySeconds = null;
       if (!before) { memoryHistory = new EditorHistory($state.snapshot(content)); syncHistory(); await editingSession.open(page.local_id); }
-      saved = true;
       onchanged?.(page);
     } catch (failure) {
-      conflict = failure instanceof ApiFailure && failure.response?.code === 'offline_page_conflict';
-      removalDependency = failure instanceof ApiFailure && failure.response?.code === 'offline_page_widget_removal_dependency';
-      error = !conflict && !removalDependency;
+      createUncertain = createGuard.blocked;
       throw failure;
     }
     finally { busy = false; savingPage = false; }
+  }
+
+  async function checkCreatedPages(): Promise<void> {
+    if (createCheckLoading) return;
+    createCheckLoading = true;
+    createCheckFailed = false;
+    try { createCandidates = (await client.pages()).filter((item) => item.name === createAttemptName); }
+    catch { createCheckFailed = true; }
+    finally { createCheckLoading = false; }
   }
 
   async function reloadSaved(): Promise<void> {
     if (!opened || (dirty && !window.confirm(i18n.t('offline_builder.leave_dirty')))) return;
     busy = true;
     autosaver.setEnabled(false);
-    error = false;
-    try { hydrate(await client.page(opened.local_id)); conflict = false; saved = false; }
-    catch { error = true; }
+    pageError = null;
+    try {
+      const current = await client.page(opened.local_id);
+      const advanced = current.revision !== opened.revision;
+      hydrate(current); conflict = false;
+      if (dashboardId && advanced) onchanged?.(current);
+    }
+    catch { pageError = 'offline_builder.error'; }
     finally { busy = false; autosaver.setEnabled(autosaveEnabled && canEdit); }
   }
 
@@ -620,15 +733,26 @@
   <p role="status">{i18n.t(savingPage ? 'offline_builder.saving' : dirty ? 'offline_builder.unsaved' : opened ? 'offline_builder.saved' : 'offline_builder.new_page')}</p>
   {#if loadWarning}<p role="status">{i18n.t('offline_builder.library_unavailable')}</p>{/if}
   {#if conflict}<p role="alert">{i18n.t('offline_builder.conflict')}</p>{/if}
-  {#if error}<p role="alert">{i18n.t('offline_builder.error')}</p>{/if}
+  {#if pageError && !createUncertain}<p role="alert">{i18n.t(pageError)}</p>
+    {#if pageError === 'offline_builder.save_invalid' && view !== 'checks'}
+      {@const corrections = findings.filter((finding) => finding.blocks.includes('export'))}
+      {#if corrections.length}<ul>{#each corrections as finding (finding.id)}<li>{resolveText(i18n, finding.message)}</li>{/each}</ul>{/if}
+    {/if}
+  {/if}
   {#if removalDependency}<p role="alert">{i18n.t('offline_editor.removal_dependency')}</p>{/if}
+  {#if dashboardSourcesConflict}<p role="alert">{i18n.t('offline_builder.dashboard_sources_conflict')}</p>{/if}
   {#if catalogInUse}<p role="alert">{i18n.t('offline_builder.catalog_in_use')}</p>{/if}
-  {#if saved}<p role="status">{i18n.t('offline_builder.saved')}</p>{/if}
   {#if opened}
     {#if !dashboardId}
-      <PortablePatternReview {i18n} draft={opened} enabled={!dirty && !busy} />
-      <PortableLldReview {i18n} draft={opened} enabled={!dirty && !busy} />
-      <PortablePublication {i18n} draft={opened} enabled={!dirty && !busy} {active} {profile} {recovery} />
+      <div id="portable-source-bindings" tabindex="-1">
+        {#key reviewConnectionKey(active)}
+          <PortablePatternReview {i18n} draft={opened} enabled={!dirty && !busy} connection={active} onpending={(pending) => { patternReviewPending = pending; }} />
+          <PortableLldReview {i18n} draft={opened} enabled={!dirty && !busy} connection={active} onpending={(pending) => { lldReviewPending = pending; }} />
+        {/key}
+      </div>
+      <PortablePublication {i18n} draft={opened} enabled={!dirty && !busy} reviewPending={lldReviewPending || patternReviewPending} {active} {profile} {recovery} />
+      <details class="export-tools">
+      <summary>{i18n.t('offline_builder.export_tools')}</summary>
       <SensitivePreview {i18n} kind="page" id={opened.local_id} revision={opened.revision} enabled={!dirty && !busy} onFinding={(location) => { redactionJump = { location, sequence: (redactionJump?.sequence ?? 0) + 1 }; }} />
       <RedactionPreview {i18n} kind="page" id={opened.local_id} revision={opened.revision} enabled={!dirty && !busy} pages={[opened.bundle.project.root]} roles={opened.bundle.project.roles} catalogs={opened.bundle.catalogs} jump={redactionJump} />
       <button type="button" disabled={busy || dirty || exporting} onclick={() => void exportPage()}>{i18n.t('offline_builder.export')}</button>
@@ -641,6 +765,7 @@
       {#if exportHash}<p role="status">{i18n.t('package_import.export_hash')}: <code>{exportHash}</code></p>{/if}
       {#if exportEntries}<details><summary>{i18n.t('package_import.file_hashes')}</summary><ul>{#each Object.entries(exportEntries) as [name, hash] (name)}<li><bdi>{name}</bdi>: <code>{hash}</code></li>{/each}</ul></details>{/if}
       {#if exportFailed}<p role="alert">{i18n.t('offline_builder.export_failed')}</p>{/if}
+      </details>
     {/if}
     <button type="button" disabled={busy || dirty || librarySaving} onclick={async () => {
       if (!opened) return;
@@ -683,26 +808,70 @@
   <input id="offline-page-name" maxlength="200" disabled={busy} readonly={!canEdit} bind:value={name}
     oninput={() => { void tick().then(() => { if (opened) autosaver.changed(); }); }}
     onblur={() => commitChange('editor.op.page')} onkeydown={(event) => { if (event.key === 'Enter') commitChange('editor.op.page'); }} />
+  <label for="offline-page-period">{i18n.t('offline_builder.page_display_period')}</label>
+  <select id="offline-page-period" value={displayPeriod ?? 0} disabled={busy || conflict || !canEdit}
+    onchange={(event) => { displayPeriod = Number(event.currentTarget.value); commitChange('editor.op.page'); }}>
+    <option value={0}>{i18n.t('offline_builder.page_period_inherit')}</option>
+    {#each [10, 30, 60, 120, 600, 1800, 3600] as period (period)}
+      <option value={period}>{periodText(i18n, period)}</option>
+    {/each}
+  </select>
   {#if opened}
     <ReusablePageActions {i18n} {client} page={opened} {selectedWidgetIds} allowDashboardScope={dashboardId !== undefined} disabled={dirty || busy || conflict || !canEdit} onpending={(pending) => { busy = pending; }} onupdated={(page) => { hydrate(page); onchanged?.(page); }} />
   {/if}
-  {#if opened || widgets.length > 0}<EditorCanvas {i18n} {widgets} {defaultZoom} {showGrid} titles={widgets.map(titleOf)} {findings} selectedIds={selectedWidgetIds} onselection={(ids) => selectedWidgetIds = ids} ongroupmove={groupGeometry} ongroupremove={removeSelection} disabled={busy || conflict || !canEdit} onchange={geometry} onremove={removeWidget} onduplicate={duplicateWidget} />{/if}
+  {#if opened || widgets.length > 0}<EditorCanvas {i18n} {widgets} {roles} catalogs={metricsByCatalog} {savedWidgets} {staticAppearances} {repeatedPreview} {mixedPreview} {defaultZoom} {showGrid} titles={widgets.map(titleOf)} {findings} selectedIds={selectedWidgetIds} onselection={(ids) => selectedWidgetIds = ids} ongroupmove={groupGeometry} ongroupremove={removeSelection} disabled={busy || conflict || !canEdit} onchange={geometry} onremove={removeWidget} onduplicate={duplicateWidget} />{/if}
+  {#if inspectedWidget}
+    {@const details = offlineWidgetPreviewText(inspectedWidget, roles, metricsByCatalog, i18n, undefined, savedWidgets, staticAppearances)}
+    <section aria-label={i18n.t('offline_editor.inspected_widget')}>
+      <strong>{i18n.t('offline_editor.inspected_widget')}: <bdi>{titleOf(inspectedWidget)}</bdi></strong>
+      {#if details}<p><bdi>{details}</bdi></p>{/if}
+      <p class="muted">{i18n.t('offline_editor.preview_local_help')}</p>
+      {#if inspectedWidget.kind !== 'preserved'}
+        <button type="button" disabled={busy || conflict || !canEdit} onclick={() => editWidget(widgets.indexOf(inspectedWidget))}>{i18n.t('offline_builder.edit_widget', { widget: titleOf(inspectedWidget) })}</button>
+      {:else}
+        {@const graph = opened?.copied_graph_rows?.[inspectedWidget.widget_id]}
+        {#if graph?.state === 'editable' && inspectedWidget.graph_rows}
+          {#key inspectedWidget.widget_id}
+            <CopiedGraphRows {i18n} {roles} catalogs={metricsByCatalog}
+              catalogNames={Object.fromEntries(chosen.map((catalog) => [catalog.catalog_id, catalog.name]))}
+              datasets={inspectedWidget.graph_rows} sourceHosts={graph.source_hosts} publishShape={graph.basic_publish_shape} disabled={busy || conflict || !canEdit}
+              onchange={(datasets) => changeCopiedGraphRows(inspectedWidget.widget_id, datasets)} />
+          {/key}
+        {:else if graph?.state === 'blocked'}
+          <p>{i18n.t('copied_graph.blocked', { reason: graph.reason })}</p>
+        {/if}
+      {/if}
+    </section>
+  {/if}
+  {#if graphRowsError}<p role="alert">{i18n.t('copied_graph.blocked', { reason: graphRowsError })}</p>{/if}
   <fieldset class="editor-fields" disabled={!canEdit}>
-  <fieldset disabled={busy}>
+  <fieldset class="role-fields" disabled={busy}>
     <legend>{i18n.t('offline_builder.roles')}</legend>
     <p class="muted">{i18n.t('offline_builder.roles_help')}</p>
     {#if roleError}<p role="alert">{i18n.t('offline_builder.role_invalid')}</p>{/if}
     {#if roleInUse}<p role="alert">{i18n.t('offline_builder.role_in_use')}</p>{/if}
-    <ul>{#each Object.entries(roles) as [id, role] (id)}<li>
-      <bdi>{id}</bdi> · {i18n.t(role.cardinality === 'one' ? 'offline_builder.role_one' : 'offline_builder.role_many')}
+    <ul class="role-list">{#each Object.entries(roles) as [id, role] (id)}<li>
+      <bdi>{role.description?.trim() || id}</bdi> · {i18n.t(role.cardinality === 'one' ? 'offline_builder.role_one' : 'offline_builder.role_many')}
       <ol>{#each role.slots ?? [] as slot (slot)}<li><bdi>{slot}</bdi></li>{/each}</ol>
       {#if dashboardId === undefined || canEditDashboardRole(id, role)}
         <button type="button" onclick={() => editRole(id)}>{i18n.t('offline_builder.edit_role', { role: id })}</button>
+      {:else if role.cardinality === 'many'}
+        <p class="muted">{i18n.t('offline_builder.dashboard_role_blocked')}</p>
       {/if}
       {#if dashboardId === undefined}
         <button type="button" onclick={() => removeRole(id)}>{i18n.t('offline_builder.remove_role', { role: id })}</button>
       {/if}
     </li>{/each}</ul>
+    {#if dashboardId && opened}
+      <DashboardRoleGrowth {i18n} {client} page={opened} {selectedWidgetIds}
+        disabled={dirty || busy || conflict || !canEdit}
+        onpending={(pending) => { busy = pending; }}
+        onupdated={(page) => { hydrate(page); onchanged?.(page); }}
+        onrefused={(code) => {
+          if (code === 'offline_page_conflict') conflict = true;
+          if (code === 'offline_page_edit_lost') editingSession.lost();
+        }} />
+    {/if}
     {#if dashboardId === undefined || editingRole !== null}
     <label for="offline-role-id">{i18n.t('offline_builder.role_id')}</label>
     <input id="offline-role-id" maxlength="64" disabled={editingRole !== null} bind:value={roleId} />
@@ -713,6 +882,7 @@
     </select>
     <label for="offline-role-slots">{i18n.t('offline_builder.slots')}</label>
     <textarea id="offline-role-slots" rows="3" maxlength="16640" bind:value={slotLines}></textarea>
+    {#if cardinality === 'many'}<button type="button" disabled={!canAddSlot} onclick={addSlot}>{i18n.t('offline_builder.add_slot')}</button><p class="muted">{i18n.t('offline_builder.add_slot_help')}</p>{/if}
     <button type="button" onclick={addRole}>{i18n.t(editingRole ? 'offline_builder.apply_role' : 'offline_builder.add_role')}</button>
     {#if roleId || slotLines}<button type="button" onclick={() => { editingRole = null; roleId = ''; slotLines = ''; roleError = false; roleInUse = false; }}>{i18n.t('common.action.cancel')}</button>{/if}
     {/if}
@@ -721,32 +891,51 @@
     <legend>{i18n.t('offline_builder.choose_catalogs')}</legend>
     {#each catalogs as catalog (keyOf(catalog))}
       <label class="builder-choice"><input type="checkbox" disabled={busy || dashboardId !== undefined || catalog.version === null} checked={chosen.some((item) => keyOf(item) === keyOf(catalog))}
-        onchange={(event) => void toggleCatalog(catalog, event.currentTarget.checked)} />
+        onchange={(event) => changeCatalog(event, catalog)} />
         <bdi>{catalog.name}</bdi> · {catalog.version === null ? i18n.t('offline_builder.embedded_catalog') : i18n.t('offline_builder.version', { version: catalog.version })}
       </label>
     {/each}
   </fieldset>
   {#if chosen.length > 0}
+    <label for="offline-widget-title">{i18n.t('offline_builder.widget_title')}</label>
+    <input id="offline-widget-title" maxlength="200" disabled={busy} bind:value={widgetTitle} />
     <fieldset>
       <legend>{i18n.t('offline_builder.choose_metrics')}</legend>
+      <label for="offline-metric-search">{i18n.t('offline_builder.metric_search')}</label>
+      <input id="offline-metric-search" type="search" bind:value={metricQuery} />
       {#each chosen as catalog (keyOf(catalog))}
+        {@const visibleMetrics = filterCatalogMetrics(metrics[keyOf(catalog)] ?? [], metricQuery)}
         <h3><bdi>{catalog.name}</bdi></h3>
-        {#each metrics[keyOf(catalog)] ?? [] as metric (metric.id)}
-          <label class="builder-choice"><input type="checkbox" disabled={busy || Object.keys(roles).length === 0}
-            checked={selected.some((item) => item.catalog_id === catalog.catalog_id && item.metric_id === metric.id)}
+        {#if metrics[keyOf(catalog)] && visibleMetrics.length === 0 && metricQuery.trim()}
+          <p>{i18n.t('offline_builder.metric_search_empty')}</p>
+        {/if}
+        {#each visibleMetrics as metric (metric.id)}
+          {@const picked = selected.some((item) => item.catalog_id === catalog.catalog_id && item.metric_id === metric.id)}
+          <label class="builder-choice"><input type="checkbox" disabled={busy || Object.keys(roles).length === 0 || (!picked && selected.length >= MAX_GRAPH_SERIES)}
+            checked={picked}
             onchange={(event) => toggleMetric({ catalog_id: catalog.catalog_id, metric_id: metric.id }, event.currentTarget.checked)} />
-            <bdi>{metric.name}</bdi> <small><bdi>{metric.id}</bdi></small>
+            <bdi>{metric.name}</bdi>{#if duplicateNames[keyOf(catalog)]?.has(metric.name)} <small><bdi>{metric.id}</bdi></small>{/if}
           </label>
         {/each}
       {/each}
     </fieldset>
+    {#if Object.keys(roles).length === 0}<p>{i18n.t('offline_builder.graph_choose_role_first')}</p>{/if}
+    {#if selected.length >= MAX_GRAPH_SERIES}<p>{i18n.t('offline_builder.graph_series_limit', { count: MAX_GRAPH_SERIES })}</p>{/if}
+    {#if selected.length > 1}<p class="muted">{i18n.t('offline_builder.source_order_help')}</p>{/if}
     {#each selected as metric, index (`${index}/${metric.catalog_id}/${metric.metric_id}`)}
       {@const valueType = metricFor(metric)?.value_type}
+      {@const freePlaces = freeGraphPlaces(selected, index, roles)}
       <fieldset disabled={busy}>
-        <legend>{i18n.t('offline_builder.metric_source', { metric: metricFor(metric)?.name ?? metric.metric_id })}</legend>
+        <legend>{i18n.t('offline_builder.graph_source_number', { number: index + 1, metric: metricFor(metric)?.name ?? metric.metric_id })}</legend>
+        {#if chosen.length > 1}<p class="muted"><bdi>{chosen.find((catalog) => catalog.catalog_id === metric.catalog_id)?.name ?? metric.catalog_id}</bdi></p>{/if}
+        {#if valueType && !acceptsMetricType('graph', valueType)}<p class="muted">{i18n.t('offline_builder.graph_metric_numeric')}</p>{/if}
+        {#if selected.length > 1}
+          <button type="button" id={`offline-source-up-${index}`} disabled={index === 0} aria-label={i18n.t('offline_builder.source_up', {number: index + 1})} onclick={() => moveSource(index, -1)}>{i18n.t('offline_dashboard.move_up')}</button>
+          <button type="button" id={`offline-source-down-${index}`} disabled={index === selected.length - 1} aria-label={i18n.t('offline_builder.source_down', {number: index + 1})} onclick={() => moveSource(index, 1)}>{i18n.t('offline_dashboard.move_down')}</button>
+        {/if}
         <label for={`offline-source-role-${index}`}>{i18n.t('offline_builder.source_role')}</label>
         <select id={`offline-source-role-${index}`} value={metric.hosts.role} onchange={(event) => setRole(index, event.currentTarget.value)}>
-          {#each Object.keys(roles) as role}<option value={role}>{role}</option>{/each}
+          {#each Object.keys(roles) as role}<option value={role}>{roles[role].description?.trim() || role}</option>{/each}
         </select>
         <label for={`offline-source-selection-${index}`}>{i18n.t('offline_builder.selection')}</label>
         <select id={`offline-source-selection-${index}`} value={metric.hosts.selection} onchange={(event) => setSelection(index, event.currentTarget.value as PageHostSelection['selection'])}>
@@ -759,22 +948,39 @@
           <select id={`offline-source-slot-${index}`} value={metric.hosts.slot_id ?? ''} onchange={(event) => setSource(index, { ...metric.hosts, slot_id: event.currentTarget.value })}>
             <option value="">{i18n.t('offline_builder.choose_slot')}</option>
             {#each roles[metric.hosts.role]?.slots ?? [] as slot}
-              <option value={slot} disabled={metric.hosts.slot_id !== slot && selected.some((other, at) =>
-                at !== index && sameMetric(metric, other) && metric.hosts.role === other.hosts.role && other.hosts.slot_id === slot)}>{slot}</option>
+              {@const occupied = metric.hosts.slot_id !== slot && selected.some((other, at) =>
+                at !== index && sameMetric(metric, other) && metric.hosts.role === other.hosts.role && other.hosts.slot_id === slot)}
+              <option value={slot} disabled={occupied}>{occupied ? i18n.t('offline_builder.graph_place_used', { place: slot }) : slot}</option>
             {/each}
           </select>
         {/if}
-        {#if valueType && acceptsMetricType('graph', valueType) && graphRowForFreeSlot(selected, index, roles)}
-          <button type="button" onclick={() => addGraphSlotRow(index)}>{i18n.t('offline_builder.add_metric_slot')}</button>
+        {#if valueType && acceptsMetricType('graph', valueType) && freePlaces.length}
+          <label for={`offline-source-add-${index}`}>{i18n.t('offline_builder.add_metric_slot')}</label>
+          <select id={`offline-source-add-${index}`} value="" onchange={(event) => {
+            const place = event.currentTarget.value;
+            event.currentTarget.value = '';
+            if (place) addGraphSlotRow(index, place);
+          }}>
+            <option value="">{i18n.t('offline_builder.choose_slot')}</option>
+            {#each freePlaces as place (place)}<option value={place}>{place}</option>{/each}
+          </select>
+        {:else if valueType && acceptsMetricType('graph', valueType) && roles[metric.hosts.role]?.cardinality === 'many' && metric.hosts.selection === 'slot' && validSource(metric.hosts, roles) && selected.length < MAX_GRAPH_SERIES}
+          <p class="muted">{i18n.t('offline_builder.graph_no_free_places')}</p>
         {/if}
-        {#if selected.some((other, at) => at !== index && sameMetric(metric, other))}
-          <button type="button" onclick={() => selected = selected.filter((_, at) => at !== index)}>{i18n.t('offline_builder.remove_metric_row')}</button>
-        {/if}
+        <button type="button" id={`offline-source-remove-${index}`} onclick={() => removeGraphSource(index)}>{i18n.t('offline_builder.remove_metric_row')}</button>
       </fieldset>
     {/each}
-    <label for="offline-widget-title">{i18n.t('offline_builder.widget_title')}</label>
-    <input id="offline-widget-title" maxlength="200" disabled={busy} bind:value={widgetTitle} />
     {#if selected.length > 0}<p role="status">{i18n.t('offline_builder.graph_rows', { count: selectedGraphRows })}</p>{/if}
+    {#if graphReady && graphPreview?.kind === 'graph'}
+      <details open={selectedGraphRows <= 12}>
+        <summary>{i18n.t('offline_builder.graph_result')}</summary>
+        <p class="muted">{i18n.t('offline_builder.graph_result_help')}</p>
+        <ol>{#each graphPreview.appearance.datasets ?? [] as row}<li>{row.label}</li>{/each}</ol>
+        {#if graphPreview.truncated}<p>{graphPreview.truncated}</p>{/if}
+      </details>
+    {:else if selected.length && selected.some((row) => !validSource(row.hosts, roles))}
+      <p>{i18n.t('offline_builder.graph_sources_incomplete')}</p>
+    {/if}
     <div class="actions">
       <button type="button" disabled={busy || !widgetTitle.trim() || !graphReady}
         onclick={addGraph}>{i18n.t(editingWidget === null ? 'offline_builder.add_graph' : 'offline_builder.apply_graph')}</button>
@@ -782,14 +988,14 @@
         onclick={() => addItem(false)}>{i18n.t(editingWidget === null ? 'offline_builder.add_item' : 'offline_builder.apply_item')}</button>
       <button type="button" disabled={busy || !widgetTitle.trim() || !repeatReady}
         onclick={() => addItem(true)}>{i18n.t(editingWidget === null ? 'offline_builder.add_repeat' : 'offline_builder.apply_repeat')}</button>
-      {#if selected.length || widgetTitle}<button type="button" disabled={busy} onclick={() => { editingWidget = null; selected = []; widgetTitle = ''; }}>{i18n.t('common.action.cancel')}</button>{/if}
+      {#if editingWidget !== null || selected.length || widgetTitle}<button type="button" disabled={busy} onclick={() => { editingWidget = null; selected = []; widgetTitle = ''; }}>{i18n.t('common.action.cancel')}</button>{/if}
     </div>
   {/if}
   {#if widgets.length > 0}
     <h3>{i18n.t('offline_builder.widgets')}</h3>
     <ol>{#each widgets as widget, index}<li><bdi>{titleOf(widget)}</bdi>
       {#if widget.kind === 'graph'}<span> · {i18n.t('offline_builder.graph_rows', { count: graphRowCount(widget.metrics, roles) })}</span>{/if}
-      <ul>{#each findings.filter((finding) => finding.widget_ids.includes(widget.widget_id ?? '')) as finding (finding.id)}<li><code>{finding.code}</code> · {resolveText(i18n, finding.message)}</li>{/each}</ul>
+      <ul>{#each findings.filter((finding) => finding.widget_ids.includes(widget.widget_id ?? '')) as finding (finding.id)}<li>{resolveText(i18n, finding.message)}</li>{/each}</ul>
       {#if widget.kind === 'item_value' && widget.expansion === 'widget_per_host'}<span>{i18n.t('offline_builder.repeated')}</span>{/if}
       {#if widget.kind === 'preserved'}
         {#if widget.patterns}
@@ -812,7 +1018,17 @@
   {/if}
   {#if selected.length || widgetTitle.trim() || roleId.trim() || slotLines.trim()}<p>{i18n.t('offline_builder.pending_help')}</p>{/if}
   </fieldset>
-  <button type="button" disabled={busy || conflict || !canEdit || !modelDirty || !name.trim() || (!opened && widgets.length === 0)} onclick={() => void autosaver.flush()}>{i18n.t('offline_builder.save')}</button>
+  {#if createUncertain}
+    <p role="alert">{i18n.t('offline_builder.create_unknown')}</p>
+    <button type="button" disabled={createCheckLoading} onclick={() => void checkCreatedPages()}>{i18n.t('offline_dashboard.check_drafts')}</button>
+    {#if createCheckFailed}<p role="alert">{i18n.t('offline_dashboard.check_failed')}</p>{/if}
+    {#if createCandidates}
+      <p>{i18n.t('offline_dashboard.matching_drafts', { count: createCandidates.length, name: createAttemptName })}</p>
+      <ul>{#each createCandidates as candidate (candidate.local_id)}<li><a href={draftPath(candidate.local_id)}><bdi>{candidate.name}</bdi> · <bdi>{candidate.local_id}</bdi></a></li>{/each}</ul>
+    {/if}
+    <button type="button" disabled={createCheckLoading || createCandidates === null} onclick={() => { createGuard.permitRetry(); createUncertain = false; pageError = null; }}>{i18n.t('offline_dashboard.retry_checked')}</button>
+  {/if}
+  <button type="button" disabled={busy || conflict || createUncertain || !canEdit || pendingInput || !modelDirty || !name.trim() || (!opened && widgets.length === 0)} onclick={() => void autosaver.flush()}>{i18n.t('offline_builder.save')}</button>
   {#if opened}
     <button type="button" disabled={busy} onclick={() => void reloadSaved()}>{i18n.t('offline_builder.reload')}</button>
     <a href={dashboardId ? draftPath(dashboardId) : draftPath(opened.local_id)}>{i18n.t(dashboardId ? 'offline_dashboard.back' : 'offline_builder.open_draft')}</a>
@@ -829,7 +1045,7 @@
         <ul>{#each opened.composition.instances as instance (`${instance.widget_id}/${instance.slot_id ?? ''}`)}<li>
           <bdi>{(() => { const widget = opened.bundle.project.root.widgets.find((widget) => widget.id === instance.widget_id); return widget ? portableWidgetTitle(widget) : instance.widget_id; })()}</bdi>
           {#if instance.slot_id}<span> · <bdi>{instance.slot_id}</bdi></span>{/if}
-          <ul>{#each instance.sources as source}<li><bdi>{source.role}</bdi> · <bdi>{source.slot_id}</bdi> · <bdi>{source.metric_id}</bdi></li>{/each}</ul>
+          <ul>{#each instance.sources as source}<li><bdi>{source.role}</bdi> · <bdi>{source.slot_id}</bdi> · <bdi>{savedMetricName(opened, source.catalog_id, source.metric_id)}</bdi></li>{/each}</ul>
         </li>{/each}</ul>
       {:else}<p>{i18n.t('offline_builder.slots_missing')}</p>{/if}
       <ol>{#each opened.bundle.project.root.widgets as widget}<li><bdi>{portableWidgetTitle(widget)}</bdi></li>{/each}</ol>
@@ -848,7 +1064,7 @@
         <label><input type="radio" name="paste-placement" value="first_free" bind:group={pastePlacement} />{i18n.t('offline_editor.clipboard.first_free')}</label>
       </fieldset>
       <p>{i18n.t('offline_editor.clipboard.resolve_sources')}</p>
-      {#if clipboardContent && !clipboardContent.cut}<PasteResolutionForm {i18n} content={clipboardContent} target={clipboardContext()} resolution={pasteResolution} onchange={(value) => pasteResolution = value} />{/if}
+      {#if clipboardContent && !clipboardContent.cut && !clipboardContent.embeddedCatalogs?.length}<PasteResolutionForm {i18n} content={clipboardContent} target={clipboardContext()} resolution={pasteResolution} onchange={(value) => pasteResolution = value} />{/if}
       <ul>{#each pastePlan.issues as issue, index (index)}<li>{resolveText(i18n, clipboardMessage(issue))}</li>{/each}</ul>
       <ol>{#each pastePlan.widgets as widget, index (index)}<li><bdi>{widget.title}</bdi>{#if widget.layout?.mode === 'fixed'} · {i18n.t('offline_editor.box', { x: widget.layout.x, y: widget.layout.y, w: widget.layout.w, h: widget.layout.h })}{/if}</li>{/each}</ol>
     {/snippet}
@@ -863,6 +1079,8 @@
   .offline-builder { display: grid; gap: .9rem; }
   .offline-builder fieldset { border: 1px solid var(--border-subtle); border-radius: .5rem; max-height: 18rem; overflow: auto; }
   .offline-builder .editor-fields { border: 0; padding: 0; max-height: none; overflow: visible; display: grid; gap: .9rem; }
+  .offline-builder .role-fields { max-height: none; overflow: visible; }
+  .role-list { max-height: 18rem; overflow: auto; }
   .builder-choice { display: block; padding: .35rem 0; }
   .builder-choice input { margin-right: .5rem; }
   .offline-builder input:not([type="checkbox"]) { max-width: 35rem; width: 100%; }

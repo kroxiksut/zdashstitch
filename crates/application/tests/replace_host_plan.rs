@@ -1141,6 +1141,7 @@ async fn clone_fixture() -> (Mock, ConnectionService, ClonePublicationRequest) {
         .collect();
     let mappings = vec![
         SourceHostMapping {
+            added_series: None,
             role_id: SourceRoleId("db".to_owned()),
             source_host: resolved.source_host,
             references,
@@ -1150,6 +1151,7 @@ async fn clone_fixture() -> (Mock, ConnectionService, ClonePublicationRequest) {
             }]),
         },
         SourceHostMapping {
+            added_series: None,
             role_id: SourceRoleId("unused".to_owned()),
             source_host: target.clone(),
             references: vec![],

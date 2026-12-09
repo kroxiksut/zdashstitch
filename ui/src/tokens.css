@@ -15,6 +15,8 @@
   --text-secondary: #475467;
   --text-muted: #667085;
   --text-inverse: #ffffff;
+  --widget-preview-text-on-light: #000000;
+  --widget-preview-text-on-dark: #ffffff;
   --text-link: #3156a3;
   --text-disabled: #667785;
   --text-code: #263e51;
@@ -269,6 +271,8 @@
   --text-secondary: #1f1f1f;
   --text-muted: #333333;
   --text-inverse: #ffffff;
+  --widget-preview-text-on-light: #000000;
+  --widget-preview-text-on-dark: #ffffff;
   --text-link: #0032a0;
   --text-disabled: #474747;
   --text-code: #000000;

@@ -2,6 +2,18 @@ import type { PageHostSelection, PageRole } from './client';
 
 const slug = /^[a-z][a-z0-9_-]{1,63}$/;
 
+/** Generate a slot ID without colliding with any existing or in-progress role. */
+export function nextSlotId(role: PageRole, roles: Record<string, PageRole>): string | null {
+  const slots = role.slots ?? [];
+  if (role.cardinality !== 'many' || slots.length >= 256) return null;
+  const used = new Set([...Object.values(roles).flatMap((entry) => entry.slots ?? []), ...slots]);
+  for (let index = 1; index <= used.size + 1; index += 1) {
+    const candidate = `node-${index}`;
+    if (!used.has(candidate)) return candidate;
+  }
+  return null;
+}
+
 export function appendsThirdSlot(previous: PageRole | undefined, changed: PageRole): boolean {
   const slots = previous?.slots;
   return previous?.cardinality === 'many' && changed.cardinality === 'many'
@@ -26,4 +38,10 @@ export function validSource(hosts: PageHostSelection, roles: Record<string, Page
 
 export function singleSource(hosts: PageHostSelection, roles: Record<string, PageRole>): boolean {
   return validSource(hosts, roles) && (hosts.selection === 'slot' || roles[hosts.role].cardinality === 'one');
+}
+
+/** Match the server's logical expansion: series order, then declared slot order. */
+export function graphSourcePlaces(hosts: PageHostSelection, roles: Record<string, PageRole>): PageHostSelection[] {
+  if (hosts.selection !== 'all' || !validSource(hosts, roles)) return [hosts];
+  return (roles[hosts.role].slots ?? []).map((slot_id) => ({ role: hosts.role, selection: 'slot', slot_id }));
 }

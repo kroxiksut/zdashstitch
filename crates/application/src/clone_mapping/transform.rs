@@ -620,6 +620,109 @@ fn cardinality_fields(
     Ok(fields)
 }
 
+pub(crate) fn extend_kept_growth(
+    local: &VersionedDashboardSnapshot,
+    mappings: &[SourceHostMapping],
+    added: &super::AddedCloneSeries,
+) -> Result<VersionedDashboardSnapshot, CloneTransformError> {
+    let mut raw = local.raw_api_document().clone();
+    apply_kept_growth(&mut raw, local, mappings, added)?;
+    VersionedDashboardSnapshot::from_adapter_raw(
+        local.connection_id().to_owned(),
+        local.server_version().clone(),
+        raw,
+    )
+    .map_err(|_| CloneTransformError::new("clone_materialization_failed"))
+}
+
+/// Only the two explicitly retained item fields can supply existing rows.
+fn apply_kept_growth(
+    raw: &mut Value,
+    base: &VersionedDashboardSnapshot,
+    mappings: &[SourceHostMapping],
+    added: &super::AddedCloneSeries,
+) -> Result<(), CloneTransformError> {
+    let invalid = || fail("clone_cardinality_mapping_mismatch", &added.sample);
+    let dataset = added.dataset_index;
+    let fields = widget_mut(raw, &added.sample.widget)?["fields"]
+        .as_array()
+        .ok_or_else(invalid)?;
+    let prefix = format!("ds.{dataset}.itemids.");
+    let type_name = format!("ds.{dataset}.dataset_type");
+    if base.server_version().to_string() != "8.0.0"
+        || fields
+            .iter()
+            .filter(|f| f["name"].as_str().is_some_and(|n| n.starts_with(&prefix)))
+            .count()
+            != 2
+        || !fields
+            .iter()
+            .any(|f| f["name"] == type_name && (f["value"] == "0" || f["value"] == 0))
+        || fields
+            .iter()
+            .any(|f| f["name"] == color_field_name(dataset, 2))
+        || !usable_resolution(&added.resolution)
+    {
+        return Err(invalid());
+    }
+    let mut targets = BTreeMap::new();
+    let mut series = Vec::with_capacity(3);
+    for (position, item) in added.items().enumerate() {
+        let (field, slot, origin) = if position < 2 {
+            let host = added
+                .retained_mapping(mappings, position)
+                .ok_or_else(invalid)?;
+            let field = added.field(position);
+            let observed = field_object(fields, &field)?;
+            if observed.get("value").and_then(Value::as_str) != Some(&item.itemid) {
+                return Err(invalid());
+            }
+            let slot = TargetSlotId(host.role_id.0.clone());
+            (
+                field.clone(),
+                slot,
+                SeriesOrigin::Existing {
+                    source_field: field,
+                },
+            )
+        } else {
+            let field = added.sample.clone();
+            (
+                field.clone(),
+                added.slot.slot_id.clone(),
+                SeriesOrigin::Added {
+                    template_field: field,
+                },
+            )
+        };
+        let target = TargetValue::Item {
+            itemid: item.itemid.clone(),
+        };
+        targets.insert((field, slot.clone()), target.clone());
+        series.push(super::PlannedSeries {
+            slot_id: slot,
+            position,
+            target,
+            origin,
+        });
+    }
+    let mut transform = CloneCardinalityTransform {
+        widget: added.sample.widget.clone(),
+        plan: CardinalityPlan {
+            datasets: vec![PlannedDataset {
+                dataset_index: dataset,
+                binding: SeriesBindingKind::ExplicitItem,
+                series,
+                removed: vec![],
+            }],
+            blockers: vec![],
+        },
+        added_item_colors: BTreeMap::new(),
+    };
+    complete_clone_series_colors(base, std::slice::from_mut(&mut transform), &[])?;
+    apply_dataset(raw, &transform, &transform.plan.datasets[0], &targets)
+}
+
 /// Materialize Clone Local from Base, mapping rows and ready cardinality
 /// plans. The source snapshot is immutable. Repeating the same input produces
 /// the same raw JSON and fingerprint.
@@ -746,6 +849,12 @@ pub fn materialize_clone(
         for dataset in &transform.plan.datasets {
             apply_dataset(&mut raw, transform, dataset, &mapped_cardinality_targets)?;
         }
+    }
+    for added in mappings
+        .iter()
+        .filter_map(|mapping| mapping.added_series.as_ref())
+    {
+        apply_kept_growth(&mut raw, base, mappings, added)?;
     }
     VersionedDashboardSnapshot::from_adapter_raw(
         base.connection_id().to_owned(),

@@ -340,6 +340,7 @@ const V8_0_READ_FIELDS: &[(&str, &[KnownWidgetField])] = &[
             KnownWidgetField::one("ds.#.invert_values", I),
             KnownWidgetField::one("or.#.invert_values", I),
             KnownWidgetField::one("show_hostnames", I),
+            KnownWidgetField::one("legend", I),
         ],
     ),
     ("piechart", V8_0_ITEM_TAGS),

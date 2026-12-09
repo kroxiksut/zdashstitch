@@ -108,10 +108,53 @@ impl VersionedDashboardSnapshot {
         &self.raw_api_document
     }
 
+    /// The tested two- and three-page Zabbix 8.0.0 responses omit every
+    /// sortorder field and return pages in dashboard display order.
+    pub fn has_implicit_page_order(&self) -> bool {
+        (
+            self.server_version.major,
+            self.server_version.minor,
+            self.server_version.patch,
+        ) == (8, 0, 0)
+            && self.raw_api_document["pages"]
+                .as_array()
+                .is_some_and(|pages| {
+                    matches!(pages.len(), 2 | 3)
+                        && pages.iter().all(|page| {
+                            page.as_object()
+                                .is_some_and(|page| !page.contains_key("sortorder"))
+                        })
+                })
+    }
+
     /// Comparison fingerprint (64 lowercase hex). Order normalization of
     /// widgets and fields is specific to the proven 7.4 contract.
     pub fn fingerprint(&self) -> &str {
         &self.fingerprint
+    }
+
+    /// Full snapshot fingerprint for a caller with an independent contract for
+    /// the orderings in `canonical_document`. Keeps server IDs and all values.
+    pub(crate) fn fingerprint_with_canonical_order(&self, domain: &[u8]) -> Result<String> {
+        self.fingerprint_document(&canonical_document(&self.raw_api_document), domain)
+    }
+
+    /// Full observation with only widget field arrays normalized.
+    pub(crate) fn fingerprint_with_canonical_fields(&self, domain: &[u8]) -> Result<String> {
+        let mut document = self.raw_api_document.clone();
+        canonicalize_widget_arrays(&mut document, false);
+        self.fingerprint_document(&document, domain)
+    }
+
+    fn fingerprint_document(&self, document: &Value, domain: &[u8]) -> Result<String> {
+        let mut canonical = Vec::new();
+        write_canonical(document, &mut canonical)?;
+        digest(
+            domain,
+            &self.connection_id,
+            &self.server_version,
+            &canonical,
+        )
     }
 
     /// Fingerprint of the exact raw bytes (64 lowercase hex, the P0
@@ -563,13 +606,18 @@ pub fn canonical_document(raw: &Value) -> Value {
             });
         }
     }
+    canonicalize_widget_arrays(&mut document, true);
+    document
+}
+
+fn canonicalize_widget_arrays(document: &mut Value, sort_widgets: bool) {
     let Some(pages) = document.get_mut("pages").and_then(Value::as_array_mut) else {
-        return document;
+        return;
     };
-    for page in pages {
-        let Some(widgets) = page.get_mut("widgets").and_then(Value::as_array_mut) else {
-            continue;
-        };
+    for widgets in pages
+        .iter_mut()
+        .filter_map(|page| page.get_mut("widgets").and_then(Value::as_array_mut))
+    {
         for widget in widgets.iter_mut() {
             if let Some(fields) = widget.get_mut("fields").and_then(Value::as_array_mut) {
                 fields.sort_by_cached_key(|field| {
@@ -581,11 +629,12 @@ pub fn canonical_document(raw: &Value) -> Value {
                 });
             }
         }
-        widgets.sort_by_cached_key(|widget| {
-            (numeric_id(widget.get("widgetid")), canonical_text(widget))
-        });
+        if sort_widgets {
+            widgets.sort_by_cached_key(|widget| {
+                (numeric_id(widget.get("widgetid")), canonical_text(widget))
+            });
+        }
     }
-    document
 }
 
 /// Sort key of a string ID: numeric order for digit strings of any length;

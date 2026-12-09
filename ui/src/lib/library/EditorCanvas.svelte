@@ -1,15 +1,26 @@
 <script lang="ts">
   import type { I18n } from '../i18n';
-  import type { NewOfflinePage } from './client';
+  import type { NewOfflinePage, OfflinePage, PageLayout } from './client';
   import type { EditorPreferences } from '../settings/editor';
-  import { firstFree, pointerBox, repeatLayout, validBox, validGroup, moveSelection, type FixedLayout, type LayoutChange } from './editor-geometry';
+  import { automaticLayoutPreview, firstFree, pointerBox, repeatLayout, resizeAutomaticRepeat, validBox, validGroup, moveSelection, type FixedLayout, type LayoutChange, type MixedLayoutPreview, type RepeatedItemPlacement } from './editor-geometry';
   import { selectWidget, widgetOrder } from './editor-selection';
   import type { EditorFinding } from './editor-composition';
   import { resolveText } from '../components';
-  let { i18n, widgets, titles, defaultZoom = 'fit_width', showGrid = true, disabled = false, onchange, onremove, onduplicate, selectedIds = [], onselection = () => {}, ongroupmove, ongroupremove, findings = [] }: {
+  import OfflineWidgetVisual from './OfflineWidgetVisual.svelte';
+  import { offlineWidgetPreviewText } from './offline-widget-preview';
+  import type { SavedWidgets } from './offline-widget-preview';
+  import type { CatalogMetric } from './client';
+  import { validSource } from './offline-roles';
+  let { i18n, widgets, titles, roles = {}, catalogs = {}, savedWidgets = {}, staticAppearances, repeatedPreview = null, mixedPreview = null, defaultZoom = 'fit_width', showGrid = true, disabled = false, onchange, onremove, onduplicate, selectedIds = [], onselection = () => {}, ongroupmove, ongroupremove, findings = [] }: {
     i18n: I18n; widgets: NewOfflinePage['widgets']; titles: string[]; disabled?: boolean;
+    roles?: NewOfflinePage['roles'];
+    catalogs?: Readonly<Record<string, readonly CatalogMetric[]>>;
+    savedWidgets?: SavedWidgets;
+    staticAppearances?: OfflinePage['static_appearances'];
+    repeatedPreview?: RepeatedItemPlacement[] | null;
+    mixedPreview?: MixedLayoutPreview | null;
     defaultZoom?: EditorPreferences['default_zoom']; showGrid?: boolean;
-    onchange: (index: number, layout: FixedLayout, action: 'move' | 'resize') => void;
+    onchange: (index: number, layout: PageLayout, action: 'move' | 'resize') => void;
     onremove: (index: number) => void; onduplicate: (index: number) => void;
     selectedIds?: string[]; onselection?: (ids: string[]) => void;
     ongroupmove?: (changes: LayoutChange[]) => void; ongroupremove?: (ids: string[]) => void;
@@ -21,6 +32,16 @@
   let anchor = $state<string | null>(null);
   const selected = $derived(selectedIds.at(-1) ?? null);
   const selectedIndex = $derived(widgets.findIndex((widget) => widget.widget_id === selected));
+  const selectedWidget = $derived(selectedIds.length === 1 ? widgets[selectedIndex] : undefined);
+  function isGraph(widget: NewOfflinePage['widgets'][number]): boolean {
+    if (widget.kind === 'graph') return true;
+    if (widget.kind !== 'preserved') return false;
+    const saved = savedWidgets[widget.widget_id];
+    return saved?.type === 'zabbix' && saved.registry_state === 'known' && saved.widget_type === 'svggraph';
+  }
+  const automatic = $derived(mixedPreview ? [mixedPreview.graph] : automaticLayoutPreview(widgets));
+  const cardPlacements = $derived(mixedPreview?.cards ?? repeatedPreview);
+  const cardTitle = $derived(titles[mixedPreview ? 1 : 0]);
   let chosenZoom = $state<number | 'fit_width' | null>(null);
   const fitZoom = $derived(viewportWidth ? Math.min(3, Math.max(.25, viewportWidth / canvasWidth)) : 1);
   const zoom = $derived(chosenZoom === 'fit_width' || (chosenZoom === null && defaultZoom === 'fit_width') ? fitZoom : chosenZoom ?? 1);
@@ -93,6 +114,14 @@
     if (rejected) return;
     onchange(index, box, action); x = box.x; y = box.y; w = box.w; h = box.h;
   }
+  function resizeRepeat(event: SubmitEvent): void {
+    event.preventDefault();
+    if (disabled || !selectedWidget) return;
+    const form = new FormData(event.currentTarget as HTMLFormElement);
+    const layout = resizeAutomaticRepeat(selectedWidget, Number(form.get('width')), Number(form.get('height')));
+    rejected = layout === null;
+    if (layout) onchange(selectedIndex, layout, 'resize');
+  }
   function key(event: KeyboardEvent, index: number, inList = false): void {
     if (gesture) { if (event.key === 'Escape') { event.preventDefault(); cancelGesture(); } return; }
     if (selectionKey(event)) return;
@@ -124,6 +153,7 @@
 <section aria-labelledby="editor-canvas-title" class="editor-canvas">
   <h3 id="editor-canvas-title">{i18n.t('offline_editor.canvas')}</h3>
   <p id="editor-canvas-help">{i18n.t('offline_editor.canvas_help')}</p>
+  <p class="muted">{i18n.t('offline_editor.preview_local_help')}</p>
   <div class="actions">
     <button type="button" disabled={gesture !== null} onclick={() => chosenZoom = Math.max(.25, zoom / 1.25)}>{i18n.t('offline_editor.zoom_out')}</button>
     <button type="button" disabled={gesture !== null} onclick={() => chosenZoom = 1}>{i18n.t('offline_editor.zoom_reset')}</button>
@@ -131,29 +161,51 @@
     <button type="button" disabled={gesture !== null} onclick={() => chosenZoom = 'fit_width'}>{i18n.t('offline_editor.zoom_fit')}</button>
   </div>
   {#if rejected}<p role="alert">{i18n.t('offline_editor.geometry_rejected')}</p>{/if}
+  {#if mixedPreview}
+    <p>{i18n.t('offline_editor.mixed_layout_preview')}</p>
+  {:else if repeatedPreview}
+    <p>{i18n.t('offline_editor.auto_preview')}</p>
+  {:else if automatic === null && widgets.some((widget) => widget.layout?.mode !== 'fixed' || repeatLayout(widget))}
+    <p role="status">{i18n.t('offline_editor.auto_preview_unavailable')}</p>
+  {/if}
   <!-- The scroll viewport needs its own keyboard stop for panning. -->
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (Focusable scroll region supports canvas selection shortcuts.) -->
   <div class="canvas-scroll" bind:this={viewport} bind:clientWidth={viewportWidth} role="region" aria-label={i18n.t('offline_editor.canvas')} tabindex="0" onkeydown={(event) => { if (event.target === viewport) selectionKey(event); }}>
     <div class="canvas-grid" class:show-grid={showGrid} bind:this={grid} style:width={`${canvasWidth * zoom}px`} style:height={`${64 * 33.6 * zoom}px`}>
       {#each widgets as widget, index (widget.widget_id)}
-        {#if widget.layout?.mode === 'fixed'}
+        {#if widget.layout?.mode === 'fixed' && !repeatLayout(widget)}
           {@const box = widget.layout}
           {@const widgetFindings = findings.filter((finding) => finding.widget_ids.includes(widget.widget_id ?? ''))}
           <div class="canvas-widget-shell"
             style:left={`${box.x / 72 * 100}%`} style:top={`${box.y / 64 * 100}%`} style:width={`${box.w / 72 * 100}%`} style:height={`${box.h / 64 * 100}%`}
           >
-          <button type="button" class="canvas-widget" class:selected={selectedIds.includes(widget.widget_id ?? '')}
+          <button type="button" class="canvas-widget" class:preview-widget={isGraph(widget)} class:graph-preview={isGraph(widget)} class:selected={selectedIds.includes(widget.widget_id ?? '')}
             aria-pressed={selectedIds.includes(widget.widget_id ?? '')} aria-describedby={`editor-canvas-help canvas-findings-${widget.widget_id}`}
             aria-label={i18n.t('offline_editor.widget_box', { widget: titles[index], x: box.x, y: box.y, w: box.w, h: box.h })}
             onclick={(event) => { if (event.detail === 0) select(index, event); }} onkeydown={(event) => key(event, index)}
-            onpointerdown={(event) => startPointer(event, index, false)} onpointermove={movePointer} onpointerup={finishPointer} onpointercancel={cancelGesture} onlostpointercapture={cancelGesture}><bdi>{titles[index]}</bdi></button>
+            onpointerdown={(event) => startPointer(event, index, false)} onpointermove={movePointer} onpointerup={finishPointer} onpointercancel={cancelGesture} onlostpointercapture={cancelGesture}><bdi>{titles[index]}</bdi><OfflineWidgetVisual {i18n} {widget} {roles} {catalogs} {savedWidgets} {staticAppearances} /></button>
           <button type="button" class="resize-handle" disabled={disabled} aria-label={i18n.t('offline_editor.resize_widget', { widget: titles[index] })}
             onclick={() => select(index)}
             onkeydown={(event) => key(event, index)} onpointerdown={(event) => startPointer(event, index, true)} onpointermove={movePointer} onpointerup={finishPointer} onpointercancel={cancelGesture} onlostpointercapture={cancelGesture}>{i18n.t('offline_editor.resize')}</button>
-          <span id={`canvas-findings-${widget.widget_id}`} class="visually-hidden">{#each widgetFindings as finding}{resolveText(i18n, finding.message)} {/each}</span>
+          <span id={`canvas-findings-${widget.widget_id}`} class="visually-hidden">{offlineWidgetPreviewText(widget, roles, catalogs, i18n, undefined, savedWidgets, staticAppearances)} {#each widgetFindings as finding}{resolveText(i18n, finding.message)} {/each}</span>
           {#if widgetFindings.length}<span class="canvas-finding-badge">{i18n.t('offline_editor.finding_count', { count: widgetFindings.length })}</span>{/if}
           </div>
+        {:else if automatic?.[index]}
+          {@const box = automatic[index]}
+          <div class="canvas-widget-shell automatic-preview" role="img"
+            aria-label={i18n.t('offline_editor.preview_accessible', { box: mixedPreview ? i18n.t('offline_editor.widget_box', { widget: titles[index], x: box.x, y: box.y, w: box.w, h: box.h }) : i18n.t('offline_editor.preview_auto_title', { name: titles[index], placement: i18n.t('offline_editor.auto_preview') }), sources: offlineWidgetPreviewText(widget, roles, catalogs, i18n, undefined, savedWidgets, staticAppearances) })}
+            style:left={`${box.x / 72 * 100}%`} style:top={`${box.y / 64 * 100}%`} style:width={`${box.w / 72 * 100}%`} style:height={`${box.h / 64 * 100}%`}>
+            <div class="canvas-widget" class:preview-widget={isGraph(widget)} class:graph-preview={isGraph(widget)}><bdi>{titles[index]}</bdi>{#if !mixedPreview} · {i18n.t('offline_editor.auto_preview')}{/if}<OfflineWidgetVisual {i18n} {widget} {roles} {catalogs} {savedWidgets} {staticAppearances} /></div>
+          </div>
         {/if}
+      {/each}
+      {#each cardPlacements ?? [] as { slot, box } (slot)}
+        {@const place = i18n.t('offline_editor.repeat_preview_slot', { slot })}
+        <div class="canvas-widget-shell automatic-preview" role="img"
+          aria-label={i18n.t('offline_editor.preview_accessible', { box: i18n.t('offline_editor.widget_box', { widget: i18n.t('offline_editor.preview_repeat_title', { name: cardTitle, place }), x: box.x, y: box.y, w: box.w, h: box.h }), sources: widgets[mixedPreview ? 1 : 0] ? offlineWidgetPreviewText(widgets[mixedPreview ? 1 : 0], roles, catalogs, i18n, slot) : '' })}
+          style:left={`${box.x / 72 * 100}%`} style:top={`${box.y / 64 * 100}%`} style:width={`${box.w / 72 * 100}%`} style:height={`${box.h / 64 * 100}%`}>
+          <div class="canvas-widget"><bdi>{cardTitle}</bdi> · {place}{#if widgets[mixedPreview ? 1 : 0]}<OfflineWidgetVisual {i18n} widget={widgets[mixedPreview ? 1 : 0]} {roles} {catalogs} {slot} />{/if}</div>
+        </div>
       {/each}
       {#if gesture}
         {#each gestureChanges as change (change.index)}
@@ -168,13 +220,29 @@
   <ul class="geometry-list">
     {#each widgets as widget, index (widget.widget_id)}<li>
       <button type="button" id={`editor-list-widget-${widget.widget_id}`} aria-pressed={selectedIds.includes(widget.widget_id ?? '')} onclick={(event) => select(index, event)} onkeydown={(event) => key(event, index, true)}><bdi>{titles[index]}</bdi></button>
-      {#if widget.layout?.mode === 'fixed'}<span>{i18n.t('offline_editor.box', { x: widget.layout.x, y: widget.layout.y, w: widget.layout.w, h: widget.layout.h })}</span>
-      {:else if repeatLayout(widget)}<span>{i18n.t('offline_editor.repeat_auto')}</span>
+      {#if widget.kind === 'item_value' && repeatLayout(widget)}
+        {#if !cardPlacements}<span>{i18n.t('offline_editor.repeat_auto')}</span>{/if}
+        {#if widget.hosts.selection === 'all' && validSource(widget.hosts, roles)}
+          <span>{i18n.t('offline_editor.repeat_slots')}</span>
+          <ol>{#each roles[widget.hosts.role].slots ?? [] as slot (slot)}<li><bdi>{slot}</bdi></li>{/each}</ol>
+        {/if}
+      {:else if widget.layout?.mode === 'fixed'}<span>{i18n.t('offline_editor.box', { x: widget.layout.x, y: widget.layout.y, w: widget.layout.w, h: widget.layout.h })}</span>
       {:else}<button type="button" disabled={disabled} onclick={() => place(index)}>{i18n.t('offline_editor.place')}</button>{/if}
     </li>{/each}
   </ul>
   <p role="status">{i18n.t('offline_editor.selected_count', { count: selectedIds.length })}</p>
-  {#if selectedIds.length === 1 && selectedIndex >= 0 && widgets[selectedIndex].layout?.mode === 'fixed'}
+  {#if selectedWidget?.layout?.mode === 'auto' && repeatLayout(selectedWidget)}
+    {#key selected}
+      <form onsubmit={resizeRepeat}>
+        <fieldset disabled={disabled}>
+          <legend>{i18n.t('offline_editor.size_for', { widget: titles[selectedIndex] })}</legend>
+          <label for="editor-repeat-width">{i18n.t('offline_editor.w')}</label><input id="editor-repeat-width" name="width" type="number" min="1" max="72" step="1" value={selectedWidget.layout.w} required />
+          <label for="editor-repeat-height">{i18n.t('offline_editor.h')}</label><input id="editor-repeat-height" name="height" type="number" min="1" max="64" step="1" value={selectedWidget.layout.h} required />
+          <button type="submit">{i18n.t('offline_editor.apply_size')}</button>
+        </fieldset>
+      </form>
+    {/key}
+  {:else if selectedWidget?.layout?.mode === 'fixed' && !repeatLayout(selectedWidget)}
     <form onsubmit={(event) => { event.preventDefault(); apply(selectedIndex, { mode: 'fixed', x, y, w, h }, 'resize'); }}>
       <fieldset disabled={disabled}>
         <legend>{i18n.t('offline_editor.geometry_for', { widget: titles[selectedIndex] })}</legend>
@@ -199,6 +267,8 @@
   .gesture-preview { position: absolute; border: 3px dashed var(--focus-ring); background: var(--surface-selected); opacity: .7; pointer-events: none; }
   .gesture-preview.invalid { border-style: double; border-color: var(--border-strong); }
   .canvas-widget.selected { outline: 3px solid var(--focus-ring); outline-offset: -3px; }
+  .automatic-preview { pointer-events: none; opacity: .8; }
+  .automatic-preview .canvas-widget { border-style: dashed; cursor: default; }
   .canvas-finding-badge { position: absolute; top: 0; right: 0; background: var(--surface-raised); color: var(--text-primary); pointer-events: none; font-size: .75rem; }
   .geometry-list li { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-block: .3rem; }
   .geometry-list button, .actions button { min-height: 32px; }

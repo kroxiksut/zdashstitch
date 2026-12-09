@@ -148,9 +148,7 @@ impl PublishJournal {
                                 .as_ref()
                                 .and_then(|operation| operation.deployment_id.as_deref())
                                 .unwrap_or_default()
-                            && (deployment.state.last_operation_id == entry.operation_id
-                                || deployment.state.dashboard.fingerprint
-                                    != entry.source_fingerprint)
+                            && !entry.portable_update_may_need_projection(&deployment.state)
                     })
                 })
             {

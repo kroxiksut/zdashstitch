@@ -859,6 +859,7 @@ fn operation_record(client: &ReadWriteGateway, plan: &ConfirmedPlan) -> Operatio
                 readback,
                 deployment_id: None,
                 mapping: None,
+                mixed_title: None,
             }
         }),
         kind: OperationKind::Update,

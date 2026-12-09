@@ -358,7 +358,7 @@
           <li>{resolveText(i18n, { id: 'errors.connection.unknown', params: { code: 'portable_conversion_blocked' } })}</li>
         {/if}
       </ul>
-      {#if portablePreview.blocker !== 'portable_conversion_dashboard_rotation_unsupported' && portablePreview.blocker !== 'portable_conversion_dashboard_period_unsupported' && (portablePreview.inventory.item_fields > 0 || portablePreview.inventory.host_fields > 0 || portablePreview.inventory.graph_fields > 0 || portablePreview.inventory.host_pattern_fields > 0 || portablePreview.inventory.item_pattern_fields > 0) && portable.bindingSetup && portable.createWithBindings}
+      {#if portablePreview.blocker !== 'portable_conversion_dashboard_rotation_unsupported' && portablePreview.blocker !== 'portable_conversion_dashboard_period_unsupported' && portablePreview.blocker !== 'portable_conversion_page_period_unsupported' && (portablePreview.inventory.item_fields > 0 || portablePreview.inventory.host_fields > 0 || portablePreview.inventory.graph_fields > 0 || portablePreview.inventory.host_pattern_fields > 0 || portablePreview.inventory.item_pattern_fields > 0) && portable.bindingSetup && portable.createWithBindings}
         <Button {i18n} label={{ id: 'drafts.portable.bindings.open' }} disabled={portableBusy !== null} onclick={() => void loadBindings()} />
         {#if bindingSetup}
           <p>{i18n.t('drafts.portable.bindings.help')}</p>

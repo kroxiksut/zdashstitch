@@ -43,7 +43,7 @@ use crate::settings::cap_metadata_is_reparse;
 
 const SNAPSHOTS: &str = "snapshots";
 const WORKCOPIES: &str = "workcopies";
-const WORKCOPY_FILE: &str = "workcopy.json";
+pub(crate) const WORKCOPY_FILE: &str = "workcopy.json";
 const LOCAL_SNAPSHOT_FILE: &str = "local.json";
 const TEMP_PREFIX: &str = ".zds-";
 const TEMP_SUFFIX: &str = ".tmp";

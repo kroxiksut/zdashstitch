@@ -84,6 +84,7 @@ export interface DraftSummary {
 }
 
 export interface GraphAppearance {
+  readonly overlays?: { readonly inverted_items: string; readonly problem_host: string };
   readonly show_header?: boolean | null;
   readonly colors: readonly string[];
   readonly legend: boolean | null;
@@ -101,6 +102,17 @@ export interface GraphAppearance {
   readonly datasets?: ReadonlyArray<{ readonly label: string | null; readonly colors: readonly string[]; readonly host_patterns: readonly string[]; readonly item_patterns: readonly string[]; readonly draw_type: number | null; readonly width?: number | null; readonly fill?: number | null; readonly stacked?: boolean | null; readonly unresolved_items: number; readonly sources?: readonly { readonly host_name: string | null; readonly item_name: string | null; readonly units: string; readonly color?: string | null }[] }>;
   readonly references?: ReadonlyArray<{ readonly kind: 'time' | 'item' | 'host' | 'other'; readonly target_name: string | null; readonly source_kind?: 'dashboard' | 'widget' | 'unknown' }>;
 }
+
+/** Validated settings from a saved widget, optional in older draft responses. */
+export type StaticColumnTitle = 'host_name' | 'processes' | 'utilization';
+export type StaticAppearance = { readonly show_header: boolean | null } & (
+  | { readonly kind: 'clock'; readonly clock_type: 0 | 1 | null; readonly time_type: 0 | 1 | 2 | null; readonly time_format: 0 | 1 | null; readonly time_seconds: boolean | null }
+  | { readonly kind: 'hostavail'; readonly layout: 0 | 1 | null; readonly only_totals: boolean | null }
+  | { readonly kind: 'problems'; readonly show: 1 | 2 | 3 | null; readonly show_tags: 0 | 1 | 2 | 3 | null; readonly show_timeline: boolean | null; readonly row_limit: number | null }
+  | { readonly kind: 'problemsbysv'; readonly show_type: 0 | 1 | null; readonly layout: 0 | 1 | null }
+  | { readonly kind: 'systeminfo'; readonly info_type: 0 | 1 | null; readonly show_update_details: boolean | null }
+  | { readonly kind: 'tophosts'; readonly order: 2 | 3 | null; readonly row_limit: number | null; readonly column_titles: readonly (StaticColumnTitle | null)[]; readonly column_titles_partial: boolean }
+);
 
 export interface DraftWidget {
   readonly id: string;
@@ -120,6 +132,8 @@ export interface DraftWidget {
   readonly sources?: ReadonlyArray<{ readonly host_name: string | null; readonly item_name: string | null }>;
   readonly sources_partial?: boolean;
   readonly graph_appearance?: GraphAppearance;
+  readonly static_appearance?: StaticAppearance;
+  readonly item_appearance?: { readonly background: string | null; readonly value_color: string | null; readonly description: string | null; readonly host_name: string | null; readonly item_name: string | null };
   readonly unbound_sources?: number;
   readonly blueprint_id?: string;
 }

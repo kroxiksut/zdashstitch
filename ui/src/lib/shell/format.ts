@@ -186,7 +186,7 @@ export function widgetSize(i18n: I18n, widget: DraftWidget): string {
 
 /** Page display period: the dashboard default or a locale-formatted duration. */
 export function periodText(i18n: I18n, seconds: number | null): string {
-  if (seconds === null) return i18n.t('draft.structure.page_period_default');
+  if (seconds === null || seconds === 0) return i18n.t('draft.structure.page_period_default');
   return durationText(i18n, seconds);
 }
 

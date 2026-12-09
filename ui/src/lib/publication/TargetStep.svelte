@@ -25,7 +25,7 @@
   const setAction = (value: string | undefined): void => {
     if (value === 'update_source' || (value === 'save_as_copy' && !separateCopy)) store.setAction(value as PublicationAction);
     // A suggestion the user can change; the server makes the final uniqueness check.
-    if (value === 'save_as_copy' && store.copyName.trim() === '') store.copyName = i18n.t('drafts.copy_name', { name: dashboardName, number: 2 });
+    if (value === 'save_as_copy' && store.copyName.trim() === '') store.copyName = draft.name;
   };
   const nameMissing = $derived(store.action === 'save_as_copy' && store.copyName.trim() === '');
 </script>

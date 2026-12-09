@@ -1,5 +1,6 @@
 import { ApiFailure, apiFailure } from '../api';
 import { CSRF_HEADER, loadCsrfToken } from '../session';
+import type { StaticAppearance } from '../shell/drafts';
 
 export interface CatalogSummary {
   library_id?: string | null;
@@ -41,8 +42,10 @@ export interface ReusableBlueprint extends ReusableCommon {
   format: 'zdashstitch.widget-blueprint/v1';
   blueprint_id: string;
   widget_type: ReusableWidgetType;
+  default_size?: { width: number; height: number };
+  attributes?: { view_mode?: number };
   parameters: { roles: BlueprintRole[]; metrics: BlueprintMetric[] };
-  fields: Array<{ name: string; field_type: number; value: { kind: string; metric?: string; role?: string; selection?: string; slot_id?: string } }>;
+  fields: Array<{ name: string; field_type: number; value: { kind: string; value?: string | number; metric?: string; role?: string; selection?: string; slot_id?: string } }>;
 }
 export type ReusableAsset = { kind: 'style_profile'; document: ReusableStyle }
   | { kind: 'widget_blueprint'; document: ReusableBlueprint };
@@ -99,6 +102,7 @@ export interface PackageImportResult { file: string; outcome: { status: 'saved' 
 export interface CatalogMetric {
   id: string;
   name: string;
+  selector?: { kind: 'key' | 'alias'; value: string };
   value_type: string;
   units: string;
   origin: string;
@@ -121,10 +125,12 @@ export interface OfflinePage {
   recovery?: { may_have_unsaved_changes: boolean; last_saved_at_ms: number };
   reusable?: { marks: Record<string, { profile_id: string; profile_version: number; profile_name: string; fields: Record<string, string>; applied_at_ms: number }>; undo: boolean; redo: boolean };
   widget_evaluation: OfflineWidgetEvaluation;
+  static_appearances?: Readonly<Record<string, StaticAppearance>>;
+  copied_graph_rows?: Readonly<Record<string, CopiedGraphRows>>;
   bundle: {
     project: {
       kind: 'page';
-      root: { id: string; name: string; widgets: PortablePageWidget[] };
+      root: PortablePage;
       catalogs: Array<{ id: string; file: string }>;
       roles: Record<string, PageRole>;
     };
@@ -202,25 +208,52 @@ export interface CatalogDeletionPreview {
 }
 
 export interface DashboardRotation { auto_start: boolean; display_period: number }
+interface PortablePage {
+  id: string;
+  name: string;
+  display_period?: number;
+  widgets: PortablePageWidget[];
+}
 
 export interface OfflineDashboard {
   local_id: string;
   revision: number;
   bundle: {
-    catalogs: Record<string, { source: { template_name?: string }; metrics: Array<{ name: string }> }>;
+    catalogs: Record<string, { source: { template_name?: string }; metrics: CatalogMetric[] }>;
     project: {
       kind: 'dashboard';
       roles: Record<string, PageRole>;
       catalogs: Array<{ id: string; file: string }>;
-      root: { id: string; name: string; rotation?: DashboardRotation; pages: Array<{ id: string; name: string; widgets: PortablePageWidget[] }> };
+      root: { id: string; name: string; rotation?: DashboardRotation; pages: PortablePage[] };
     };
   };
 }
 
 export interface PageMetricChoice { catalog_id: string; metric_id: string }
 export interface PageRole { cardinality: 'one' | 'many'; slots?: string[]; description?: string }
+export interface RoleGrowthRequest {
+  expected_revision: number;
+  role_id: string;
+  operation: { kind: 'shared' } | { kind: 'separate'; widget_id: string };
+  confirmation?: string;
+}
+export interface RoleGrowthPreview {
+  fingerprint: string;
+  role_id: string;
+  added_slot: string;
+  copied_slots: Array<{ from: string; to: string }>;
+  pages: Array<{ id: string; name: string; widgets: Array<{
+    id: string; name: string; added_rows: number; added_cards: number; placement_changes: boolean;
+  }> }>;
+}
 export interface PageHostSelection { role: string; selection: 'one' | 'all' | 'slot'; slot_id?: string }
 export interface PageSeriesChoice extends PageMetricChoice { hosts: PageHostSelection; color?: string }
+export interface CopiedGraphRow extends PageMetricChoice { hosts: PageHostSelection; color: string }
+export interface CopiedGraphDataset { dataset: number; rows: CopiedGraphRow[] }
+export interface CopiedGraphHost { role: string; slot: string; name: string }
+export type CopiedGraphRows =
+  | { state: 'editable'; datasets: CopiedGraphDataset[]; basic_publish_shape: boolean; source_hosts: CopiedGraphHost[] }
+  | { state: 'blocked'; reason: string };
 type PortableMetric = { catalog: string; metric: string };
 export type PageLayout = { mode: 'auto'; w: number; h: number } | { mode: 'fixed'; x: number; y: number; w: number; h: number };
 export type PortablePageWidget = ({ id: string; layout: PageLayout } & (
@@ -233,13 +266,14 @@ export type PortablePageWidget = ({ id: string; layout: PageLayout } & (
 export function portableWidgetTitle(widget: PortablePageWidget): string { return widget.type === 'zabbix' ? widget.name : widget.title; }
 export interface NewOfflinePage {
   name: string;
+  display_period?: number;
   evaluation_profile?: WidgetEvaluationProfile;
   catalogs: Array<{ catalog_id: string; version: number }>;
   roles: Record<string, PageRole>;
   widgets: Array<
     | { kind: 'graph'; widget_id?: string; layout?: PageLayout; title: string; metrics: PageSeriesChoice[] }
     | { kind: 'item_value'; widget_id?: string; layout?: PageLayout; title: string; metric: PageMetricChoice; hosts: PageHostSelection; expansion: 'single' | 'widget_per_host' }
-    | { kind: 'preserved'; widget_id: string; layout?: PageLayout; patterns?: Record<string, string> }
+    | { kind: 'preserved'; widget_id: string; layout?: PageLayout; patterns?: Record<string, string>; graph_rows?: CopiedGraphDataset[] }
   >;
 }
 
@@ -366,6 +400,8 @@ export function createCatalogClient(fetcher: typeof fetch = (...args) => fetch(.
     saveRedaction: (kind: 'page' | 'dashboard', id: string, expected_revision: number, changes: RedactionChange[], preview_sha256: string, job_id: string) => request<{ cancelled: boolean; path?: string; sha256?: string; size_bytes?: number }>(`${base}/${kind === 'page' ? 'offline-pages' : 'offline-dashboards'}/${encodeURIComponent(id)}/redaction-save`, 'POST', { expected_revision, changes, preview_sha256, acknowledged: true, job_id }),
     exportRedaction: (kind: 'page' | 'dashboard', id: string, expected_revision: number, changes: RedactionChange[], preview_sha256: string) => request<PackageDownload>(`${base}/${kind === 'page' ? 'offline-pages' : 'offline-dashboards'}/${encodeURIComponent(id)}/redaction-export`, 'POST', { expected_revision, changes, preview_sha256, acknowledged: true }),
     page: (id: string) => request<OfflinePage>(`${pageBase}/${encodeURIComponent(id)}`),
+    growRole: (id: string, operation: RoleGrowthRequest) =>
+      request<{ preview: RoleGrowthPreview; page?: OfflinePage }>(`${pageBase}/${encodeURIComponent(id)}/role-growth`, 'POST', operation, editHeaders(id)),
     createPage: (page: NewOfflinePage) => request<OfflinePage>(`${base}/offline-pages`, 'POST', page),
     updatePage: (id: string, revision: number, page: NewOfflinePage, confirmedRemovals: string[] = []) =>
       request<OfflinePage>(`${pageBase}/${encodeURIComponent(id)}`, 'POST', {

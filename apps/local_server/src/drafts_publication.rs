@@ -331,6 +331,7 @@ fn journal_status(code: &str) -> StatusCode {
         | "reconcile_not_needed"
         | "reconcile_kind_mismatch"
         | "reconcile_server_changed"
+        | "portable_already_deployed"
         | "journal_not_damaged"
         | "quarantine_exists" => StatusCode::CONFLICT,
         "journal_corrupt"

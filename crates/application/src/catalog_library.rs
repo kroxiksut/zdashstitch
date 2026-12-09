@@ -703,6 +703,8 @@ mod tests {
                 version: 1,
             }],
             Vec::new(),
+            Default::default(),
+            "",
         );
         assert_eq!(
             result.err().map(|error| error.code()),

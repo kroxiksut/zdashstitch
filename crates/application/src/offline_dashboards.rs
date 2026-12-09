@@ -14,7 +14,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use zdashstitch_core::formats::{
     Cardinality, CatalogReference, Dashboard, DashboardKind, DashboardRotation, HostSelection,
-    MetricCatalog, Page, ProjectKind, ProjectProvenance, ProjectRoot, RegistryState, Role,
+    Layout, MetricCatalog, Page, ProjectKind, ProjectProvenance, ProjectRoot, RegistryState, Role,
     Selection, TypedPortableBundle, TypedProject, TypedProjectFormat, Widget,
     ZabbixWidgetFieldValue, build_typed_package_bytes, validate_typed_project,
 };
@@ -37,6 +37,9 @@ use crate::{
         store::{LocalStore, read_bounded, write_atomic},
     },
 };
+
+mod role_growth;
+pub use role_growth::{RoleGrowthRequest, RoleGrowthResult};
 
 const PATH: &[&str] = &["drafts", "offline-dashboards"];
 const FILE: &str = "dashboards.json";
@@ -87,6 +90,8 @@ pub struct OfflineDashboard {
     #[serde(default)]
     pub embedded_catalogs: Vec<String>,
     pub bundle: TypedPortableBundle,
+    #[serde(skip)]
+    preview: crate::offline_preview::PreviewEvidence,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -99,7 +104,110 @@ pub struct OfflineDashboardSummary {
     pub widgets: usize,
 }
 
+pub(crate) enum CopiedGraphComposition {
+    Pair,
+    PairAndItem,
+    PairAndItems,
+    PairAndItemsTwoPages,
+    PairAndItemsThreePages,
+    GraphItemAndClocks,
+}
+
 impl OfflineDashboard {
+    pub(crate) fn copied_graph_composition(
+        &self,
+    ) -> Result<Option<CopiedGraphComposition>, WorkcopyError> {
+        let ProjectRoot::Dashboard(root) = &self.bundle.project.root else {
+            return Err(corrupt());
+        };
+        let clock_graph = crate::portable_lld_review::copied_graph_item_and_clocks(&self.bundle)?;
+        let (graphs, composition) = if let Some((page_index, widget_index)) = clock_graph {
+            let page = &root.pages[page_index];
+            (
+                vec![(page, &page.widgets[widget_index])],
+                CopiedGraphComposition::GraphItemAndClocks,
+            )
+        } else if let [page] = root.pages.as_slice() {
+            let (widgets, composition) = match page.widgets.as_slice() {
+                [first, second] => ([first, second], CopiedGraphComposition::Pair),
+                _ => {
+                    let Some((graphs, cards)) =
+                        crate::portable_lld_review::copied_graph_pair_with_items(&self.bundle)
+                    else {
+                        return Ok(None);
+                    };
+                    let composition = if cards == 1 {
+                        CopiedGraphComposition::PairAndItem
+                    } else {
+                        CopiedGraphComposition::PairAndItems
+                    };
+                    (graphs, composition)
+                }
+            };
+            (widgets.map(|widget| (page, widget)).to_vec(), composition)
+        } else if let Some(graphs) =
+            crate::portable_lld_review::copied_graph_pair_and_items_two_pages(&self.bundle)
+        {
+            (graphs, CopiedGraphComposition::PairAndItemsTwoPages)
+        } else if let Some(graphs) =
+            crate::portable_lld_review::copied_graph_pair_and_items_three_pages(&self.bundle)
+        {
+            (graphs, CopiedGraphComposition::PairAndItemsThreePages)
+        } else {
+            return Ok(None);
+        };
+        if !graphs
+            .iter()
+            .all(|(_, widget)| crate::copied_graph_rows::graph_fields(widget).is_some())
+        {
+            return Ok(None);
+        }
+        let graphs: Vec<_> = graphs
+            .into_iter()
+            .map(|(page, widget)| {
+                let hosts = self.preview.observed_graph_hosts(
+                    &self.bundle.project.project_id,
+                    &page.id,
+                    widget,
+                );
+                (widget, hosts)
+            })
+            .collect();
+        if clock_graph.is_none() && graphs.iter().all(|(_, hosts)| hosts.is_none()) {
+            return Ok(None);
+        }
+        let blocked = |reason| match clock_graph {
+            Some((page, widget)) => {
+                crate::portable_lld_review::copied_widget_blocker(page, widget, reason)
+            }
+            None => WorkcopyError::new("offline_copied_graph_rows_blocked").with("reason", reason),
+        };
+        for (widget, hosts) in graphs {
+            let hosts = hosts.ok_or_else(|| blocked("version"))?;
+            if !matches!(widget.layout(), Layout::Fixed { .. }) {
+                return Err(WorkcopyError::new("portable_create_item_unverified"));
+            }
+            match crate::copied_graph_rows::inspect(
+                widget,
+                &self.bundle.project.roles,
+                &self.bundle.catalogs,
+                true,
+                hosts,
+            ) {
+                Some(crate::copied_graph_rows::CopiedGraphRows::Editable {
+                    basic_publish_shape: true,
+                    ..
+                }) => {}
+                Some(crate::copied_graph_rows::CopiedGraphRows::Blocked { reason }) => {
+                    return Err(blocked(reason));
+                }
+                _ if clock_graph.is_some() => return Err(blocked("graph_fields")),
+                _ => return Err(WorkcopyError::new("portable_create_item_unverified")),
+            }
+        }
+        Ok(Some(composition))
+    }
+
     pub fn summary(&self) -> Result<OfflineDashboardSummary, WorkcopyError> {
         let ProjectRoot::Dashboard(root) = &self.bundle.project.root else {
             return Err(corrupt());
@@ -124,6 +232,18 @@ struct DashboardFile {
     removed_widgets: BTreeMap<String, BTreeMap<String, RemovedWidgets>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     reusable: BTreeMap<String, BTreeMap<String, PageReusableState>>,
+    #[serde(
+        default,
+        skip_serializing,
+        deserialize_with = "crate::offline_preview::decode_preview_map"
+    )]
+    preview_evidence: crate::offline_preview::PreviewMap,
+}
+
+struct Composition {
+    bundle: TypedPortableBundle,
+    pins: Vec<CatalogChoice>,
+    preview: crate::offline_preview::PreviewEvidence,
 }
 
 pub struct OfflineDashboardStore {
@@ -133,17 +253,25 @@ pub struct OfflineDashboardStore {
 impl OfflineDashboardStore {
     pub(crate) fn save_converted(
         &self,
-        bundle: TypedPortableBundle,
+        converted: crate::offline_preview::ConvertedDraft,
     ) -> Result<OfflineDashboard, WorkcopyError> {
-        if bundle.project.provenance != ProjectProvenance::ServerSnapshot {
+        if converted.bundle.project.provenance != ProjectProvenance::ServerSnapshot {
             return Err(WorkcopyError::new("portable_conversion_unsupported_data"));
         }
-        self.save_imported(bundle)
+        self.save_bundle(converted.bundle, converted.preview)
     }
 
     pub fn save_imported(
         &self,
+        bundle: TypedPortableBundle,
+    ) -> Result<OfflineDashboard, WorkcopyError> {
+        self.save_bundle(bundle, Default::default())
+    }
+
+    fn save_bundle(
+        &self,
         mut bundle: TypedPortableBundle,
+        preview: crate::offline_preview::PreviewEvidence,
     ) -> Result<OfflineDashboard, WorkcopyError> {
         let _pin_lock = crate::catalog_pin_lock::lock()?;
         let _lock = WRITE_LOCK
@@ -164,11 +292,17 @@ impl OfflineDashboardStore {
         {
             return Err(WorkcopyError::new("storage_write_failed"));
         }
-        bundle.project.project_id.clone_from(&id);
+        let source_owner = std::mem::replace(&mut bundle.project.project_id, id.clone());
         let ProjectRoot::Dashboard(root) = &mut bundle.project.root else {
             return Err(corrupt());
         };
         root.id.clone_from(&id);
+        let mut metadata = crate::offline_preview::PreviewEvidence::default();
+        if !preview.is_empty() {
+            for page in &root.pages {
+                metadata.copy_page(&preview, &source_owner, page, &id, page);
+            }
+        }
         bundle
             .validate()
             .map_err(|_| WorkcopyError::new("portable_conversion_unsupported_data"))?;
@@ -182,6 +316,7 @@ impl OfflineDashboardStore {
             catalog_versions: Vec::new(),
             embedded_catalogs,
             bundle,
+            preview: metadata,
         };
         file.dashboards.push(dashboard.clone());
         self.write(&file)?;
@@ -199,14 +334,18 @@ impl OfflineDashboardStore {
         let Some(raw) = read_bounded(&dir, FILE, MAX_BYTES)? else {
             return Ok(DashboardFile::default());
         };
-        let file: DashboardFile = serde_json::from_slice(&raw).map_err(|_| corrupt())?;
+        let mut file: DashboardFile = serde_json::from_slice(&raw).map_err(|_| corrupt())?;
         if file.format != "zdashstitch.offline-dashboards/v0"
             || file.dashboards.len() > MAX_DASHBOARDS
         {
             return Err(corrupt());
         }
         let mut ids = BTreeSet::new();
-        for dashboard in &file.dashboards {
+        for dashboard in &mut file.dashboards {
+            dashboard.preview = file
+                .preview_evidence
+                .remove(&dashboard.local_id)
+                .unwrap_or_default();
             let pin_ids: BTreeSet<_> = dashboard
                 .catalog_versions
                 .iter()
@@ -323,9 +462,18 @@ impl OfflineDashboardStore {
         dashboard: &OfflineDashboard,
         page: Page,
     ) -> Result<OfflinePage, WorkcopyError> {
+        let mut preview = crate::offline_preview::PreviewEvidence::default();
+        preview.copy_page(
+            &dashboard.preview,
+            &dashboard.local_id,
+            &page,
+            &page.id,
+            &page,
+        );
         let mut project = dashboard.bundle.project.clone();
         project.project_id.clone_from(&page.id);
         project.kind = ProjectKind::Page;
+        project.format = TypedProjectFormat::for_page(&page);
         project.root = ProjectRoot::Page(page);
         let snapshot = OfflinePage {
             local_id: project.project_id.clone(),
@@ -334,6 +482,7 @@ impl OfflineDashboardStore {
             revision: dashboard.revision,
             catalog_versions: dashboard.catalog_versions.clone(),
             embedded_catalogs: dashboard.embedded_catalogs.clone(),
+            preview,
             bundle: TypedPortableBundle {
                 project,
                 catalogs: dashboard.bundle.catalogs.clone(),
@@ -412,10 +561,17 @@ impl OfflineDashboardStore {
             .iter_mut()
             .find(|page| page.id == page_id)
             .ok_or_else(corrupt)?;
+        dashboard.preview.retain_graph_edits(dashboard_id, target, &new_page);
         *target = new_page.clone();
+        if target.display_period.is_some() {
+            dashboard.bundle.project.format = TypedProjectFormat::V4;
+        }
         dashboard.bundle.project.roles = edited.project.roles;
         validate_typed_project(&dashboard.bundle.project, &dashboard.bundle.catalogs)
             .map_err(|_| invalid())?;
+        dashboard
+            .preview
+            .retain_current(&dashboard.bundle, dashboard_id);
         dashboard.revision = dashboard.revision.checked_add(1).ok_or_else(corrupt)?;
         dashboard.updated_at_ms = now_ms().max(dashboard.updated_at_ms);
         if let Some(state) = file
@@ -484,6 +640,7 @@ impl OfflineDashboardStore {
                 &preview,
             );
         }
+        dashboard.preview.retain_current(&next, dashboard_id);
         dashboard.bundle = next;
         let page = dashboard_page(&dashboard.bundle, page_id)?;
         let mut view = self.page_snapshot(dashboard, page.clone())?.view()?;
@@ -556,6 +713,9 @@ impl OfflineDashboardStore {
             .cloned()
             .ok_or_else(corrupt)?;
         dashboard.bundle.validate().map_err(|_| corrupt())?;
+        dashboard
+            .preview
+            .retain_current(&dashboard.bundle, dashboard_id);
         dashboard.revision = dashboard.revision.checked_add(1).ok_or_else(corrupt)?;
         dashboard.updated_at_ms = now_ms().max(dashboard.updated_at_ms);
         let mut view = self.page_snapshot(dashboard, page)?.view()?;
@@ -577,7 +737,11 @@ impl OfflineDashboardStore {
         let rotation = request
             .rotation
             .unwrap_or(DashboardRotation::LEGACY_DEFAULT);
-        let bundle = self.compose(
+        let Composition {
+            bundle,
+            pins,
+            preview,
+        } = self.compose(
             &id,
             &request.name,
             &[],
@@ -587,10 +751,9 @@ impl OfflineDashboardStore {
         )?;
         let now = now_ms();
         let embedded_catalogs = bundle
-            .0
             .catalogs
             .keys()
-            .filter(|id| !bundle.1.iter().any(|pin| &pin.catalog_id == *id))
+            .filter(|id| !pins.iter().any(|pin| &pin.catalog_id == *id))
             .cloned()
             .collect();
         let dashboard = OfflineDashboard {
@@ -598,9 +761,10 @@ impl OfflineDashboardStore {
             created_at_ms: now,
             updated_at_ms: now,
             revision: 1,
-            catalog_versions: bundle.1,
+            catalog_versions: pins,
             embedded_catalogs,
-            bundle: bundle.0,
+            bundle,
+            preview,
         };
         file.dashboards.push(dashboard.clone());
         self.write(&file)?;
@@ -625,7 +789,11 @@ impl OfflineDashboardStore {
         if existing.revision != request.expected_revision {
             return Err(WorkcopyError::new("offline_dashboard_conflict"));
         }
-        let (bundle, pins) = self.compose(
+        let Composition {
+            bundle,
+            pins,
+            preview,
+        } = self.compose(
             id,
             &request.name,
             &request.page_order,
@@ -639,6 +807,7 @@ impl OfflineDashboardStore {
             .find(|item| item.local_id == id)
             .ok_or_else(corrupt)?;
         dashboard.bundle = bundle;
+        dashboard.preview = preview;
         if let Some(states) = file.reusable.get_mut(id) {
             let ProjectRoot::Dashboard(root) = &dashboard.bundle.project.root else {
                 return Err(corrupt());
@@ -691,7 +860,7 @@ impl OfflineDashboardStore {
         append: &[String],
         existing: Option<&OfflineDashboard>,
         mut rotation: Option<DashboardRotation>,
-    ) -> Result<(TypedPortableBundle, Vec<CatalogChoice>), WorkcopyError> {
+    ) -> Result<Composition, WorkcopyError> {
         if name.trim().is_empty() {
             return Err(invalid());
         }
@@ -703,6 +872,7 @@ impl OfflineDashboardStore {
         let mut compatibility = None;
         let mut composition_profile = None;
         let mut registry = None;
+        let mut preview = crate::offline_preview::PreviewEvidence::default();
         if let Some(existing) = existing {
             let ProjectRoot::Dashboard(root) = &existing.bundle.project.root else {
                 return Err(corrupt());
@@ -745,6 +915,9 @@ impl OfflineDashboardStore {
                 }
                 registry = Some(capabilities);
             }
+            for page in &pages {
+                preview.copy_page(&existing.preview, id, page, id, page);
+            }
         } else if !page_order.is_empty() {
             return Err(invalid());
         }
@@ -763,25 +936,28 @@ impl OfflineDashboardStore {
         let library = PageLibrary::new(self.root.clone());
         let mut page_ids: BTreeSet<String> = pages.iter().map(|page| page.id.clone()).collect();
         for source_id in append {
-            let (bundle, catalog_versions, embedded_catalogs) = if source_id.starts_with("lp-") {
-                let source = library
-                    .get(source_id)?
-                    .ok_or_else(|| WorkcopyError::new("page_library_not_found"))?;
-                (
-                    source.bundle,
-                    source.catalog_versions,
-                    source.embedded_catalogs,
-                )
-            } else {
-                let source = store
-                    .get(source_id)?
-                    .ok_or_else(|| WorkcopyError::new("offline_page_not_found"))?;
-                (
-                    source.bundle,
-                    source.catalog_versions,
-                    source.embedded_catalogs,
-                )
-            };
+            let (bundle, catalog_versions, embedded_catalogs, source_preview) =
+                if source_id.starts_with("lp-") {
+                    let source = library
+                        .get(source_id)?
+                        .ok_or_else(|| WorkcopyError::new("page_library_not_found"))?;
+                    (
+                        source.bundle,
+                        source.catalog_versions,
+                        source.embedded_catalogs,
+                        source.preview,
+                    )
+                } else {
+                    let source = store
+                        .get(source_id)?
+                        .ok_or_else(|| WorkcopyError::new("offline_page_not_found"))?;
+                    (
+                        source.bundle,
+                        source.catalog_versions,
+                        source.embedded_catalogs,
+                        source.preview,
+                    )
+                };
             let ProjectRoot::Page(page) = &bundle.project.root else {
                 return Err(corrupt());
             };
@@ -842,6 +1018,7 @@ impl OfflineDashboardStore {
                 roles.insert(key.clone(), role.clone());
             }
             rewrite_page_references(&mut appended, &mut used_references)?;
+            preview.copy_page(&source_preview, source_id, page, id, &appended);
             pages.push(appended);
         }
         let references: Vec<CatalogReference> = catalogs
@@ -857,10 +1034,12 @@ impl OfflineDashboardStore {
             return Err(invalid());
         }
         let project = TypedProject {
-            format: if rotation.is_some() {
-                TypedProjectFormat::V3
+            format: if existing
+                .is_some_and(|dashboard| dashboard.bundle.project.format == TypedProjectFormat::V4)
+            {
+                TypedProjectFormat::V4
             } else {
-                TypedProjectFormat::V2
+                TypedProjectFormat::for_dashboard(rotation, &pages)
             },
             project_id: id.to_owned(),
             kind: ProjectKind::Dashboard,
@@ -879,19 +1058,30 @@ impl OfflineDashboardStore {
             }),
         };
         validate_typed_project(&project, &catalogs).map_err(|_| sources_conflict())?;
-        Ok((
-            TypedPortableBundle { project, catalogs },
-            pins.into_iter()
+        Ok(Composition {
+            bundle: TypedPortableBundle { project, catalogs },
+            pins: pins
+                .into_iter()
                 .map(|(catalog_id, version)| CatalogChoice {
                     catalog_id,
                     version,
                 })
                 .collect(),
-        ))
+            preview,
+        })
     }
 
     fn write(&self, file: &DashboardFile) -> Result<(), WorkcopyError> {
-        let raw = serde_json::to_vec(file).map_err(|_| corrupt())?;
+        let raw = serde_json::to_vec(&crate::offline_preview::WithPreviews {
+            file,
+            preview_evidence: file
+                .dashboards
+                .iter()
+                .filter(|dashboard| !dashboard.preview.is_empty())
+                .map(|dashboard| (dashboard.local_id.as_str(), &dashboard.preview))
+                .collect(),
+        })
+        .map_err(|_| corrupt())?;
         if raw.len() > MAX_BYTES {
             return Err(WorkcopyError::new("storage_limit_reached"));
         }
@@ -909,6 +1099,7 @@ impl Default for DashboardFile {
             dashboards: Vec::new(),
             removed_widgets: BTreeMap::new(),
             reusable: BTreeMap::new(),
+            preview_evidence: BTreeMap::new(),
         }
     }
 }
@@ -1229,6 +1420,7 @@ mod reference_tests {
 
     fn linked_page(id: &str, reference: &str) -> Page {
         Page {
+            display_period: None,
             id: id.to_owned(),
             name: id.to_owned(),
             widgets: vec![

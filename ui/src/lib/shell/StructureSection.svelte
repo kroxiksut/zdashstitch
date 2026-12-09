@@ -3,9 +3,13 @@
   import { Button, TreeList, type DisplayText, type LocalizedText, type UserText } from '../components';
   import ComingLater from './ComingLater.svelte';
   import GraphAppearance from './GraphAppearance.svelte';
+  import ItemAppearance from './ItemAppearance.svelte';
+  import StaticWidgetAppearance from './StaticWidgetAppearance.svelte';
+  import WidgetSources from './WidgetSources.svelte';
+  import { previewShowsHeader, staticAppearanceFor, staticColumnLabel, staticWidgetSettings, staticWidgetShape } from './static-widget-preview';
   import WorkcopyStyleAction from '../library/WorkcopyStyleAction.svelte';
   import WorkcopyBlueprintAction from '../library/WorkcopyBlueprintAction.svelte';
-  import { widgetCount, type DraftDetail } from './drafts';
+  import { widgetCount, type DraftDetail, type DraftWidget } from './drafts';
   import { dashboardPropertiesText, displayName, numberedPageName, periodText, widgetGeometry, widgetTypeName } from './format';
   import {
     DEFAULT_SCREEN_WIDTH,
@@ -19,13 +23,35 @@
   // but unavailable (P1-01H §6). Synthetic data is off and unavailable until P1-04I is built.
   // `readonly` (P2-05E, a server dashboard before copying): no structure or editor actions at all,
   // since a server dashboard is never edited in place.
-  let { i18n, draft, readonly = false, copyStyle, copyBlueprint }: {
+  let { i18n, draft, readonly = false, copyStyle, copyBlueprint, editorPath, clonePath }: {
     i18n: I18n;
     draft: Pick<DraftDetail, 'kind' | 'name' | 'pages' | 'properties' | 'compatibility'>;
     readonly?: boolean;
     copyStyle?: { id: string; serverVersion: string };
     copyBlueprint?: { id: string; serverVersion: string; connected: boolean; onchanged: () => void };
+    editorPath?: string;
+    clonePath?: string;
   } = $props();
+
+  function previewLabel(widget: DraftWidget): string {
+    const name = displayName(widget.name, widgetTypeName(i18n, widget.type));
+    if (staticWidgetShape(widget.type)) {
+      const config = staticAppearanceFor(widget.type, widget.static_appearance);
+      const settings = staticWidgetSettings(i18n, config);
+      if (config?.kind === 'tophosts' && Array.isArray(config.column_titles)) {
+        settings.push(...config.column_titles.slice(0, 16).map((code, index) =>
+          staticColumnLabel(i18n, code) || i18n.t('draft.preview.static_unknown_column', { position: index + 1 })
+        ));
+      }
+      const hint = settings.length ? 'draft.preview.static_settings' : 'draft.preview.schematic';
+      return [name, i18n.t(hint), ...settings].join(' · ');
+    }
+    if (widget.type !== 'item') return name;
+    const item = widget.item_appearance;
+    const source = item?.host_name || item?.item_name
+      ? `${item.host_name ?? i18n.t('server.preview.source_host_unknown')} · ${item.item_name ?? i18n.t('server.preview.source_item_unknown')}` : '';
+    return [name, item?.description, source, i18n.t('server.preview.layout_only')].filter(Boolean).join(' · ');
+  }
 
   type NodeRef =
     | { readonly kind: 'dashboard' }
@@ -122,24 +148,21 @@
         <section class="selected-widget" aria-labelledby="structure-selected-title">
           <h3 id="structure-selected-title">{displayName(selectedWidget.name, widgetTypeName(i18n, selectedWidget.type))}</h3>
           <p class="muted">{widgetGeometry(i18n, selectedWidget)}</p>
-          {#if selectedWidget.graph_appearance}
-            {#each selectedWidget.graph_appearance.datasets ?? [] as dataset}
-              {#if dataset.label}<p>{dataset.label}</p>{/if}
-              {#if dataset.host_patterns.length}<p>{i18n.t('draft.preview.graph_hosts', { patterns: dataset.host_patterns.join(', ') })}</p>{/if}
-              {#if dataset.item_patterns.length}<p>{i18n.t('draft.preview.graph_items', { patterns: dataset.item_patterns.join(', ') })}</p>{/if}
-              {#each dataset.sources ?? [] as source}
-                <p>{source.host_name ?? i18n.t('server.preview.source_host_unknown')} · {source.item_name ?? i18n.t('server.preview.source_item_unknown')}{source.units ? ` (${source.units})` : ''}</p>
-              {/each}
-              {#if dataset.unresolved_items}<p>{i18n.t('draft.preview.graph_unresolved', { count: dataset.unresolved_items })}</p>{/if}
-            {/each}
-            {#each selectedWidget.graph_appearance.references ?? [] as reference}
-              <p>{i18n.t(reference.kind === 'time' ? 'draft.preview.reference_time' : reference.kind === 'item' ? 'draft.preview.reference_item' : reference.kind === 'host' ? 'draft.preview.reference_host' : 'draft.preview.reference_other', { name: reference.source_kind === 'dashboard' ? i18n.t('draft.preview.graph_reference_dashboard') : reference.target_name ?? i18n.t('draft.preview.graph_reference_unknown') })}</p>
-            {/each}
+          {#if selectedWidget.type === 'svggraph' || selectedWidget.type === 'item'}
+            <h4>{i18n.t('draft.preview.widget_sources')}</h4>
+            <WidgetSources {i18n} widget={selectedWidget} />
           {/if}
           {#if !readonly}
-            <ComingLater {i18n} id="structure-widget-edit" hint={{ id: 'editor.unavailable_yet' }}>
-              <Button {i18n} label={{ id: 'draft.structure.action.edit_widget' }} disabled />
-            </ComingLater>
+            {#if clonePath && selectedWidget.type === 'svggraph'}
+              <a class="button-link" href={clonePath}>{i18n.t('draft.preview.open_clone_bindings')}</a>
+            {/if}
+            {#if editorPath && (selectedWidget.type === 'svggraph' || selectedWidget.type === 'item')}
+              <a class="button-link" href={editorPath}>{i18n.t('drafts.editor.prepare_title')}</a>
+            {:else}
+              <ComingLater {i18n} id="structure-widget-edit" hint={{ id: 'editor.unavailable_yet' }}>
+                <Button {i18n} label={{ id: 'draft.structure.action.edit_widget' }} disabled />
+              </ComingLater>
+            {/if}
             <ComingLater {i18n} id="structure-widget-move">
               <Button {i18n} label={{ id: 'draft.structure.action.move_widget' }} disabled />
             </ComingLater>
@@ -154,8 +177,9 @@
       {#if !readonly && copyBlueprint && page}
         {@const selected = selectedRef?.kind === 'widget' ? page.widgets[selectedRef.widget] : undefined}
         {#key `${copyBlueprint.id}/${page.id}/${selected?.blueprint_id ? selected.id : ''}`}
+          <p class="muted">{i18n.t('drafts.editor.add_from_library_help')}</p>
           <WorkcopyBlueprintAction {i18n} id={copyBlueprint.id} serverVersion={copyBlueprint.serverVersion} pageId={page.id}
-            connected={copyBlueprint.connected} rebind={selected?.blueprint_id ? selected : undefined} onchanged={copyBlueprint.onchanged} />
+            {page} connected={copyBlueprint.connected} rebind={selected?.blueprint_id ? selected : undefined} onchanged={copyBlueprint.onchanged} />
         {/key}
       {/if}
     </div>
@@ -163,6 +187,9 @@
     <section class="preview-panel" aria-labelledby="preview-title">
       <h3 id="preview-title">{i18n.t('draft.preview.title')}</h3>
       <p class="muted">{i18n.t('server.preview.layout_only')}</p>
+      {#if page?.widgets.some((widget) => staticWidgetShape(widget.type))}
+        <p class="muted">{i18n.t('draft.preview.static_note')}</p>
+      {/if}
       {#if page}
         <div class="preview-canvas" style:aspect-ratio={aspectRatio}>
           {#each page.widgets as widget, widgetIndex (widget.id)}
@@ -172,7 +199,7 @@
               type="button"
               class="preview-widget"
               class:graph-preview={widget.type === 'svggraph'}
-              aria-label={displayName(widget.name, widgetTypeName(i18n, widget.type))}
+              aria-label={previewLabel(widget)}
               aria-pressed={selectedNode === nodeId}
               style:left={`${box.left}%`}
               style:width={`${box.width}%`}
@@ -182,21 +209,20 @@
                 selectedNode = nodeId;
               }}
             >
-              {#if widget.graph_appearance?.show_header !== false}<span class="widget-name">{displayName(widget.name, widgetTypeName(i18n, widget.type))}</span>{/if}
-              {#if widget.type !== 'svggraph'}<span class="muted">{widgetTypeName(i18n, widget.type)}</span>{/if}
-              {#if widget.type === 'svggraph'}<GraphAppearance {i18n} appearance={widget.graph_appearance} />{/if}
+              {#if previewShowsHeader(widget)}<span class="widget-name">{displayName(widget.name, widgetTypeName(i18n, widget.type))}</span>{/if}
+              {#if widget.type === 'svggraph'}<GraphAppearance {i18n} appearance={widget.graph_appearance} />
+              {:else if widget.type === 'item'}<ItemAppearance {i18n} {widget} />
+              {:else if staticWidgetShape(widget.type)}<StaticWidgetAppearance {i18n} type={widget.type} appearance={widget.static_appearance} />
+              {:else}<span class="muted">{widgetTypeName(i18n, widget.type)}</span>{/if}
             </button>
           {/each}
         </div>
         {#if readonly}
-          {#each page.widgets.filter((widget) => widget.type === 'svggraph') as graph (graph.id)}
-            <section class="preview-sources" aria-label={i18n.t('server.preview.source_title', { name: displayName(graph.name, widgetTypeName(i18n, graph.type)) })}>
-              <h4>{i18n.t('server.preview.source_title', { name: displayName(graph.name, widgetTypeName(i18n, graph.type)) })}</h4>
-              {#if graph.sources?.length}
-                <ul>{#each graph.sources as source}<li>{source.host_name ?? i18n.t('server.preview.source_host_unknown')} · {source.item_name ?? i18n.t('server.preview.source_item_unknown')}</li>{/each}</ul>
-              {:else if graph.sources === undefined}<p class="muted">{i18n.t('server.preview.sources_unavailable')}</p>
-              {:else if !graph.sources_partial}<p class="muted">{i18n.t('server.preview.source_empty')}</p>{/if}
-              {#if graph.sources_partial}<p class="muted">{i18n.t('server.preview.sources_partial')}</p>{/if}
+          {#each page.widgets.filter((widget) => widget.type === 'svggraph' || widget.type === 'item') as widget (widget.id)}
+            {@const label = i18n.t('server.preview.source_title', { name: displayName(widget.name, widgetTypeName(i18n, widget.type)) })}
+            <section class="preview-sources" aria-label={label}>
+              <h4>{label}</h4>
+              <WidgetSources {i18n} {widget} />
             </section>
           {/each}
         {/if}

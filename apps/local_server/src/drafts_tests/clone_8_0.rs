@@ -21,8 +21,9 @@ fn item(id: &str, owner: &str, key: &str, prototype: Option<&str>) -> Value {
     json!({
         "itemid": id, "hostid": owner, "key_": key, "name": key,
         "value_type": "0", "units": "", "templateid": "0",
+        "status": "0",
         "flags": if prototype.is_some() { "4" } else { "0" },
-        "discoveryData": prototype.map(|id| json!({"parent_itemid":id,"key_":"test.lld[{#DB}]"})),
+        "discoveryData": prototype.map(|id| json!({"parent_itemid":id,"key_":"test.lld[{#DB}]","status":"0"})),
     })
 }
 
@@ -95,6 +96,14 @@ pub(super) fn lookup(state: &Value, method: &str, params: &Value) -> Value {
             ];
             if state["lld_stale"] != true {
                 all.push(item("30401", "40004", "test.lld[pilot]", Some("51004")));
+            }
+            if let Some(id) = state["disabled_item"].as_str() {
+                for row in all.iter_mut().filter(|item| item["itemid"] == id) {
+                    row["status"] = json!("1");
+                }
+            }
+            if let Some(id) = state["hidden_item"].as_str() {
+                all.retain(|item| item["itemid"] != id);
             }
             if params["hostids"].is_array() {
                 filter(all, "hostids", "hostid")
@@ -352,5 +361,171 @@ async fn clone_8_0_reviews_visible_scope_and_builds_three_rows_locally() {
                 .is_some_and(|c| !c.is_empty()),
         "{saved}"
     );
+    assert_reads_only(&app.methods());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn keep_pair_growth_reopens_and_rechecks_each_of_three_items() {
+    let mut source = clone_source();
+    source["pages"]
+        .as_array_mut()
+        .unwrap_or_else(|| panic!("pages"))
+        .truncate(1);
+    source["pages"][0]["widgets"][0]["fields"]
+        .as_array_mut()
+        .unwrap_or_else(|| panic!("fields"))
+        .retain(|f| {
+            f["name"]
+                .as_str()
+                .is_some_and(|name| name.starts_with("ds.0."))
+        });
+    let mut second = source["pages"][0]["widgets"][0].clone();
+    second["widgetid"] = json!("99002");
+    second["x"] = json!("36");
+    for field in second["fields"].as_array_mut().unwrap_or_else(|| panic!("fields")) {
+        if field["name"] == "ds.0.itemids.0" { field["value"] = json!("30301"); }
+        if field["name"] == "ds.0.itemids.1" { field["value"] = json!("30401"); }
+    }
+    source["pages"][0]["widgets"].as_array_mut().unwrap_or_else(|| panic!("widgets")).push(second);
+    let mut app = App::start(Script {
+        snapshots: VecDeque::from([json!([source])]),
+        list: json!({"clone_8_0":true, "kept_growth":true}),
+        methods: vec![],
+    })
+    .await;
+    let connection = app.connect().await;
+    let (_, imported) = app
+        .call(
+            "POST",
+            &format!("/api/server/{connection}/dashboards/501/import"),
+            Some(json!({"scope":"dashboard"})),
+        )
+        .await;
+    let id = imported["local_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("source draft"));
+    let path = format!("/api/drafts/{id}/clone");
+    let (_, setup) = app.call("GET", &path, None).await;
+    assert_eq!(setup["keep_pair_growth"], true);
+    let mut input = json!({"revision":setup["revision"], "source_fingerprint":setup["source_fingerprint"],
+        "name":"Synthetic kept pair", "hosts":{"40001":null,"40002":null,"40003":null,"40004":null},
+        "growth":{"sample":setup["growth_samples"][0]["field"],"target_hostid":"40005"}});
+    let growth = format!("{path}/preview-growth");
+    for duplicate in ["40001", "40002"] {
+        input["growth"]["target_hostid"] = json!(duplicate);
+        assert_ne!(
+            app.call("POST", &growth, Some(input.clone())).await.0,
+            StatusCode::OK
+        );
+    }
+    input["growth"]["target_hostid"] = json!("40005");
+    let (status, preview) = app.call("POST", &growth, Some(input.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["after"][0], preview["before"][0]);
+    assert_eq!(preview["after"][1], preview["before"][1]);
+    assert_eq!(preview["after"][2]["host"], "Pilot C");
+    input["growth_fingerprint"] = preview["fingerprint"].clone();
+    let (status, saved) = app.call("POST", &path, Some(input)).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let service =
+        zdashstitch_application::workcopy::WorkcopyService::new(app.storage.path().to_owned());
+    let id = saved["clone_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("clone draft"));
+    let branch = service
+        .open_clone_workcopy(id)
+        .unwrap_or_else(|error| panic!("reopen: {error}"));
+    let fields = branch.local().raw_api_document()["pages"][0]["widgets"][0]["fields"]
+        .as_array()
+        .unwrap_or_else(|| panic!("fields"));
+    for (name, value) in [
+        ("itemids.0", "30001"),
+        ("itemids.1", "30002"),
+        ("itemids.2", "30501"),
+        ("color.0", "AABBCC"),
+        ("color.1", "CDAA00"),
+        ("color.2", "3156A3"),
+    ] {
+        assert!(
+            fields
+                .iter()
+                .any(|f| f["name"] == format!("ds.0.{name}") && f["value"] == value)
+        );
+    }
+    let saved_mapping = serde_json::to_value(branch.draft().mapping())
+        .unwrap_or_else(|error| panic!("mapping: {error}"));
+    assert!(
+        saved_mapping["mappings"]
+            .as_array()
+            .unwrap_or_else(|| panic!("mappings"))
+            .iter()
+            .all(|m| m["decision"] == "keep_source"
+                && m["references"]
+                    .as_array()
+                    .unwrap_or_else(|| panic!("references"))
+                    .iter()
+                    .all(|r| r["targets"] == json!([])))
+    );
+    app.reopen().await;
+    let (status, reconnected) = app.call("POST", &format!("/api/connections/{connection}/connect"), Some(json!({"secret": TOKEN}))).await;
+    assert_eq!(status, StatusCode::OK, "{reconnected}");
+    let hosts_path = format!("{path}/{id}/growth/hosts?search=&expected_local_fingerprint={}", saved["local_fingerprint"].as_str().unwrap_or_else(|| panic!("fingerprint")));
+    let (status, found) = app.call("GET", &hosts_path, None).await;
+    assert_eq!(status, StatusCode::OK, "{found}");
+    let hosts = found["hosts"].as_array().unwrap_or_else(|| panic!("hosts: {found}"));
+    for (host_id, reason) in [("40001", "source"), ("40002", "source"), ("40005", "selected")] {
+        assert_eq!(hosts.iter().find(|h| h["hostid"] == host_id).unwrap_or_else(|| panic!("missing {host_id}"))["unavailable_reason"], reason);
+    }
+    assert!(hosts.iter().find(|h| h["hostid"] == "40006").unwrap_or_else(|| panic!("free host"))["unavailable_reason"].is_null());
+    let stale = format!("{path}/{id}/growth/hosts?search=&expected_local_fingerprint={}", "0".repeat(64));
+    let calls = app.methods().len();
+    assert_eq!(app.call("GET", &stale, None).await.0, StatusCode::CONFLICT);
+    assert_eq!(app.methods().len(), calls, "stale search must not call Zabbix");
+    app.script.lock().unwrap_or_else(|error| panic!("script: {error}")).list["hosts_truncated"] = json!(true);
+    let (status, limited) = app.call("GET", &hosts_path, None).await;
+    assert_eq!(status, StatusCode::OK, "{limited}");
+    assert_eq!(limited["truncated"], true);
+    assert_eq!(limited["hosts"].as_array().unwrap_or_else(|| panic!("hosts")).len(), 100);
+    app.script.lock().unwrap_or_else(|error| panic!("script: {error}")).list["hosts_truncated"] = json!(false);
+    let active = app
+        .connections
+        .service()
+        .unwrap_or_else(|| panic!("service"));
+    let guard = active.lock().await;
+    let reader = guard.reader().unwrap_or_else(|| panic!("reader"));
+    let _preview = service
+        .revalidate_clone_preview(reader, id)
+        .await
+        .unwrap_or_else(|error| panic!("fresh evidence: {error}"));
+    for mode in ["disabled_item", "hidden_item"] {
+        for item in ["30001", "30002", "30501"] {
+            app.script
+                .lock()
+                .unwrap_or_else(|error| panic!("script: {error}"))
+                .list[mode] = json!(item);
+            assert!(
+                service.revalidate_clone_preview(reader, id).await.is_err(),
+                "{mode} {item}"
+            );
+        }
+        app.script
+            .lock()
+            .unwrap_or_else(|error| panic!("script: {error}"))
+            .list[mode] = Value::Null;
+    }
+    drop(guard);
+    let journal = app.storage.path().join("journal");
+    assert!(std::fs::create_dir_all(&journal).is_ok());
+    assert!(std::fs::write(journal.join("zds-unknown.jsonl"), "invalid\n").is_ok());
+    let growth_path = format!("{path}/{id}/growth");
+    let (status, refused) = app.call("GET", &growth_path, None).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(refused["code"], "journal_damaged");
+    let body = json!({"expected_local_fingerprint":saved["local_fingerprint"], "growth": {
+        "sample":setup["growth_samples"][0]["field"], "target_hostid":"40005"
+    }});
+    let (status, refused) = app.call("POST", &growth_path, Some(body)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(refused["code"], "journal_damaged");
     assert_reads_only(&app.methods());
 }

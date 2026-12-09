@@ -95,7 +95,7 @@ pub struct HostListing {
 }
 
 /// Zabbix item `flags`: how the item came to exist.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 pub enum ItemFlags {
     /// `0`: a plain item (on the host or inherited from a template).
     Plain,
@@ -116,7 +116,7 @@ impl ItemFlags {
 }
 
 /// Link of a discovered item to its item prototype.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 pub struct ItemDiscoveryLink {
     /// Item prototype on the same host.
     pub parent_itemid: String,
@@ -127,7 +127,7 @@ pub struct ItemDiscoveryLink {
 }
 
 /// Item evidence for matching. No values, no history.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 pub struct ItemDetails {
     pub itemid: String,
     /// Owner host; for a template item, the template.

@@ -1,0 +1,19 @@
+{
+  "binding_review.targets": { "message": "Target hosts", "placeholders": {} },
+  "binding_review.host": { "message": "Host", "placeholders": {} },
+  "binding_review.metric": { "message": "Item", "placeholders": {} },
+  "binding_review.lld": { "message": "Discovered item (LLD)", "placeholders": {} },
+  "binding_review.mask": { "message": "Mask", "placeholders": {} },
+  "binding_review.check": { "message": "Check bindings with selected hosts", "placeholders": {} },
+  "binding_review.reopen": { "message": "Recheck saved bindings", "placeholders": {} },
+  "binding_review.clear_selections": { "message": "Clear new selections", "placeholders": {} },
+  "binding_review.review_again": { "message": "Review this binding again", "placeholders": {} },
+  "binding_review.confirm_ready": { "message": "Confirm ready bindings ({count})", "placeholders": { "count": "number" } },
+  "binding_review.saved": { "message": "Confirmed", "placeholders": {} },
+  "binding_review.unchecked": { "message": "Awaiting review", "placeholders": {} },
+  "binding_review.ready": { "message": "Ready to confirm", "placeholders": {} },
+  "binding_review.empty_mask": { "message": "No matches are visible. Review this mask separately.", "placeholders": {} },
+  "binding_review.choice_required": { "message": "Several items match. Select the item for this field.", "placeholders": {} },
+  "binding_review.host_id": { "message": "Host ID {id}", "placeholders": { "id": "text" } },
+  "binding_review.revision_changed": { "message": "The draft changed. Reload it and check the binding again.", "placeholders": {} }
+}

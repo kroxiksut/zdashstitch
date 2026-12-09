@@ -217,11 +217,11 @@ async fn rpc(State(fault): State<Arc<AtomicU8>>, Json(body): Json<Value>) -> Jso
         "item.get" => {
             let ordinary = |id: &str| {
                 json!({"hostid":host,"itemid":id,"name":if fault == 3 { "Probe renamed" } else { "Probe" },
-                "key_":"probe","units":"","value_type":"3","flags":"0","templateid":"0"})
+                "key_":"probe","units":"","value_type":"3","status":"0","flags":"0","templateid":"0"})
             };
             let discovered = |id: &str, key: &str| {
                 json!({"hostid":host,"itemid":id,"name":"Probe",
-                "key_":key,"units":"","value_type":"3","flags":"4","templateid":"0",
+                "key_":key,"units":"","value_type":"3","status":"0","flags":"4","templateid":"0",
                 "discoveryData":{"parent_itemid":"30","key_":"probe[{#ID}]","status":if fault == 13 { "1" } else { "0" }}})
             };
             let rows = if host == "10" && fault == 4 {

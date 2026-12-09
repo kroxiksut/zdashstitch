@@ -39,6 +39,14 @@ pub(super) struct CopyContent {
     ordered_explicit: bool,
     patterns: Vec<PatternSpec>,
     default_clock: bool,
+    rotation_off_graphs: Option<RotationOffGraphs>,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum RotationOffGraphs {
+    Single,
+    SharedPair,
+    IndependentPairs,
 }
 
 #[derive(Eq, PartialEq)]
@@ -305,9 +313,125 @@ pub(super) fn supported_content(document: &Value) -> Option<CopyContent> {
     match number(&document["auto_start"]) {
         Some(1) => {}
         Some(0) if content.default_clock => {}
+        Some(0) => content.rotation_off_graphs = Some(rotation_off_graph_shape(pages, &content)?),
         _ => return None,
     }
     Some(content)
+}
+
+fn rotation_off_graph_shape(pages: &[Value], content: &CopyContent) -> Option<RotationOffGraphs> {
+    let first_page = pages.first()?;
+    if pages
+        .iter()
+        .any(|page| number(&page["display_period"]) != Some(0))
+    {
+        return None;
+    }
+    let graphs = first_page["widgets"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    let plain_graph = |graph: &Value, rows: &[String]| {
+        graph["type"] == "svggraph"
+            && graph["fields"].as_array().map(Vec::len) == Some(1 + 2 * rows.len())
+    };
+    match (pages, graphs, content.explicit_sets.as_slice()) {
+        ([_], [graph], [set]) if plain_graph(graph, set) => Some(RotationOffGraphs::Single),
+        ([_, second_page], [first, second], [first_rows, second_rows]) => {
+            let [item] = second_page["widgets"]
+                .as_array()
+                .map_or(&[][..], Vec::as_slice)
+            else {
+                return None;
+            };
+            let total = first_rows.len() + second_rows.len();
+            if !plain_graph(first, first_rows)
+                || !plain_graph(second, second_rows)
+                || item["type"] != "item"
+                || !content.item_value_ids.contains(first_rows.first()?)
+            {
+                return None;
+            }
+            if content.items.len() == total {
+                Some(RotationOffGraphs::IndependentPairs)
+            } else if total <= 5
+                && content.items.len() == first_rows.len().max(second_rows.len())
+                && first_rows
+                    .iter()
+                    .take(2)
+                    .eq(second_rows.iter().take(2).rev())
+            {
+                Some(RotationOffGraphs::SharedPair)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+// A grown Graph can gain only its third item and its matching color field.
+fn rotation_off_growth(source: &Value, local: &Value, scope: &CopyContent) -> bool {
+    if scope.rotation_off_graphs.is_none()
+        || !supported_content(source).is_some_and(|original| {
+            original.rotation_off_graphs == scope.rotation_off_graphs
+                && original.explicit_sets.iter().all(|set| set.len() == 2)
+        })
+    {
+        return false;
+    }
+    let grown: Vec<_> = scope
+        .explicit_sets
+        .iter()
+        .enumerate()
+        .filter_map(|(index, set)| (set.len() == 3).then_some(index))
+        .collect();
+    if grown.is_empty() {
+        return false;
+    }
+    let mut original = source.clone();
+    let mut retained = local.clone();
+    for widget_index in grown {
+        let (Some(original_fields), Some(retained_fields)) = (
+            original["pages"][0]["widgets"][widget_index]["fields"].as_array_mut(),
+            retained["pages"][0]["widgets"][widget_index]["fields"].as_array_mut(),
+        ) else {
+            return false;
+        };
+        retained_fields.retain(|row| {
+            !matches!(
+                row["name"].as_str(),
+                Some("ds.0.itemids.2" | "ds.0.color.2")
+            )
+        });
+        // Slot indexes live in field names, while the API may reorder field rows.
+        for fields in [original_fields, retained_fields] {
+            fields.sort_by(|left, right| left["name"].as_str().cmp(&right["name"].as_str()));
+        }
+    }
+    retained == original
+}
+
+fn independent_graph_metrics(content: &CopyContent, items: &[Value]) -> bool {
+    let mut metric_keys = BTreeSet::new();
+    content.explicit_sets.iter().all(|set| {
+        let mut metric = None;
+        set.iter().all(|id| {
+            let Some(item) = items.iter().find(|item| item["itemid"] == id.as_str()) else {
+                return false;
+            };
+            let (Some(key), Some(units)) = (item["key_"].as_str(), item["units"].as_str()) else {
+                return false;
+            };
+            number(&item["flags"]) == Some(0)
+                && match metric {
+                    Some(existing) => existing == (key, units),
+                    None => {
+                        metric = Some((key, units));
+                        metric_keys.insert(key)
+                    }
+                }
+        })
+    })
 }
 
 async fn evidence(
@@ -356,6 +480,22 @@ async fn evidence(
     if !edited_workcopy && hostids.len() != items.len() {
         return Ok(None);
     }
+    let independent = content.rotation_off_graphs == Some(RotationOffGraphs::IndependentPairs);
+    let graph_metrics_match = match content.rotation_off_graphs {
+        Some(RotationOffGraphs::IndependentPairs) => independent_graph_metrics(content, &items),
+        Some(RotationOffGraphs::Single | RotationOffGraphs::SharedPair) => {
+            items.first().is_some_and(|first| {
+                first["units"].is_string()
+                    && items.iter().all(|item| {
+                        number(&item["flags"]) == Some(0) && first["units"] == item["units"]
+                    })
+            })
+        }
+        None => true,
+    };
+    if !graph_metrics_match {
+        return Ok(None);
+    }
     let mut ordinary_key = None;
     let mut origins_by_id = BTreeMap::new();
     for item in &items {
@@ -371,6 +511,7 @@ async fn evidence(
             };
             origins_by_id.insert(id, origin);
         } else if !edited_workcopy
+            && !independent
             && ordinary_key
                 .replace(&item["key_"])
                 .is_some_and(|key| key != &item["key_"])
@@ -501,7 +642,7 @@ impl ReadWriteGateway {
             } else {
                 CopyAccess::Private
             },
-            &[],
+            CopyEdits::Clone,
         )
         .await
     }
@@ -528,7 +669,7 @@ impl ReadWriteGateway {
             } else {
                 CopyAccess::Private
             },
-            &replacements,
+            CopyEdits::Workcopy(&replacements),
         )
         .await
     }
@@ -539,7 +680,7 @@ impl ReadWriteGateway {
         local: &VersionedDashboardSnapshot,
         name: &str,
         access: CopyAccess,
-        replacements: &[ItemReplacement<'_>],
+        edits: CopyEdits<'_>,
     ) -> Result<VerifiedDashboardCreate, CreateRejection> {
         let unverified = || {
             CreateRejection::new(CreateRejectionCode::ContractUnverified).with("contract", CONTRACT)
@@ -556,11 +697,35 @@ impl ReadWriteGateway {
             return Err(unverified());
         }
         let scope = supported_content(local.raw_api_document()).ok_or_else(|| shape("widget"))?;
+        let raw = source.raw_api_document();
+        let rotation_off_source = number(&raw["auto_start"]) == Some(0)
+            && supported_content(raw).is_some_and(|scope| scope.rotation_off_graphs.is_some());
+        let access = if scope.rotation_off_graphs.is_some() || rotation_off_source {
+            let own_private_source = raw["userid"].as_str()
+                == Some(self.reader().identity().account_userid())
+                && number(&raw["private"]) == Some(1)
+                && raw["users"].as_array().is_some_and(Vec::is_empty)
+                && raw["userGroups"].as_array().is_some_and(Vec::is_empty);
+            if !matches!(edits, CopyEdits::Clone)
+                || !own_private_source
+                || !rotation_off_growth(raw, local.raw_api_document(), &scope)
+            {
+                return Err(unverified());
+            }
+            // Copying the empty ACL of a private source owned by this account
+            // has the same access result as creating a private copy.
+            CopyAccess::Private
+        } else {
+            access
+        };
+        let replacements = match edits {
+            CopyEdits::Clone => &[],
+            CopyEdits::Workcopy(replacements) => replacements,
+        };
         if scope.default_clock {
             let [first, second, third] = replacements else {
                 return Err(unverified());
             };
-            let raw = source.raw_api_document();
             if access != CopyAccess::Private
                 || raw["userid"].as_str() != Some(self.reader().identity().account_userid())
                 || number(&raw["private"]) != Some(1)
@@ -671,6 +836,11 @@ struct ItemReplacement<'a> {
     new: &'a str,
 }
 
+enum CopyEdits<'a> {
+    Clone,
+    Workcopy(&'a [ItemReplacement<'a>]),
+}
+
 // Reconstruct the whole document with only the proven field changes.
 fn workcopy_replacements<'a>(
     base: &'a Value,
@@ -751,8 +921,174 @@ enum CopyAccess {
 
 #[cfg(test)]
 mod tests {
-    use super::workcopy_replacements;
-    use serde_json::json;
+    use super::{
+        CopyContent, independent_graph_metrics, rotation_off_growth, supported_content,
+        workcopy_replacements,
+    };
+    use serde_json::{Value, json};
+
+    #[test]
+    fn disabled_rotation_is_scoped_to_one_explicit_graph_with_unchanged_first_two_rows() {
+        let source = json!({"name":"Memory","display_period":"30","auto_start":"0",
+        "pages":[{"name":"Main","display_period":"0","widgets":[{
+            "type":"svggraph","name":"Used memory","x":"0","y":"0","width":"12",
+            "height":"4","view_mode":"0","fields":[
+                {"type":"0","name":"ds.0.dataset_type","value":"0"},
+                {"type":"4","name":"ds.0.itemids.0","value":"100"},
+                {"type":"1","name":"ds.0.color.0","value":"AABBCC"},
+                {"type":"4","name":"ds.0.itemids.1","value":"200"},
+                {"type":"1","name":"ds.0.color.1","value":"FFCCCC"}
+            ]
+        }]}]});
+        let mut grown = source.clone();
+        grown["pages"][0]["widgets"][0]["fields"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("fields"))
+            .extend([
+                json!({"type":"4","name":"ds.0.itemids.2","value":"300"}),
+                json!({"type":"1","name":"ds.0.color.2","value":"001122"}),
+            ]);
+        let accepts = |base: &Value, local: &Value| {
+            supported_content(local).is_some_and(|scope| rotation_off_growth(base, local, &scope))
+        };
+        assert!(accepts(&source, &grown));
+        let mut reordered = source.clone();
+        reordered["pages"][0]["widgets"][0]["fields"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("fields"))
+            .reverse();
+        assert!(accepts(&reordered, &grown));
+        assert!(!accepts(&source, &source));
+        for (field, replacement) in [(1, "400"), (2, "112233"), (5, "100")] {
+            let mut invalid = grown.clone();
+            invalid["pages"][0]["widgets"][0]["fields"][field]["value"] = json!(replacement);
+            assert!(!accepts(&source, &invalid));
+        }
+        let mut invalid = grown.clone();
+        invalid["auto_start"] = json!("1");
+        assert!(!accepts(&source, &invalid));
+        assert!(!accepts(&invalid, &grown));
+        invalid["auto_start"] = json!("2");
+        assert!(supported_content(&invalid).is_none());
+        let mut invalid = grown.clone();
+        invalid["pages"][0]["display_period"] = json!("60");
+        assert!(supported_content(&invalid).is_none());
+        let mut invalid = grown.clone();
+        invalid["pages"][0]["widgets"][0]["fields"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("fields"))
+            .push(json!({"type":"1","name":"reference","value":"ABCDE"}));
+        assert!(supported_content(&invalid).is_none());
+    }
+
+    #[test]
+    fn disabled_rotation_keeps_the_other_graph_and_second_page_unchanged() {
+        let graph = |name: &str, y: &str, items: [&str; 2], colors: [&str; 2]| {
+            json!({"type":"svggraph","name":name,"x":"0","y":y,"width":"12",
+            "height":"4","view_mode":"0","fields":[
+                {"type":"0","name":"ds.0.dataset_type","value":"0"},
+                {"type":"4","name":"ds.0.itemids.0","value":items[0]},
+                {"type":"1","name":"ds.0.color.0","value":colors[0]},
+                {"type":"4","name":"ds.0.itemids.1","value":items[1]},
+                {"type":"1","name":"ds.0.color.1","value":colors[1]}
+            ]})
+        };
+        let source = |neighbor| {
+            json!({"name":"Metrics","display_period":"30","auto_start":"0","pages":[
+                {"name":"Graphs","display_period":"0","widgets":[
+                    graph("Primary", "0", ["100", "200"], ["AABBCC", "FFCCCC"]),
+                    graph("Comparison", "4", neighbor, ["5599CC", "CCCC55"])
+                ]},
+                {"name":"Signals","display_period":"0","widgets":[{
+                    "type":"item","name":"Current memory","x":"0","y":"0","width":"12",
+                    "height":"4","view_mode":"0","fields":[{"type":"4","name":"itemid.0","value":"100"}]
+                }]}
+            ]})
+        };
+        let grow = |dashboard: &mut Value, index: usize| {
+            dashboard["pages"][0]["widgets"][index]["fields"]
+                .as_array_mut()
+                .unwrap_or_else(|| panic!("fields"))
+                .extend([
+                    json!({"type":"4","name":"ds.0.itemids.2","value":if index == 0 { "500" } else { "600" }}),
+                    json!({"type":"1","name":"ds.0.color.2","value":"112233"}),
+                ]);
+        };
+        for neighbor in [["200", "100"], ["300", "400"]] {
+            let source = source(neighbor);
+            let accepts = |local: &Value| {
+                supported_content(local)
+                    .is_some_and(|scope| rotation_off_growth(&source, local, &scope))
+            };
+            assert!(!accepts(&source));
+            for index in [0, 1] {
+                let other = 1 - index;
+                let mut grown = source.clone();
+                grow(&mut grown, index);
+                assert!(accepts(&grown));
+
+                let mut neighbor_changed = grown.clone();
+                neighbor_changed["pages"][0]["widgets"][other]["fields"][2]["value"] =
+                    json!("778899");
+                assert!(supported_content(&neighbor_changed).is_some());
+                assert!(!accepts(&neighbor_changed));
+
+                let mut page_changed = grown.clone();
+                page_changed["pages"][1]["name"] = json!("Other page");
+                assert!(supported_content(&page_changed).is_some());
+                assert!(!accepts(&page_changed));
+
+                let mut unknown = grown.clone();
+                unknown["pages"][1]["widgets"][0]["type"] = json!("synthetic_unknown");
+                assert!(supported_content(&unknown).is_none());
+
+                grow(&mut grown, other);
+                if neighbor == ["200", "100"] {
+                    assert!(supported_content(&grown).is_none());
+                } else {
+                    assert!(accepts(&grown));
+                    let mut duplicate_item = grown.clone();
+                    duplicate_item["pages"][0]["widgets"][1]["fields"][5]["value"] = json!("500");
+                    assert!(!accepts(&duplicate_item));
+                    let mut moved = grown.clone();
+                    moved["pages"][0]["widgets"][1]["y"] = json!("5");
+                    assert!(!accepts(&moved));
+                }
+            }
+        }
+        assert!(supported_content(&source(["200", "300"])).is_none());
+    }
+
+    #[test]
+    fn independent_graph_metrics_match_their_own_set_and_distinct_keys() {
+        let content = CopyContent {
+            explicit_sets: vec![
+                vec!["10".into(), "20".into(), "50".into()],
+                vec!["30".into(), "40".into()],
+            ],
+            ..CopyContent::default()
+        };
+        let item = |id, key, units| json!({"itemid":id,"key_":key,"units":units,"flags":"0"});
+        let items = vec![
+            item("10", "memory", "B"),
+            item("20", "memory", "B"),
+            item("30", "cpu", "%"),
+            item("40", "cpu", "%"),
+            item("50", "memory", "B"),
+        ];
+        assert!(independent_graph_metrics(&content, &items));
+        assert!(!independent_graph_metrics(&content, &items[..4]));
+        for (index, field, drift) in [(4, "key_", "cpu"), (3, "units", "B"), (3, "flags", "4")] {
+            let mut incompatible = items.clone();
+            incompatible[index][field] = json!(drift);
+            assert!(!independent_graph_metrics(&content, &incompatible));
+        }
+        let mut alias = items;
+        for item in &mut alias[2..4] {
+            item["key_"] = json!("memory");
+        }
+        assert!(!independent_graph_metrics(&content, &alias));
+    }
 
     #[test]
     fn a_workcopy_edit_must_preserve_access_and_the_rest_of_the_document() {

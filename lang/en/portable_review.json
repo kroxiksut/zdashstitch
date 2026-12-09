@@ -7,6 +7,14 @@
     "message": "Connect to the target Zabbix, choose visible hosts for the role and review matches. Other hosts may match the mask. Confirmation is temporary and does not authorize publication.",
     "placeholders": {}
   },
+  "portable_review.graph_override_scope": {
+    "message": "An override applies to rows selected by the graph dataset.",
+    "placeholders": {}
+  },
+  "portable_review.graph_problems_scope": {
+    "message": "Review the host filter for problems. In selected-items mode, Zabbix also checks the graph items and the time period.",
+    "placeholders": {}
+  },
   "portable_review.pattern": {
     "message": "Mask",
     "placeholders": {}
@@ -31,11 +39,31 @@
     "message": "Preview matches",
     "placeholders": {}
   },
+  "portable_review.target_count": {
+    "message": "Number of target hosts",
+    "placeholders": {}
+  },
+  "portable_review.target_slot": {
+    "message": "Target host {number}",
+    "placeholders": { "number": "number" }
+  },
+  "portable_review.duplicate_target": {
+    "message": "Choose a different host for each slot.",
+    "placeholders": {}
+  },
+  "portable_review.host_outside_scope": {
+    "message": "To publish, choose the matched hosts or narrow the host mask.",
+    "placeholders": {}
+  },
   "portable_review.matches": {
     "message": "Matches visible to this account: {count}",
     "placeholders": {
       "count": "number"
     }
+  },
+  "portable_review.selected_matches": {
+    "message": "Matches on the selected hosts ({count})",
+    "placeholders": { "count": "number" }
   },
   "portable_review.outside": {
     "message": "Outside the selected hosts",
@@ -57,17 +85,81 @@
     "message": "Review failed or changed. Check the connection and repeat the preview.",
     "placeholders": {}
   },
+  "portable_review.changed": {
+    "message": "The source or its matches changed. Review the mask again before confirming.",
+    "placeholders": {}
+  },
+  "portable_review.too_many_matches": {
+    "message": "The visible host or item inventory is too large for a complete check. Check the available data; narrowing the mask may help in some cases.",
+    "placeholders": {}
+  },
+  "portable_review.decision_required": {
+    "message": "Review the matches outside the selected hosts and acknowledge them before confirming.",
+    "placeholders": {}
+  },
+  "portable_review.unconfirmed": {
+    "message": "This new selection is not confirmed. Confirm it or cancel the change before publishing; the previous saved selection remains until confirmation.",
+    "placeholders": {}
+  },
+  "portable_review.cancel_unconfirmed": {
+    "message": "Cancel the new selection",
+    "placeholders": {}
+  },
+  "portable_review.discard_unconfirmed": {
+    "message": "Discard the unconfirmed selection? The previous saved selection will remain.",
+    "placeholders": {}
+  },
   "portable_lld.title": {
     "message": "Source bindings",
     "placeholders": {}
   },
   "portable_lld.help": {
-    "message": "Choose a target host for each slot. For a catalog metric, confirm a matching item on that host.",
+    "message": "Choose a target host for each slot. If the metric comes from low-level discovery, choose the discovered item to use on that host.",
+    "placeholders": {}
+  },
+  "portable_lld.connect_first": {
+    "message": "Connect to Zabbix to choose and check real hosts and items. You can continue editing the draft offline.",
+    "placeholders": {}
+  },
+  "portable_lld.duplicate_host": {
+    "message": "{name} (host ID {id})",
+    "placeholders": { "name": "text", "id": "text" }
+  },
+  "portable_lld.progress": {
+    "message": "Checked in this session: {count} of {total}. Sources are checked again before publishing.",
+    "placeholders": { "count": "number", "total": "number" }
+  },
+  "portable_lld.next_source": {
+    "message": "Next source",
     "placeholders": {}
   },
   "portable_lld.field": {
     "message": "Source field",
     "placeholders": {}
+  },
+  "portable_lld.source_widget": {
+    "message": "{name} ({kind})",
+    "placeholders": { "name": "text", "kind": "text" }
+  },
+  "portable_lld.source_location": {
+    "message": "{page} / {widget} / {details}",
+    "placeholders": { "page": "text", "widget": "text", "details": "text" }
+  },
+  "portable_lld.source_address": {
+    "message": "Page {page}, widget {widget}, field {field}",
+    "placeholders": { "page": "number", "widget": "number", "field": "number" }
+  },
+  "portable_lld.graph_row": {
+    "message": "Data set {dataset}, row {row}",
+    "placeholders": { "dataset": "number", "row": "number" }
+  },
+  "portable_lld.source_checked": {
+    "message": "{source} · Checked",
+    "placeholders": { "source": "text" }
+  },
+  "portable_lld.reuse_host": {
+    "message": "Use previously selected host {name}",
+    "placeholders": { "name": "text" }
   },
   "portable_lld.find": {
     "message": "Check source",
@@ -82,7 +174,7 @@
     "placeholders": {}
   },
   "portable_lld.empty": {
-    "message": "No matching items verified.",
+    "message": "No matching items were verified. Check the host, template and item status.",
     "placeholders": {}
   },
   "portable_lld.confirm": {
@@ -95,6 +187,22 @@
   },
   "portable_lld.failed": {
     "message": "Unable to verify the binding. Check the draft, connection and access to the source.",
+    "placeholders": {}
+  },
+  "portable_lld.sources_failed": {
+    "message": "Unable to load binding sources for this draft.",
+    "placeholders": {}
+  },
+  "portable_lld.retry_sources": {
+    "message": "Retry loading sources",
+    "placeholders": {}
+  },
+  "portable_lld.reopen_retry_required": {
+    "message": "The last confirmed selection is shown. Reopen it again before preparing publication.",
+    "placeholders": {}
+  },
+  "portable_lld.missing_slots": {
+    "message": "Some roles have no places for hosts. Edit each role listed below, add at least one place, and save the draft.",
     "placeholders": {}
   },
   "portable_lld.reopen": {

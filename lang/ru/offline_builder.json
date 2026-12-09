@@ -1,4 +1,13 @@
 {
+  "offline_builder.graph_metric_numeric": { "message": "Для графика нужны числовые метрики", "placeholders": {} },
+  "offline_builder.graph_choose_role_first": { "message": "Добавьте роль узлов сети, чтобы выбрать метрики.", "placeholders": {} },
+  "offline_builder.graph_series_limit": { "message": "Выбрано максимальное число источников ({count}). Уберите один ряд, чтобы добавить новый источник.", "placeholders": { "count": "number" } },
+  "offline_builder.graph_source_number": { "message": "{number}. {metric}", "placeholders": { "number": "number", "metric": "text" } },
+  "offline_builder.graph_place_used": { "message": "{place} · уже используется для этой метрики", "placeholders": { "place": "text" } },
+  "offline_builder.graph_no_free_places": { "message": "У этой роли нет свободного места для метрики. Проверьте остальные ряды или выберите другую роль.", "placeholders": {} },
+  "offline_builder.graph_result": { "message": "Порядок рядов графика", "placeholders": {} },
+  "offline_builder.graph_result_help": { "message": "Проверьте порядок перед применением. Узлы сети и элементы данных Zabbix выберите в привязках источников перед публикацией.", "placeholders": {} },
+  "offline_builder.graph_sources_incomplete": { "message": "Укажите роль и место узла сети для каждого незаполненного источника.", "placeholders": {} },
   "redaction.title": {
     "message": "Подготовить копию с заменами",
     "placeholders": {}
@@ -282,7 +291,7 @@
     "placeholders": {}
   },
   "package_import.invalid": {
-    "message": "Не удалось проверить пакет.",
+    "message": "Не удалось проверить файл. Убедитесь, что это поддерживаемый пакет ZDashstitch в ZIP или файл YAML, либо получите новую копию из надёжного источника.",
     "placeholders": {}
   },
   "package_import.failed": {
@@ -295,6 +304,10 @@
   },
   "offline_builder.export": {
     "message": "Экспортировать пакет страницы",
+    "placeholders": {}
+  },
+  "offline_builder.export_tools": {
+    "message": "Экспорт и чувствительные данные",
     "placeholders": {}
   },
   "offline_builder.export_failed": {
@@ -314,7 +327,11 @@
     "placeholders": {}
   },
   "offline_builder.error": {
-    "message": "Операция со страницей не выполнена. Проверьте выбранные метрики и повторите.",
+    "message": "Операция со страницей не выполнена. Повторите попытку.",
+    "placeholders": {}
+  },
+  "offline_builder.save_invalid": {
+    "message": "Не удалось сохранить черновик. Проверьте название страницы, расположение виджетов и выбранные источники, затем сохраните снова.",
     "placeholders": {}
   },
   "offline_builder.catalog_in_use": {
@@ -329,6 +346,8 @@
     "message": "Локальная страница сохранена.",
     "placeholders": {}
   },
+  "offline_builder.page_display_period": {"message":"Период отображения страницы","placeholders":{}},
+  "offline_builder.page_period_inherit": {"message":"По умолчанию для панели","placeholders":{}},
   "offline_builder.page_name": {
     "message": "Название страницы",
     "placeholders": {}
@@ -367,6 +386,8 @@
     "message": "Метрики для страницы",
     "placeholders": {}
   },
+  "offline_builder.metric_search": { "message": "Поиск метрик по названию или ключу", "placeholders": {} },
+  "offline_builder.metric_search_empty": { "message": "В этом каталоге подходящих метрик нет.", "placeholders": {} },
   "offline_builder.widget_title": {
     "message": "Название виджета",
     "placeholders": {}
@@ -419,7 +440,15 @@
     "placeholders": {}
   },
   "offline_builder.role_in_use": {
-    "message": "Удалите виджеты этой роли перед удалением роли.",
+    "message": "Изменение несовместимо с источниками виджетов. Сначала измените источники этих виджетов или выберите другую роль.",
+    "placeholders": {}
+  },
+  "offline_builder.dashboard_role_blocked": {
+    "message": "Если виджеты используют все узлы роли, откройте предпросмотр добавления места для узла сети и проверьте затронутые страницы.",
+    "placeholders": {}
+  },
+  "offline_builder.dashboard_sources_conflict": {
+    "message": "Изменить группу узлов не удалось: это может затронуть другие виджеты или страницы. Ваши правки сохранены в форме; проверьте другие страницы или используйте отдельную локальную страницу.",
     "placeholders": {}
   },
   "offline_builder.role_id": {
@@ -442,6 +471,14 @@
     "message": "ID слотов, по одному в строке, в порядке узлов сети",
     "placeholders": {}
   },
+  "offline_builder.add_slot": {
+    "message": "Добавить место для узла",
+    "placeholders": {}
+  },
+  "offline_builder.add_slot_help": {
+    "message": "Это место для узла. Сам узел Zabbix вы выберете позже в разделе «Привязки источников».",
+    "placeholders": {}
+  },
   "offline_builder.add_role": {
     "message": "Добавить роль",
     "placeholders": {}
@@ -457,6 +494,18 @@
     "placeholders": {
       "metric": "text"
     }
+  },
+  "offline_builder.source_up": {
+    "message": "Поднять источник {number}",
+    "placeholders": { "number": "number" }
+  },
+  "offline_builder.source_down": {
+    "message": "Опустить источник {number}",
+    "placeholders": { "number": "number" }
+  },
+  "offline_builder.source_order_help": {
+    "message": "Если источник использует все узлы, его ряды перемещаются вместе.",
+    "placeholders": {}
   },
   "offline_builder.source_role": {
     "message": "Роль узлов сети",
@@ -475,19 +524,19 @@
     "placeholders": {}
   },
   "offline_builder.select_slot": {
-    "message": "Один явно выбранный слот",
+    "message": "Одно выбранное место",
     "placeholders": {}
   },
   "offline_builder.slot": {
-    "message": "Логический слот",
+    "message": "Место для узла сети",
     "placeholders": {}
   },
   "offline_builder.choose_slot": {
-    "message": "Выберите слот",
+    "message": "Выберите место",
     "placeholders": {}
   },
   "offline_builder.add_metric_slot": {
-    "message": "Добавить ряд графика для другого слота",
+    "message": "Добавить ряд для другого места",
     "placeholders": {}
   },
   "offline_builder.remove_metric_row": {
@@ -523,6 +572,10 @@
     "message": "В списке показано не более 256 экземпляров и 512 источников метрик; итоговые числа учитывают весь состав.",
     "placeholders": {}
   },
+  "offline_editor.preview_graph_truncated": {
+    "message": "Показаны первые {count} рядов графика.",
+    "placeholders": {"count": "number"}
+  },
   "offline_builder.slots_missing": {
     "message": "В этой ранее созданной странице нет явных логических слотов. Измените её роль и объявите слоты перед сохранением правок.",
     "placeholders": {}
@@ -537,6 +590,26 @@
   },
   "offline_builder.leave_dirty": {
     "message": "В форме есть несохранённые изменения. Уйти и отбросить их?",
+    "placeholders": {}
+  },
+  "offline_builder.discard_role_input": {
+    "message": "Отменить незавершённые изменения роли узлов?",
+    "placeholders": {}
+  },
+  "offline_builder.discard_role_sources": {
+    "message": "При удалении роли её метрики исчезнут из незавершённого виджета. Продолжить?",
+    "placeholders": {}
+  },
+  "offline_builder.discard_catalog_sources": {
+    "message": "При изменении каталога его метрики исчезнут из незавершённого виджета. Продолжить?",
+    "placeholders": {}
+  },
+  "offline_builder.discard_widget_input": {
+    "message": "Отменить незавершённые изменения виджета?",
+    "placeholders": {}
+  },
+  "offline_builder.create_unknown": {
+    "message": "Не удалось подтвердить создание. Страница могла уже создаться. Перед повтором проверьте черновики.",
     "placeholders": {}
   },
   "offline_builder.library_unavailable": {
@@ -645,6 +718,18 @@
     "message": "Холст страницы: 72 колонки × 64 строки",
     "placeholders": {}
   },
+  "offline_editor.preview_local_help": { "message": "Предпросмотр без значений. Группы и места узлов — локальный выбор до подключения и подтверждения источников.", "placeholders": {} },
+  "offline_editor.preview_accessible": { "message": "{box} · {sources}", "placeholders": { "box": "text", "sources": "text" } },
+  "offline_editor.preview_auto_title": { "message": "{name} · {placement}", "placeholders": { "name": "text", "placement": "text" } },
+  "offline_editor.preview_repeat_title": { "message": "{name} · {place}", "placeholders": { "name": "text", "place": "text" } },
+  "offline_editor.preview_metric_missing": { "message": "Метрика недоступна", "placeholders": {} },
+  "offline_editor.preview_source_missing": { "message": "Выбор узла не завершён", "placeholders": {} },
+  "offline_editor.preview_source_one": { "message": "Группа узлов: {role}", "placeholders": { "role": "text" } },
+  "offline_editor.preview_source_all": { "message": "Все места группы: {role}", "placeholders": { "role": "text" } },
+  "offline_editor.preview_source_slot": { "message": "Группа: {role}, место: {slot}", "placeholders": { "role": "text", "slot": "text" } },
+  "offline_editor.preview_series": { "message": "{metric} · {source}", "placeholders": { "metric": "text", "source": "text" } },
+  "offline_editor.preview_preserved": { "message": "Сохранённый виджет; вид не проверен", "placeholders": {} },
+  "offline_editor.inspected_widget": { "message": "Выбранный виджет", "placeholders": {} },
   "offline_editor.canvas_help": {
     "message": "Выберите виджет. Стрелки — сдвиг на 1 ячейку, Shift+стрелки — на 6, Ctrl+стрелки — размер. Delete удаляет поддержанный виджет, Ctrl+D создаёт копию. Положение и размер также задаются числами. Масштаб меняет только вид.",
     "placeholders": {}
@@ -714,12 +799,40 @@
     "message": "Применить положение и размер",
     "placeholders": {}
   },
+  "offline_editor.size_for": {
+    "message": "Размер виджета «{widget}»",
+    "placeholders": {"widget":"text"}
+  },
+  "offline_editor.apply_size": {
+    "message": "Применить размер",
+    "placeholders": {}
+  },
   "offline_editor.place": {
     "message": "Разместить на первом свободном месте",
     "placeholders": {}
   },
+  "offline_editor.auto_preview": {
+    "message": "Предварительное автоматическое размещение",
+    "placeholders": {}
+  },
+  "offline_editor.mixed_layout_preview": {
+    "message": "Предпросмотр компоновки с логическими местами для узлов сети.",
+    "placeholders": {}
+  },
+  "offline_editor.auto_preview_unavailable": {
+    "message": "Не удалось показать автоматическое размещение на этой странице. Расчёту могут мешать повторяемые или неизвестные виджеты, неверные позиции либо нехватка места. Проверьте список виджетов ниже.",
+    "placeholders": {}
+  },
   "offline_editor.repeat_auto": {
     "message": "Повторяемые виджеты: автоматическое размещение после привязки узлов сети",
+    "placeholders": {}
+  },
+  "offline_editor.repeat_preview_slot": {
+    "message": "Место {slot}",
+    "placeholders": {"slot":"text"}
+  },
+  "offline_editor.repeat_slots": {
+    "message": "Будущие места для узлов сети по порядку (сами узлы выбираются позже):",
     "placeholders": {}
   },
   "offline_editor.pattern_expression": {
@@ -807,7 +920,7 @@
     "placeholders": {}
   },
   "offline_editor.open_elsewhere": {
-    "message": "Открыт для правки в другой вкладке. Эта вкладка доступна только для чтения; несохранённый ввод можно скопировать.",
+    "message": "Редактор занят: возможно, страница открыта в другой вкладке или недавно обновлена. Здесь доступен только просмотр, несохранённый ввод можно скопировать. Если другой правки нет, нажмите «Редактировать здесь».",
     "placeholders": {}
   },
   "offline_editor.owner_unavailable": {

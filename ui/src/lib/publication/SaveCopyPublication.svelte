@@ -1,9 +1,12 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { Button, Dialog, resolveText } from '../components';
   import type { I18n } from '../i18n';
   import { createHttpPublicationClient, publicationFailure, type AccessChoices } from './client';
   import DashboardAccessSummary from './DashboardAccessSummary.svelte';
-  import { publicationCodeText, resultBody } from './messages';
+  import { resultBody } from './messages';
+  import PublicationBlocker from './PublicationBlocker.svelte';
+  import { draftPath } from '../shell/router';
   import type { Outcome, PlanPreview, PublicationFailure } from './model';
 
   let { i18n, localId, sourceName, writable, connected }: {
@@ -11,7 +14,9 @@
   } = $props();
 
   const client = createHttpPublicationClient();
-  let name = $state('');
+  let name = $state(untrack(() => sourceName));
+  let nameEdited = $state(false);
+  $effect(() => { if (!nameEdited) name = sourceName; });
   let restore = $state(false);
   let publicAcknowledged = $state(false);
   let choices = $state<AccessChoices | null>(null);
@@ -19,6 +24,15 @@
   let outcome = $state<Outcome | null>(null);
   let failure = $state<PublicationFailure | null>(null);
   let busy = $state(false);
+  let writeContext = 0;
+
+  $effect(() => {
+    if (!writable) {
+      writeContext += 1;
+      prepared = null;
+      publicAcknowledged = false;
+    }
+  });
 
   async function run(operation: () => Promise<void>): Promise<void> {
     if (busy) return;
@@ -33,13 +47,17 @@
     if (!writable || name.trim() === '' || prepared) return;
     const target = name.trim();
     const restoreAccess = restore;
+    const requestContext = writeContext;
     void run(async () => {
       const source = await client.copySource(localId);
+      if (!writable || requestContext !== writeContext) return;
       const next = await client.plan(localId, {
         action: 'save_as_copy', ...source, name: target, restore_source_access: restoreAccess
       });
-      if (next.plan.action !== 'save_as_copy') return;
-      choices = next.plan.access ? await client.accessChoices().catch(() => null) : null;
+      if (next.plan.action !== 'save_as_copy' || !writable || requestContext !== writeContext) return;
+      const access = next.plan.access ? await client.accessChoices().catch(() => null) : null;
+      if (!writable || requestContext !== writeContext) return;
+      choices = access;
       publicAcknowledged = false;
       prepared = { handle: next.handle, plan: next.plan };
     });
@@ -53,7 +71,7 @@
 
   function confirm(): void {
     const current = prepared;
-    if (!current || busy || (!current.plan.private && !publicAcknowledged)) return;
+    if (!current || !writable || busy || (!current.plan.private && !publicAcknowledged)) return;
     prepared = null;
     void run(async () => {
       outcome = await client.confirm(localId, {
@@ -73,18 +91,23 @@
   <h2 id="save-copy-title">{i18n.t('publication.target.save_copy')}</h2>
   <label>
     {i18n.t('publication.target.name')}
-    <input bind:value={name} placeholder={i18n.t('drafts.copy_name', { name: sourceName, number: 2 })}
+    <input bind:value={name} oninput={() => { nameEdited = true; }} placeholder={sourceName}
       disabled={!writable || busy || prepared !== null} />
   </label>
   <label>
     <input type="checkbox" bind:checked={restore} disabled={!writable || busy || prepared !== null} />
     {i18n.t('publication.access.restore_source')}
   </label>
-  {#if !writable}<p>{i18n.t('publication.confirm.offline')}</p>{/if}
+  {#if !writable}
+    <p>{i18n.t(connected ? 'publication.portable.enable_writes' : 'publication.blocker.copy_connection')}</p>
+    <a class="button-link" href="/connections">{i18n.t('nav.connections')}</a>
+  {/if}
   <Button {i18n} label={{ id: 'publication.action.confirm_dialog' }} variant="primary" onclick={prepare}
     disabled={!writable || busy || prepared !== null || name.trim() === ''} />
   {#if busy}<p role="status">{i18n.t('publication.confirm.building')}</p>{/if}
-  {#if failure}<p role="alert">{resolveText(i18n, publicationCodeText(i18n, failure))}</p>{/if}
+  {#if failure}
+    <PublicationBlocker {i18n} {failure} bindingsPath={draftPath(localId, 'bindings')} editorPath={draftPath(localId, 'structure')} />
+  {/if}
   {#if outcome}
     <p role="status">{resolveText(i18n, resultBody(i18n, outcome.state, outcome.kind, outcome.evidence, outcome.invalidated))}</p>
     {#if outcome.entry?.progress === 'needs_reconciliation'}
@@ -110,7 +133,7 @@
   {#snippet actions()}
     <Button {i18n} label={{ id: 'clone.cancel' }} onclick={cancel} />
     <Button {i18n} label={{ id: 'clone.write' }} variant="primary" onclick={confirm}
-      disabled={prepared?.plan.private === false && !publicAcknowledged} />
+      disabled={!writable || (prepared?.plan.private === false && !publicAcknowledged)} />
   {/snippet}
 </Dialog>
 

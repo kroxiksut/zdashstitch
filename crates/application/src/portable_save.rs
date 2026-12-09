@@ -26,12 +26,12 @@ impl WorkcopyService {
         let local_id = match kind {
             DraftKind::Page => {
                 OfflinePageStore::new(root)
-                    .save_converted(self.convert_dependency_free_page(local_id)?)?
+                    .save_converted(self.convert_page_draft(local_id)?)?
                     .local_id
             }
             DraftKind::Dashboard => {
                 OfflineDashboardStore::new(root)
-                    .save_converted(self.convert_dependency_free_dashboard(local_id)?)?
+                    .save_converted(self.convert_dashboard_draft(local_id)?)?
                     .local_id
             }
         };

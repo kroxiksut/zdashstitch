@@ -3,6 +3,17 @@ import { CSRF_HEADER } from '../session';
 import { createCatalogClient } from './client';
 
 describe('template library client', () => {
+  it('keeps the keyed and alias selector shapes returned by the saved catalog API', async () => {
+    const metric = { id: 'value', name: 'Value', value_type: 'numeric_unsigned', origin: 'host_item', units: '' };
+    const selectors = [{ kind: 'key', value: 'sample.key' }, { kind: 'alias', value: 'Sample name' }];
+    const fetcher: typeof fetch = async (input) => {
+      expect(String(input)).toBe('/api/library/catalogs/sample/2');
+      return Response.json({ metrics: selectors.map((selector) => ({ ...metric, selector })) });
+    };
+    const result = await createCatalogClient(fetcher).catalog('sample', 2);
+    expect(result.metrics.map((entry) => entry.selector)).toEqual(selectors);
+  });
+
   it('binds each save-as request to the chosen kind, format and revision', async () => {
     const calls: string[] = [];
     const fetcher: typeof fetch = async (input, init) => {
@@ -86,6 +97,30 @@ describe('template library client', () => {
     expect(await client.acquirePage('pg-local')).toBe('editing');
     await client.updatePage('pg-local', 1, { name: 'Local page', catalogs: [], roles: {}, widgets: [] });
     expect(calls).toEqual([pagePath, '/api/session', `${pagePath}/edit-session`, pagePath]);
+  });
+
+  it('uses the editor lease and carries the reviewed revision and fingerprint when growing a role', async () => {
+    const bodies: unknown[] = [];
+    const fingerprint = 'a'.repeat(64);
+    const fetcher: typeof fetch = async (input, init) => {
+      const path = String(input);
+      if (path === '/api/session') return Response.json({ csrf_token: 'test-csrf' });
+      if (path.endsWith('/edit-session')) return Response.json({ state: 'editing', token: 'editor-token' });
+      expect(path).toBe('/api/library/offline-dashboards/db-local/pages/pg-local/role-growth');
+      expect(new Headers(init?.headers).get(CSRF_HEADER)).toBe('test-csrf');
+      expect(new Headers(init?.headers).get('X-ZDashstitch-Editor')).toBe('editor-token');
+      const body = JSON.parse(String(init?.body));
+      bodies.push(body);
+      return Response.json({ preview: { fingerprint }, ...(body.confirmation ? { page: { revision: 3 } } : {}) });
+    };
+    const client = createCatalogClient(fetcher, 'db-local');
+    await client.acquirePage('pg-local');
+    const operation = { expected_revision: 2, role_id: 'shared', operation: { kind: 'separate' as const, widget_id: 'graph-one' } };
+    const before = await client.growRole('pg-local', operation);
+    expect(before.page).toBeUndefined();
+    const after = await client.growRole('pg-local', { ...operation, confirmation: before.preview.fingerprint });
+    expect(after.page?.revision).toBe(3);
+    expect(bodies).toEqual([operation, { ...operation, confirmation: fingerprint }]);
   });
 
   it('previews with protected upload handles and saves only on confirmation', async () => {

@@ -51,6 +51,9 @@ it('renders only validated graph colors and respects hidden axes and legend', ()
   expect(dashboardRu).toContain('Период: Выбор на панели');
   const hidden = render(GraphAppearance, { props: { i18n, appearance: { ...appearance, legend: false } } }).body;
   expect(hidden).not.toContain(['#', 'AB12EF'].join(''));
+  const oneBound = render(GraphAppearance, { props: { i18n, appearance: { ...appearance, right_min: null } } }).body;
+  expect(oneBound).toContain('900 MiB');
+  expect(oneBound.match(/MiB/g)).toHaveLength(1);
 });
 
 // Test fixtures only: neutral names, no real infrastructure. Never used by the production build.
@@ -211,11 +214,11 @@ describe('shell screens', () => {
     expect(body).toContain('What do you want to do with Zabbix dashboards?');
   });
 
-  it('shows unavailable start actions with a visible reason and no sample data', () => {
+  it('offers the available local page and dashboard builders from the start screen', () => {
     const { body } = render(StartScreen, { props: { i18n: en, drafts: { status: 'unavailable' } } });
     expect(body).toContain('No local drafts yet');
-    expect(body.match(/Will be available later/g)).toHaveLength(2);
-    expect(body.match(/<button[^>]*disabled/g)).toHaveLength(4);
+    expect(body).toMatch(/href="\/drafts" data-search-target="offline-builder-title"[^>]*>Create page<\/a>/);
+    expect(body).toMatch(/href="\/drafts" data-search-target="offline-dashboard-title"[^>]*>Create dashboard<\/a>/);
     expect(body).toMatch(/href="\/library"[^>]*>Import files<\/a>/);
     expect(body).toContain('href="/connections"');
   });
@@ -241,6 +244,8 @@ describe('shell screens', () => {
     expect(body).toContain('href="/draft/draft-dashboard-1/overview"');
     expect(body).toContain('Source dashboard / Queues');
     expect(body).toContain('type="radio"');
+    expect(body).toContain('data-search-target="offline-builder-title"');
+    expect(body).toContain('data-search-target="offline-dashboard-title"');
   });
 
   it('says that drafts storage is not available instead of showing a list', () => {

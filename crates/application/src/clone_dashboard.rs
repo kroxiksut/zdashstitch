@@ -16,11 +16,12 @@ use zdashstitch_zabbix::{
 };
 
 use crate::clone_mapping::{
-    CloneCardinalityTransform, CloneMappingState, FrozenTargetSelection, SourceHostDecision,
-    complete_clone_series_colors, materialize_clone,
+    AddedCloneSeries, CloneCardinalityTransform, CloneMappingState, FrozenTargetSelection,
+    SourceHostDecision, complete_clone_series_colors, extend_kept_growth, materialize_clone,
 };
 use crate::resolver::{DASHBOARD_REFERENCE, LinkProvider, WidgetAddress, source_model};
 use crate::workcopy::operations::Operation;
+use crate::workcopy::store::{MAX_WORKCOPY_FILE_BYTES, WORKCOPY_FILE, write_atomic};
 use crate::workcopy::{DraftKind, WorkcopyError, WorkcopyService};
 
 const CLONE_DRAFTS: &str = "clone-workcopies";
@@ -91,11 +92,12 @@ pub struct CloneWorkcopy {
     mapping: CloneMappingState,
 }
 
-/// A committed local branch. Only an uncommitted branch can be cancelled.
+/// A committed local branch with a pinned source mapping.
 pub struct SavedCloneWorkcopy {
     local_id: String,
     draft: CloneWorkcopy,
     local: VersionedDashboardSnapshot,
+    origin: Option<(CloneDashboardIntent, CloneMappingState)>,
 }
 
 impl SavedCloneWorkcopy {
@@ -112,6 +114,84 @@ impl SavedCloneWorkcopy {
     pub const fn local(&self) -> &VersionedDashboardSnapshot {
         &self.local
     }
+
+    pub(crate) fn first_kept_growth(&self) -> Option<&AddedCloneSeries> {
+        if self.origin.is_some()
+            || self.draft.intent.server_version() != "8.0.0"
+            || !self.draft.mapping.pattern_decisions.is_empty()
+            || self
+                .draft
+                .mapping
+                .mappings
+                .iter()
+                .any(|host| host.decision != SourceHostDecision::KeepSource)
+        {
+            return None;
+        }
+        let mut added = self
+            .draft
+            .mapping
+            .mappings
+            .iter()
+            .filter_map(|host| host.added_series.as_ref());
+        let first = added.next()?;
+        (added.next().is_none() && self.draft.mapping.mappings.len() == 4).then_some(first)
+    }
+
+    #[must_use]
+    pub fn can_extend_kept_growth(&self) -> bool {
+        self.first_kept_growth().is_some()
+    }
+
+    pub(crate) fn apply_growth_extension(
+        &mut self,
+        series: &AddedCloneSeries,
+    ) -> Result<(), WorkcopyError> {
+        let invalid = || WorkcopyError::new("clone_growth_selection_invalid");
+        let first = self.first_kept_growth().ok_or_else(invalid)?;
+        if !series.independent_of(first) {
+            return Err(invalid());
+        }
+        let mut mapping = self.draft.mapping.clone();
+        let sample_host = mapping
+            .mappings
+            .iter_mut()
+            .find(|host| series.valid_for(host))
+            .ok_or_else(invalid)?;
+        if sample_host.added_series.is_some() {
+            return Err(invalid());
+        }
+        sample_host.added_series = Some(series.clone());
+        let local = extend_kept_growth(&self.local, &mapping.mappings, series)
+            .map_err(|error| WorkcopyError::new(error.code()))?;
+        mapping.mapping_revision = mapping
+            .mapping_revision
+            .checked_add(1)
+            .ok_or_else(invalid)?;
+        mapping.local_fingerprint = Some(local.fingerprint().to_owned());
+        let mut intent = self.draft.intent.clone();
+        intent.mapping_revision = mapping.mapping_revision;
+        intent.source.local_fingerprint = local.fingerprint().to_owned();
+        let host = &series.slot.host;
+        intent.target.hosts.push(HostListing {
+            hostid: host.hostid.clone(),
+            host: host.host.clone(),
+            name: host.name.clone(),
+            groups: vec![],
+            templates: vec![],
+        });
+        if !mapping.is_well_formed()
+            || !selection_matches_mapping(&intent.target.hosts, &mapping.mappings)
+        {
+            return Err(invalid());
+        }
+        self.origin = Some((
+            std::mem::replace(&mut self.draft.intent, intent),
+            std::mem::replace(&mut self.draft.mapping, mapping),
+        ));
+        self.local = local;
+        Ok(())
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -125,6 +205,15 @@ struct CloneWorkcopyFile {
     base_storage_fingerprint: String,
     local_storage_fingerprint: String,
     mapping: CloneMappingState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    growth_extension: Option<CloneGrowthExtension>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct CloneGrowthExtension {
+    series: AddedCloneSeries,
+    local_storage_fingerprint: String,
 }
 
 impl CloneWorkcopy {
@@ -216,9 +305,7 @@ fn selection_matches_mapping(
         .collect::<BTreeMap<_, _>>();
     let mut used = BTreeSet::new();
     for mapping in mappings {
-        let SourceHostDecision::TargetSlots(slots) = &mapping.decision else {
-            continue;
-        };
+        let slots = mapping.selected_slots();
         let mut previous = None;
         for slot in slots {
             let Some((position, selected_host)) = selected_by_id.get(slot.host.hostid.as_str())
@@ -338,6 +425,7 @@ impl WorkcopyService {
             base_storage_fingerprint: draft.base.storage_fingerprint().to_owned(),
             local_storage_fingerprint: local.storage_fingerprint().to_owned(),
             mapping: draft.mapping.clone(),
+            growth_extension: None,
         };
         let raw = serde_json::to_vec(&record)
             .map_err(|_| WorkcopyError::new("clone_workcopy_corrupt"))?;
@@ -356,7 +444,69 @@ impl WorkcopyService {
             local_id,
             draft,
             local,
+            origin: None,
         })
+    }
+
+    /// Commits the second addition in the same branch, keeping the original
+    /// record and snapshot as the input to deterministic materialization.
+    pub(crate) fn save_clone_growth_extension(
+        &self,
+        mut branch: SavedCloneWorkcopy,
+        series: AddedCloneSeries,
+    ) -> Result<SavedCloneWorkcopy, WorkcopyError> {
+        let original_fingerprint = branch.local.fingerprint().to_owned();
+        let _guard =
+            crate::snapshot_guard::lock().map_err(|_| WorkcopyError::new("storage_unavailable"))?;
+        self.validate_saved_clone_current(&branch)?;
+        let raw = self
+            .store
+            .load_local_draft(CLONE_DRAFTS, &branch.local_id)?;
+        let mut record: CloneWorkcopyFile = serde_json::from_slice(&raw)
+            .map_err(|_| WorkcopyError::new("clone_workcopy_corrupt"))?;
+        if record.growth_extension.is_some()
+            || record.source.local_fingerprint != original_fingerprint
+        {
+            return Err(WorkcopyError::new("clone_local_changed"));
+        }
+        branch.apply_growth_extension(&series)?;
+        record.growth_extension = Some(CloneGrowthExtension {
+            series,
+            local_storage_fingerprint: branch.local.storage_fingerprint().to_owned(),
+        });
+        let raw = serde_json::to_vec(&record)
+            .map_err(|_| WorkcopyError::new("clone_workcopy_corrupt"))?;
+        if raw.len() > MAX_WORKCOPY_FILE_BYTES {
+            return Err(WorkcopyError::new("workcopy_too_large"));
+        }
+        let directory = self
+            .store
+            .path(&[CLONE_DRAFTS, &branch.local_id], false)?
+            .ok_or_else(|| WorkcopyError::new("workcopy_not_found"))?;
+        write_atomic(&directory, WORKCOPY_FILE, &raw)?;
+        Ok(branch)
+    }
+
+    pub(crate) fn validate_saved_clone_current(
+        &self,
+        branch: &SavedCloneWorkcopy,
+    ) -> Result<(), WorkcopyError> {
+        let (intent, mapping) = branch.origin.as_ref().map_or(
+            (&branch.draft.intent, &branch.draft.mapping),
+            |(intent, mapping)| (intent, mapping),
+        );
+        let current = self.begin_clone_workcopy(intent.clone())?;
+        if current.mapping() != mapping {
+            return Err(WorkcopyError::new("clone_mapping_changed"));
+        }
+        let stored = self.open_clone_workcopy(branch.local_id())?;
+        if stored.draft.intent != branch.draft.intent
+            || stored.draft.mapping != branch.draft.mapping
+            || stored.local.storage_fingerprint() != branch.local.storage_fingerprint()
+        {
+            return Err(WorkcopyError::new("clone_local_changed"));
+        }
+        Ok(())
     }
 
     /// Reopens the saved branch against its pinned Base, even if the source
@@ -422,9 +572,10 @@ impl WorkcopyService {
         {
             return Err(corrupt());
         }
-        Ok(SavedCloneWorkcopy {
+        let mut branch = SavedCloneWorkcopy {
             local_id: local_id.to_owned(),
             local,
+            origin: None,
             draft: CloneWorkcopy {
                 intent: CloneDashboardIntent {
                     source,
@@ -437,7 +588,16 @@ impl WorkcopyService {
                 base,
                 mapping,
             },
-        })
+        };
+        if let Some(extension) = record.growth_extension {
+            branch
+                .apply_growth_extension(&extension.series)
+                .map_err(|_| corrupt())?;
+            if branch.local.storage_fingerprint() != extension.local_storage_fingerprint {
+                return Err(corrupt());
+            }
+        }
+        Ok(branch)
     }
 
     /// Forks the exact source revision and mapping from a single local read.

@@ -28,6 +28,12 @@ use crate::{
     workcopy::{WorkcopyError, WorkcopyService},
 };
 
+mod linked_period;
+mod mixed_repeated_title;
+mod repeated_growth;
+mod shared_graph_growth;
+mod shared_mixed_growth;
+
 const MAX_AGE: Duration = Duration::from_secs(15 * 60);
 
 fn target_geometry(page: &Value) -> Option<Vec<[u16; 4]>> {
@@ -136,6 +142,8 @@ pub(crate) struct PortableUpdateRecord {
     pub deployment_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mapping: Option<portable_deployment::PlannedDeployment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mixed_title: Option<portable_deployment::MixedTitleBaseline>,
 }
 
 impl PortableUpdateRecord {
@@ -147,6 +155,52 @@ impl PortableUpdateRecord {
                     .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
         });
         let dashboard = crate::workcopy::is_offline_dashboard_id(id);
+        if let Some(proof) = &self.mixed_title {
+            let valid_change = match (&self.readback, &self.mapping) {
+                (PortableUpdateReadback::Exact, None) => true,
+                (PortableUpdateReadback::ExpandedRepeatedRole, Some(mapping)) => {
+                    mapping.root_id == id
+                        && !mapping.create_another
+                        && mapping.valid_pages()
+                        && matches!(mapping.pages.as_slice(), [page]
+                            if matches!(page.widgets.as_slice(), [graph, cards @ ..]
+                                if graph.slot_id.is_none() && (3..=4).contains(&cards.len())
+                                    && (cards.len() == 3 || mapping.mixed_title_bundle.is_some())
+                                    && cards.iter().all(|card| card.slot_id.is_some()
+                                        && card.widget_id == cards[0].widget_id
+                                        && card.widget_id != graph.widget_id)))
+                }
+                (PortableUpdateReadback::ExpandedSharedMixed { additions }, Some(mapping)) => {
+                    proof.bundle.is_exact_bundle()
+                        && mapping.root_id == id
+                        && !mapping.create_another
+                        && mapping.valid_pages()
+                        && mapping
+                            .mixed_title_bundle
+                            .as_ref()
+                            .is_some_and(|bundle| bundle.is_exact_bundle())
+                        && additions.len() == mapping.pages.len()
+                        && (2..=3).contains(&additions.iter().map(Vec::len).sum::<usize>())
+                        && additions
+                            .iter()
+                            .zip(&mapping.pages)
+                            .all(|(additions, page)| {
+                                additions.iter().all(|rect| {
+                                    page.widgets.iter().any(|widget| {
+                                        widget.slot_id.is_some()
+                                            && widget.geometry.map(u32::from) == *rect
+                                    })
+                                })
+                            })
+                }
+                _ => false,
+            };
+            return proof.valid()
+                && intent == "update_created"
+                && dashboard
+                && self.deployment_id.as_deref().is_some_and(is_operation_id)
+                && valid_change;
+        }
         if let Some(mapping) = &self.mapping {
             let valid_mapping = match &self.readback {
                 PortableUpdateReadback::LinkedComposition { pages } => {
@@ -178,6 +232,7 @@ impl PortableUpdateRecord {
                 && mapping.root_id == id
                 && !mapping.create_another
                 && !mapping.pages.is_empty()
+                && mapping.mixed_title_bundle.is_none()
                 && mapping.valid_pages();
         }
         match (intent, &self.readback, &self.deployment_id) {
@@ -277,6 +332,8 @@ impl PortableUpdateRecord {
                 | PortableUpdateReadback::UpdatedPatternExpression
                 | PortableUpdateReadback::UpdatedIndependentRolePairs { page: 0..=1 }
                 | PortableUpdateReadback::ExpandedIndependentRole { page: 0..=1 }
+                | PortableUpdateReadback::ExpandedSharedGraphs
+                | PortableUpdateReadback::UpdatedLinkedPeriod
                 | PortableUpdateReadback::UpdatedGraphAndItemsCompositionReferences,
                 Some(id),
             ) => dashboard && is_operation_id(id),
@@ -300,6 +357,12 @@ pub struct VerifiedPortableUpdatePlan {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PortableUpdatePreviewChange {
+    UnchangedWidget {
+        page: String,
+        name: String,
+        x: u32,
+        y: u32,
+    },
     AddPage {
         name: String,
         number: usize,
@@ -433,6 +496,14 @@ impl VerifiedPortableUpdatePlan {
             .iter()
             .map(|difference| {
                 Ok(match difference {
+                    UnchangedWidget { page, name, x, y } => {
+                        PortableUpdatePreviewChange::UnchangedWidget {
+                            page: page.clone(),
+                            name: name.clone(),
+                            x: *x,
+                            y: *y,
+                        }
+                    }
                     AddPage { name, number } => PortableUpdatePreviewChange::AddPage {
                         name: name.clone(),
                         number: *number,
@@ -495,6 +566,9 @@ impl VerifiedPortableUpdatePlan {
                                 && matches!(
                                     self.metadata.readback,
                                     PortableUpdateReadback::ExpandedMixedHosts
+                                        | PortableUpdateReadback::ExpandedRepeatedRole
+                                        | PortableUpdateReadback::ExpandedSharedGraphs
+                                        | PortableUpdateReadback::ExpandedSharedMixed { .. }
                                         | PortableUpdateReadback::ExpandedIndependentRole { .. }
                                 ));
                         let display = |row: &zdashstitch_zabbix::ItemDetails| {
@@ -600,6 +674,29 @@ impl VerifiedPortableUpdatePlan {
                     self.request.revision,
                     self.evidence.draft_fingerprint(),
                 ) && service.portable_lld_binding_state_matches(&self.evidence)
+                    && self.metadata.mixed_title.as_ref().is_none_or(|proof| {
+                        self.metadata.deployment_id.as_deref().is_some_and(|id| {
+                            mixed_repeated_title::still_current_deployment(service, id, proof)
+                        })
+                    })
+                    && (self.metadata.readback != PortableUpdateReadback::ExpandedSharedGraphs
+                        || self.metadata.deployment_id.as_deref().is_some_and(|id| {
+                            shared_graph_growth::still_current_deployment(
+                                service,
+                                &self.request,
+                                id,
+                                target,
+                            )
+                        }))
+                    && (self.metadata.readback != PortableUpdateReadback::UpdatedLinkedPeriod
+                        || self.metadata.deployment_id.as_deref().is_some_and(|id| {
+                            linked_period::still_current_deployment(
+                                service,
+                                &self.request,
+                                id,
+                                target,
+                            )
+                        }))
                     && handle.admit_send()
             })
             .await;
@@ -833,10 +930,44 @@ pub async fn plan_portable_update(
                 || state.connection_id != request.connection_id
                 || state.target_server_version != "8.0.0"
                 || state.server_identity_fingerprint != reader.identity().fingerprint()
+                || entry.endpoint_fingerprint != reader.identity().endpoint_fingerprint()
             {
                 return Err(stale());
             }
             let linked_pages = &state.dashboard.pages;
+            if matches!(&request.intent, PortableUpdateIntent::UpdateCreated { .. })
+                && let Some(growth) = shared_graph_growth::candidate(&bundle, &entry)
+            {
+                return shared_graph_growth::plan(
+                    service, journal, session, client, request, &entry, growth,
+                )
+                .await;
+            }
+            if linked_pages
+                .iter()
+                .flat_map(|page| &page.widgets)
+                .any(|widget| widget.slot_id.is_some())
+            {
+                if !matches!(&request.intent, PortableUpdateIntent::UpdateCreated { .. }) {
+                    return Err(stale());
+                }
+                if linked_pages.len() > 1 {
+                    return shared_mixed_growth::plan(
+                        service, journal, session, client, request, &bundle, &entry,
+                    )
+                    .await;
+                }
+                if repeated_growth::grows_deployed_role(&bundle, &entry) {
+                    return repeated_growth::plan(
+                        service, journal, session, client, request, &bundle, &entry,
+                    )
+                    .await;
+                }
+                return mixed_repeated_title::plan(
+                    service, journal, session, client, request, &bundle, &entry,
+                )
+                .await;
+            }
             let same_structure = root.pages.len() == linked_pages.len()
                 && root.pages.iter().zip(linked_pages).all(|(source, linked)| {
                     source.id == linked.logical_id
@@ -845,6 +976,15 @@ pub async fn plan_portable_update(
                             .iter()
                             .map(|widget| widget.logical_id.as_str()))
                 });
+            if same_structure
+                && matches!(&request.intent, PortableUpdateIntent::UpdateCreated { .. })
+                && crate::portable_lld_review::linked_period_fields(&bundle).is_some()
+            {
+                return linked_period::plan(
+                    service, journal, session, client, request, &bundle, &entry,
+                )
+                .await;
+            }
             let graph_composition = entry.covers_graph_composition();
             let append_mixed_item = !graph_composition
                 && matches!((root.pages.as_slice(), linked_pages.as_slice()), ([source], [old])
@@ -1176,6 +1316,7 @@ pub async fn plan_portable_update(
         readback: update.readback().clone(),
         deployment_id: deployment_id.map(|(id, _)| id),
         mapping: deployment_mapping,
+        mixed_title: None,
     };
     if !metadata.valid_source(action, &request.local_id) {
         return Err(stale());

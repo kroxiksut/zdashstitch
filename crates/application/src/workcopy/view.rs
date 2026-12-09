@@ -13,6 +13,10 @@ use zdashstitch_zabbix::{WidgetCapabilityRegistry, WidgetFieldType};
 use super::WorkcopyError;
 use super::formats::{DraftKind, WorkcopyFile};
 
+mod static_widget;
+pub use static_widget::StaticWidgetAppearance;
+pub(crate) use static_widget::project as project_static_widget;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DraftOrigin {
     /// «Локальная»: created here or imported from a file (P4).
@@ -155,6 +159,63 @@ pub struct DraftWidget {
     pub unbound_sources: u32,
     pub blueprint_id: Option<String>,
     pub graph_appearance: Option<GraphAppearance>,
+    pub item_appearance: Option<ItemAppearance>,
+    pub static_appearance: Option<StaticWidgetAppearance>,
+}
+
+/// Local display-only projection; no values, server identifiers or raw fields.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ItemAppearance {
+    pub background: Option<String>,
+    pub value_color: Option<String>,
+    pub description: Option<String>,
+    pub host_name: Option<String>,
+    pub item_name: Option<String>,
+}
+
+pub(crate) fn item_appearance(
+    widget: &Value,
+    registry: &WidgetCapabilityRegistry,
+) -> Option<ItemAppearance> {
+    if widget.get("type").and_then(Value::as_str) != Some("item") {
+        return None;
+    }
+    let capability = registry.find("item")?;
+    let fields = widget.get("fields").and_then(Value::as_array)?;
+    if fields.len() > 512 {
+        return None;
+    }
+    let text = |name: &str, max: usize| {
+        let mut matches = fields
+            .iter()
+            .filter(|f| f.get("name").and_then(Value::as_str) == Some(name));
+        let field = matches.next()?;
+        if matches.next().is_some()
+            || number(field.get("type")) != Some(1)
+            || !capability.knows_field(name, WidgetFieldType::String)
+        {
+            return None;
+        }
+        field
+            .get("value")?
+            .as_str()
+            .filter(|s| {
+                !s.is_empty() && s.chars().count() <= max && !s.chars().any(char::is_control)
+            })
+            .map(str::to_owned)
+    };
+    let color = |name: &str| {
+        text(name, 6)
+            .filter(|s| s.len() == 6 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            .map(|s| s.to_ascii_uppercase())
+    };
+    Some(ItemAppearance {
+        background: color("bg_color"),
+        value_color: color("value_color"),
+        description: text("description", 255),
+        host_name: None,
+        item_name: None,
+    })
 }
 
 /// Restricted, non-secret presentation data. It is not a rendering or publish contract.
@@ -524,7 +585,16 @@ pub(crate) fn widget_editable(widget: &Value, registry: &WidgetCapabilityRegistr
             })
 }
 
+#[cfg(test)]
 pub(crate) fn page_view(page: &Value, registry: &WidgetCapabilityRegistry) -> DraftPage {
+    page_view_for_version(page, registry, None)
+}
+
+pub(super) fn page_view_for_version(
+    page: &Value,
+    registry: &WidgetCapabilityRegistry,
+    server_version: Option<&str>,
+) -> DraftPage {
     let widgets = page
         .get("widgets")
         .and_then(Value::as_array)
@@ -550,6 +620,9 @@ pub(crate) fn page_view(page: &Value, registry: &WidgetCapabilityRegistry) -> Dr
                 unbound_sources: 0,
                 blueprint_id: None,
                 graph_appearance: graph_appearance(widget),
+                item_appearance: item_appearance(widget, registry),
+                static_appearance: server_version
+                    .and_then(|version| static_widget::project(widget, version)),
             })
             .collect(),
     }
@@ -600,6 +673,44 @@ fn attach_graph_names_for_version(
         }
     }
     for (consumer_index, (raw, widget)) in widgets.iter().zip(&mut view.widgets).enumerate() {
+        if let Some(item) = widget.item_appearance.as_mut()
+            && let Some(fields) = raw.get("fields").and_then(Value::as_array)
+            && fields.len() <= 512
+        {
+            let mut candidates = fields.iter().filter(|f| {
+                f.get("name")
+                    .and_then(Value::as_str)
+                    .is_some_and(|name| name == "itemid" || name.starts_with("itemid."))
+            });
+            let override_present = fields.iter().any(|f| {
+                f.get("name").and_then(Value::as_str).is_some_and(|name| {
+                    name == "override_hostid" || name.starts_with("override_hostid.")
+                })
+            });
+            if let Some(field) = candidates.next()
+                && candidates.next().is_none()
+                && !override_present
+                && field.get("name").and_then(Value::as_str) == Some("itemid.0")
+                && number(field.get("type")) == Some(4)
+                && let Some(stored) = field
+                    .get("value")
+                    .and_then(Value::as_str)
+                    .filter(|id| *id != "0" && zdashstitch_zabbix::is_zabbix_id(id))
+                    .and_then(|id| metadata.items.get(id))
+            {
+                let safe = |name: &Option<String>| {
+                    name.as_ref()
+                        .filter(|s| {
+                            !s.trim().is_empty()
+                                && s.chars().count() <= 255
+                                && !s.chars().any(char::is_control)
+                        })
+                        .cloned()
+                };
+                item.host_name = safe(&stored.owner_name);
+                item.item_name = safe(&stored.display_name);
+            }
+        }
         let Some(appearance) = widget.graph_appearance.as_mut() else {
             continue;
         };
@@ -765,6 +876,17 @@ fn attach_graph_names_for_version(
             }
         }
     }
+    for widget in &mut view.widgets {
+        if widget.item_appearance.as_ref().is_some_and(|item| {
+            item.background.is_none()
+                && item.value_color.is_none()
+                && item.description.is_none()
+                && item.host_name.is_none()
+                && item.item_name.is_none()
+        }) {
+            widget.item_appearance = None;
+        }
+    }
 }
 
 /// Dashboard properties as in Zabbix (P1-01B §2a): default page period and
@@ -787,6 +909,17 @@ pub(crate) fn find_page<'a>(raw: &'a Value, dashboard_pageid: &str) -> Option<(u
         })
 }
 
+fn unique_page<'a>(pages: &'a [Value], id: &str) -> Option<&'a Value> {
+    if id == "0" || !zdashstitch_zabbix::is_zabbix_id(id) {
+        return None;
+    }
+    let mut matches = pages
+        .iter()
+        .filter(|raw| raw.get("dashboard_pageid").and_then(Value::as_str) == Some(id));
+    let page = matches.next()?;
+    matches.next().is_none().then_some(page)
+}
+
 /// Pages, widgets and geometry from Base. The service applies local
 /// structural operations after building this view.
 pub(crate) fn materialize(
@@ -799,31 +932,41 @@ pub(crate) fn materialize(
         .get("pages")
         .and_then(Value::as_array)
         .ok_or_else(|| WorkcopyError::new("snapshot_corrupt"))?;
+    let version = Some(file.source.server_version.as_str());
     let (mut pages, properties) = match (&file.kind, &file.source.page) {
         (DraftKind::Dashboard, _) => (
             all_pages
                 .iter()
-                .map(|page| page_view(page, registry))
+                .map(|page| page_view_for_version(page, registry, version))
                 .collect(),
             Some(dashboard_properties(raw)),
         ),
         (DraftKind::Page, Some(selector)) => {
             let (_, page) = find_page(raw, &selector.dashboard_pageid)
                 .ok_or_else(|| WorkcopyError::new("workcopy_corrupt"))?;
-            (vec![page_view(page, registry)], None)
+            (vec![page_view_for_version(page, registry, version)], None)
         }
         (DraftKind::Page, None) => return Err(WorkcopyError::new("workcopy_corrupt")),
     };
     for page in &mut pages {
-        if let Some(raw) = all_pages.iter().find(|raw| {
-            raw.get("dashboard_pageid").and_then(Value::as_str) == Some(page.id.as_str())
-        }) {
+        if let Some(raw) = unique_page(all_pages, &page.id) {
             attach_graph_names_for_version(
                 raw,
                 page,
                 &file.local_metadata,
                 Some(&file.source.server_version),
             );
+        }
+        for widget in &mut page.widgets {
+            if widget.item_appearance.as_ref().is_some_and(|item| {
+                item.background.is_none()
+                    && item.value_color.is_none()
+                    && item.description.is_none()
+                    && item.host_name.is_none()
+                    && item.item_name.is_none()
+            }) {
+                widget.item_appearance = None;
+            }
         }
     }
     Ok(DraftDetail {
@@ -835,10 +978,144 @@ pub(crate) fn materialize(
 
 #[cfg(test)]
 mod graph_preview_tests {
-    use super::{attach_graph_names, attach_graph_names_for_version, graph_appearance, page_view};
+    use super::{
+        attach_graph_names, attach_graph_names_for_version, graph_appearance, page_view,
+        unique_page,
+    };
     use crate::workcopy::formats::{ItemMetadataState, LocalMetadata};
     use serde_json::json;
     use zdashstitch_zabbix::WidgetCapabilityRegistry;
+
+    #[test]
+    fn preview_names_require_a_unique_page_identity() {
+        let pages = vec![
+            json!({"dashboard_pageid":"1"}),
+            json!({"dashboard_pageid":"2"}),
+        ];
+        assert!(unique_page(&pages, "1").is_some());
+        assert!(unique_page(&pages, "3").is_none());
+        let duplicates = vec![
+            json!({"dashboard_pageid":"1"}),
+            json!({"dashboard_pageid":"1"}),
+        ];
+        assert!(unique_page(&duplicates, "1").is_none());
+    }
+
+    #[test]
+    fn item_preview_uses_versioned_fields_and_only_unambiguous_local_names() {
+        use crate::workcopy::formats::StoredItemMetadata;
+        let mut page = json!({"widgets":[{"type":"item","fields":[
+            {"type":4,"name":"itemid.0","value":"123"},
+            {"type":1,"name":"bg_color","value":"aabbcc"},
+            {"type":1,"name":"description","value":"CPU"},
+            {"type":1,"name":"value_color","value":"bad;css"}
+        ]}]});
+        let metadata = LocalMetadata {
+            items_state: ItemMetadataState::Complete,
+            items: [(
+                "123".into(),
+                StoredItemMetadata {
+                    value_type: 3,
+                    units: "secret".into(),
+                    valuemapid: None,
+                    display_name: Some("Memory".into()),
+                    owner_name: Some("Node".into()),
+                },
+            )]
+            .into(),
+            value_maps: Default::default(),
+            missing_items: 0,
+        };
+        let mut result = page_view(&page, &WidgetCapabilityRegistry::v8_0());
+        attach_graph_names(&page, &mut result, &metadata);
+        let item = result.widgets[0]
+            .item_appearance
+            .as_ref()
+            .unwrap_or_else(|| panic!("item appearance"));
+        assert_eq!(item.background.as_deref(), Some("AABBCC"));
+        assert_eq!(item.description, None);
+        assert_eq!(item.value_color, None);
+        assert_eq!(item.host_name.as_deref(), Some("Node"));
+        assert_eq!(item.item_name.as_deref(), Some("Memory"));
+        assert!(!format!("{item:?}").contains("123"));
+        assert!(!format!("{item:?}").contains("secret"));
+        let mut partial = metadata.clone();
+        partial
+            .items
+            .get_mut("123")
+            .unwrap_or_else(|| panic!("fixture item"))
+            .owner_name = Some("   ".into());
+        let mut partial_view = page_view(&page, &WidgetCapabilityRegistry::v8_0());
+        attach_graph_names(&page, &mut partial_view, &partial);
+        let partial_item = partial_view.widgets[0]
+            .item_appearance
+            .as_ref()
+            .unwrap_or_else(|| panic!("partial item appearance"));
+        assert_eq!(partial_item.host_name, None);
+        assert_eq!(partial_item.item_name.as_deref(), Some("Memory"));
+        let mut invalid_page = page.clone();
+        invalid_page["widgets"][0]["fields"][0]["value"] = json!("0");
+        partial
+            .items
+            .insert("0".into(), metadata.items["123"].clone());
+        let mut invalid_view = page_view(&invalid_page, &WidgetCapabilityRegistry::v8_0());
+        attach_graph_names(&invalid_page, &mut invalid_view, &partial);
+        assert_eq!(
+            invalid_view.widgets[0]
+                .item_appearance
+                .as_ref()
+                .unwrap_or_else(|| panic!("item appearance for invalid ID"))
+                .item_name,
+            None
+        );
+        let mut reference_page = page.clone();
+        reference_page["widgets"][0]["fields"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("fixture widget fields"))
+            .push(json!({"type":1,"name":"itemid._reference","value":"ABCDE._itemid"}));
+        let mut reference_view = page_view(&reference_page, &WidgetCapabilityRegistry::v8_0());
+        attach_graph_names(&reference_page, &mut reference_view, &metadata);
+        assert_eq!(
+            reference_view.widgets[0]
+                .item_appearance
+                .as_ref()
+                .unwrap_or_else(|| panic!("item appearance for reference"))
+                .item_name,
+            None
+        );
+        let mut old = page_view(&page, &WidgetCapabilityRegistry::v7_4());
+        attach_graph_names(&page, &mut old, &metadata);
+        assert_eq!(
+            old.widgets[0]
+                .item_appearance
+                .as_ref()
+                .unwrap_or_else(|| panic!("7.4 item appearance"))
+                .description
+                .as_deref(),
+            Some("CPU")
+        );
+        page["widgets"][0]["fields"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("fixture widget fields"))
+            .push(json!({"type":3,"name":"override_hostid.0","value":"456"}));
+        let mut overridden = page_view(&page, &WidgetCapabilityRegistry::v8_0());
+        attach_graph_names(&page, &mut overridden, &metadata);
+        assert_eq!(
+            overridden.widgets[0]
+                .item_appearance
+                .as_ref()
+                .unwrap_or_else(|| panic!("item appearance with override"))
+                .host_name,
+            None
+        );
+        page["widgets"][0]["fields"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("fixture widget fields"))
+            .push(json!({"type":1,"name":"bg_color","value":"000000"}));
+        let mut ambiguous = page_view(&page, &WidgetCapabilityRegistry::v8_0());
+        attach_graph_names(&page, &mut ambiguous, &metadata);
+        assert!(ambiguous.widgets[0].item_appearance.is_none());
+    }
 
     #[test]
     fn graph_appearance_accepts_only_safe_display_fields() {

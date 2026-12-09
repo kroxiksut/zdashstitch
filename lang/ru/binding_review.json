@@ -1,0 +1,19 @@
+{
+  "binding_review.targets": { "message": "Целевые узлы сети", "placeholders": {} },
+  "binding_review.host": { "message": "Узел сети", "placeholders": {} },
+  "binding_review.metric": { "message": "Элемент данных", "placeholders": {} },
+  "binding_review.lld": { "message": "Обнаруженный элемент данных (LLD)", "placeholders": {} },
+  "binding_review.mask": { "message": "Маска", "placeholders": {} },
+  "binding_review.check": { "message": "Проверить привязки для выбранных узлов", "placeholders": {} },
+  "binding_review.reopen": { "message": "Перепроверить сохранённые привязки", "placeholders": {} },
+  "binding_review.clear_selections": { "message": "Сбросить новый выбор", "placeholders": {} },
+  "binding_review.review_again": { "message": "Проверить эту привязку заново", "placeholders": {} },
+  "binding_review.confirm_ready": { "message": "Подтвердить готовые привязки ({count})", "placeholders": { "count": "number" } },
+  "binding_review.saved": { "message": "Подтверждено", "placeholders": {} },
+  "binding_review.unchecked": { "message": "Ожидает проверки", "placeholders": {} },
+  "binding_review.ready": { "message": "Готово к подтверждению", "placeholders": {} },
+  "binding_review.empty_mask": { "message": "Видимых совпадений нет. Проверьте эту маску отдельно.", "placeholders": {} },
+  "binding_review.choice_required": { "message": "Найдено несколько элементов данных. Выберите элемент для этого поля.", "placeholders": {} },
+  "binding_review.host_id": { "message": "ID узла сети {id}", "placeholders": { "id": "text" } },
+  "binding_review.revision_changed": { "message": "Черновик изменился. Откройте актуальную версию и проверьте привязку заново.", "placeholders": {} }
+}

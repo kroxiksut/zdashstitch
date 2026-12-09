@@ -6,9 +6,8 @@ use serde::{Deserialize, Serialize};
 use zdashstitch_zabbix::ReadOnlyGateway;
 
 use crate::clone_mapping::{
-    ClonePatternDecision, ClonePatternPreview, ClonePatternRequirement, SourceHostDecision,
-    TargetSlot, VisiblePatternMatch, preview_clone_pattern, preview_clone_pattern_8_0,
-    snapshot_pattern_fields,
+    ClonePatternDecision, ClonePatternPreview, ClonePatternRequirement, TargetSlot,
+    VisiblePatternMatch, preview_clone_pattern, preview_clone_pattern_8_0, snapshot_pattern_fields,
 };
 use crate::resolver::FieldAddress;
 use crate::workcopy::WorkcopyError;
@@ -61,10 +60,7 @@ fn selected_slots(setup: &SetupMappings) -> Vec<TargetSlot> {
     setup
         .mappings
         .iter()
-        .flat_map(|mapping| match &mapping.decision {
-            SourceHostDecision::TargetSlots(slots) => slots.as_slice(),
-            SourceHostDecision::KeepSource => &[],
-        })
+        .flat_map(|mapping| mapping.selected_slots())
         .cloned()
         .collect()
 }

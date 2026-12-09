@@ -88,6 +88,18 @@ project_v3['title']='ZDashstitch typed portable project v3'
 project_v3['properties']['format']['const']='zdashstitch.project/v3'
 project_v3['properties']['root']['oneOf'][0]=dash_v3
 project_v3['allOf'][0]['then']['properties']['root']=dash_v3
+page_v4=copy.deepcopy(page_v2)
+page_v4['properties']['display_period']={'type':'integer','enum':[0,10,30,60,120,600,1800,3600]}
+dash_v4=copy.deepcopy(dash_v3)
+dash_v4['required'].remove('rotation')
+dash_v4['properties']['pages']['items']=page_v4
+project_v4=copy.deepcopy(project_v3)
+project_v4['$id']='https://zdashstitch.example/schemas/project-v4.schema.json'
+project_v4['title']='ZDashstitch typed portable project v4'
+project_v4['properties']['format']['const']='zdashstitch.project/v4'
+project_v4['properties']['root']['oneOf']=[dash_v4,page_v4]
+project_v4['allOf'][0]['then']['properties']['root']=dash_v4
+project_v4['allOf'][1]['then']['properties']['root']=page_v4
 selector={'oneOf':[
  {'type':'object','required':['kind','value'],'properties':{'kind':{'const':'key'},'value':{'type':'string','minLength':1,'maxLength':512}},'additionalProperties':False},
  {'type':'object','required':['kind','value'],'properties':{'kind':{'const':'alias'},'value':slug},'additionalProperties':False}
@@ -163,6 +175,6 @@ deployment_v2['properties'].update({'root_id':slug,'source_revision':{'type':'in
     'adapter_id':{'type':'string','pattern':'^[a-z][a-z0-9._-]{1,63}$'},
  'dashboard_name':{'type':'string','minLength':1,'maxLength':255}})
 
-for filename,obj in [('project-v1.schema.json',project),('project-v2.schema.json',project_v2),('project-v3.schema.json',project_v3),('metrics-v1.schema.json',metric_schema),('metrics-v2.schema.json',metric_schema_v2),('local-bindings-v1.schema.json',local),('deployment-state-v1.schema.json',deployment),('deployment-state-v2.schema.json',deployment_v2),*reusable_schemas(root)]:
+for filename,obj in [('project-v1.schema.json',project),('project-v2.schema.json',project_v2),('project-v3.schema.json',project_v3),('project-v4.schema.json',project_v4),('metrics-v1.schema.json',metric_schema),('metrics-v2.schema.json',metric_schema_v2),('local-bindings-v1.schema.json',local),('deployment-state-v1.schema.json',deployment),('deployment-state-v2.schema.json',deployment_v2),*reusable_schemas(root)]:
  (root/'schemas'/filename).write_bytes((json.dumps(obj,ensure_ascii=False,indent=2)+'\n').encode('utf-8'))
  print(filename)

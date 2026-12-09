@@ -20,6 +20,10 @@
   "template_import.missing_parent": {"message":"В экспорте отсутствует родительский шаблон.","placeholders":{}},
   "template_import.unresolved_macros": {"message":"Для некоторых макросов нужны дополнительные данные.","placeholders":{}},
   "template_import.rejected": {"message":"Файл отклонён ({code}).","placeholders":{"code":"text"}},
+  "template_import.invalid_value_type": {"message":"В файле указан неподдерживаемый или неверный тип данных элемента. Проверьте экспорт шаблона и его версию Zabbix.","placeholders":{}},
+  "template_import.invalid_version": {"message":"Версия экспорта шаблона не поддерживается. Используйте экспорт из Zabbix 7.4 или 8.0.","placeholders":{}},
+  "template_import.no_templates": {"message":"В файле нет шаблонов. Экспортируйте хотя бы один шаблон из Zabbix.","placeholders":{}},
+  "template_import.too_large": {"message":"Размер файла превышает допустимый для импорта.","placeholders":{}},
   "template_import.position": {"message":"Строка {line}, столбец {column}.","placeholders":{"line":"number","column":"number"}},
   "template_import.version": {"message":"Версия каталога {version} · экспорт Zabbix {export_version}","placeholders":{"version":"number","export_version":"text"}}
 }

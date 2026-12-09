@@ -8,8 +8,8 @@ type Widget = NewOfflinePage['widgets'][number];
 type SupportedWidget = Exclude<Widget, { kind: 'preserved' }>;
 export type ClipboardCode = 'empty' | 'opaque' | 'reference' | 'catalog' | 'role' | 'metric' | 'geometry' | 'limit' | 'source_changed' | 'cross_page_cut' | 'ids';
 export interface ClipboardIssue { code: ClipboardCode; value?: string }
-export interface ClipboardContext { sourceId: string; page: NewOfflinePage; metrics: Record<string, CatalogMetric[]> }
-export interface ClipboardContent { sourceId: string; cut: boolean; widgets: SupportedWidget[]; roles: Record<string, PageRole>; catalogs: NewOfflinePage['catalogs']; evidence: Record<string, CatalogMetric> }
+export interface ClipboardContext { sourceId: string; page: NewOfflinePage; metrics: Record<string, CatalogMetric[]>; embeddedCatalogs?: readonly string[] }
+export interface ClipboardContent { sourceId: string; cut: boolean; widgets: SupportedWidget[]; roles: Record<string, PageRole>; catalogs: NewOfflinePage['catalogs']; evidence: Record<string, CatalogMetric>; embeddedCatalogs?: string[] }
 const refs = (widget: SupportedWidget) => widget.kind === 'graph' ? widget.metrics : [{ ...widget.metric, hosts: widget.hosts }];
 const extra = (value: object, keys: readonly string[]) => Object.keys(value).some((key) => !keys.includes(key));
 function unsupportedFields(widget: SupportedWidget): boolean {
@@ -31,18 +31,19 @@ export class PageClipboard {
     if (widgets.some((widget) => widget.kind === 'preserved')) return [{ code: 'opaque' }];
     const supported = widgets as SupportedWidget[];
     if (supported.some(unsupportedFields)) return [{ code: 'reference' }];
-    const roles: Record<string, PageRole> = {}; const catalogs: NewOfflinePage['catalogs'] = []; const evidence: Record<string, CatalogMetric> = {};
+    const roles: Record<string, PageRole> = {}; const catalogs: NewOfflinePage['catalogs'] = []; const evidence: Record<string, CatalogMetric> = {}; const embeddedCatalogs: string[] = [];
     for (const widget of supported) for (const metric of refs(widget)) {
       const role = context.page.roles[metric.hosts.role]; if (!role) return [{ code: 'role', value: metric.hosts.role }];
       roles[metric.hosts.role] = role;
       const pin = context.page.catalogs.find((pin) => pin.catalog_id === metric.catalog_id);
-      if (!pin) return [{ code: 'catalog', value: metric.catalog_id }];
-      if (!catalogs.some((item) => item.catalog_id === pin.catalog_id)) catalogs.push(pin);
+      if (!pin && !context.embeddedCatalogs?.includes(metric.catalog_id)) return [{ code: 'catalog', value: metric.catalog_id }];
+      if (pin && !catalogs.some((item) => item.catalog_id === pin.catalog_id)) catalogs.push(pin);
+      if (!pin && !embeddedCatalogs.includes(metric.catalog_id)) embeddedCatalogs.push(metric.catalog_id);
       const source = context.metrics[metric.catalog_id]?.find((item) => item.id === metric.metric_id);
       if (!source) return [{ code: 'metric', value: metric.metric_id }];
       evidence[`${metric.catalog_id}/${metric.metric_id}`] = source;
     }
-    this.content = structuredClone({ sourceId: context.sourceId, cut, widgets: supported, roles, catalogs, evidence });
+    this.content = structuredClone({ sourceId: context.sourceId, cut, widgets: supported, roles, catalogs, evidence, ...(embeddedCatalogs.length ? { embeddedCatalogs } : {}) });
     return [];
   }
   consumeCut(): void { if (this.content?.cut) this.content = null; }
@@ -59,6 +60,7 @@ export function inspectPaste(content: ClipboardContent | null, target: Clipboard
   const removeIds = content.cut ? content.widgets.map((widget) => widget.widget_id ?? '') : [];
   if (content.cut && content.widgets.some((source) => canonicalEditorState(target.page.widgets.find((widget) => widget.widget_id === source.widget_id)) !== canonicalEditorState(source))) return failed([{ code: 'source_changed' }]);
   const issues: ClipboardIssue[] = [];
+  for (const id of content.embeddedCatalogs ?? []) if (content.sourceId !== target.sourceId || !target.embeddedCatalogs?.includes(id)) issues.push({ code: 'catalog', value: id });
   for (const pin of content.catalogs) if (!target.page.catalogs.some((item) => item.catalog_id === pin.catalog_id && item.version === pin.version)) issues.push({ code: 'catalog', value: pin.catalog_id });
   for (const [id, role] of Object.entries(content.roles)) if (!sameRole(target.page.roles[id], role)) issues.push({ code: 'role', value: id });
   for (const widget of content.widgets) for (const metric of refs(widget)) {

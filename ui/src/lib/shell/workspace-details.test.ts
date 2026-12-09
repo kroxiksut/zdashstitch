@@ -7,7 +7,9 @@ import DraftDetails from './DraftDetails.svelte';
 import DraftsScreen from './DraftsScreen.svelte';
 import DraftWorkspace from './DraftWorkspace.svelte';
 import OverviewSection from './OverviewSection.svelte';
+import WidgetSources from './WidgetSources.svelte';
 import StartScreen from './StartScreen.svelte';
+import SaveCopyPublication from '../publication/SaveCopyPublication.svelte';
 import { duplicateNames, searchDrafts, selectedDraft, withConnectionNames, type DraftDetail, type DraftSummary } from './drafts';
 import {
   createdDashboardLines,
@@ -218,11 +220,12 @@ describe('details column (mockup 02-01)', () => {
 describe('«Drafts» screen (mockup 02-01)', () => {
   const list = { status: 'ready' as const, drafts: [imported, assembled, pageCopy, dashboardCopy] };
 
-  it('shows search, the unavailable «Create» action and the sort hint', () => {
+  it('shows search, creation links and the sort hint', () => {
     const { body } = render(DraftsScreen, { props: { i18n: ru, drafts: list } });
     expect(body).toContain(['aria-label', '"Поиск по имени"'].join('='));
     expect(body).toContain('type="search"');
-    expect(html(body)).toMatch(/<button[^>]*disabled[^>]*>\s*<span class="icon" aria-hidden="true"><svg[^>]*>(?:(?!<\/button>)[^])*<\/svg><\/span>\s*<span>Создать<\/span>/);
+    expect(body).toContain('data-search-target="offline-builder-title"');
+    expect(body).toContain('data-search-target="offline-dashboard-title"');
     expect(body).toContain('Сортировка — по времени изменения');
     expect(body).toContain('Появится позже');
   });
@@ -295,6 +298,54 @@ describe('«Recent», «Overview» and «Structure»', () => {
     expect(body).toContain('Не все источники удалось связать с узлами');
   });
 
+  it('previews an item from a server copy without a fabricated reading or source', () => {
+    const copied: DraftDetail = { ...page, pages: [{ ...page.pages[0], widgets: [{ id: 'item', name: 'Memory', type: 'item', x: 0, y: 0, width: 12, height: 5, editable: false }] }] };
+    const body = render(OverviewSection, { props: { i18n: ru, draft: copied } }).body;
+    expect(body).toContain('item-value-placeholder');
+    expect(body).toContain('Memory');
+    expect(body).toContain('—');
+    expect(body).not.toContain('example-host');
+  });
+
+  it('shows saved graph rows in the source details even when the legend is disabled', () => {
+    const widget = {
+      ...page.pages[0].widgets[0],
+      sources_partial: true,
+      graph_appearance: {
+        colors: [], legend: false, left_axis: null, right_axis: null, time_axis: null,
+        datasets: [{
+          label: 'Load', colors: [], host_patterns: [], item_patterns: [], draw_type: null, unresolved_items: 1,
+          sources: [
+            { host_name: 'Saved host B', item_name: 'Saved metric B', units: '%' },
+            { host_name: 'Saved host A', item_name: null, units: '' }
+          ]
+        }]
+      }
+    };
+    const reopened = { ...page, pages: [{ ...page.pages[0], widgets: [widget] }] };
+    const body = html(render(OverviewSection, { props: { i18n: ru, draft: reopened } }).body);
+    expect(body).toContain(ru.t('draft.preview.widget_sources'));
+    expect(body).not.toContain('graph-datasets');
+    expect(body.indexOf('Saved host B')).toBeLessThan(body.indexOf('Saved host A'));
+    expect(body).toContain(ru.t('server.preview.source_item_unknown'));
+    expect(body).toContain(ru.t('server.preview.sources_partial'));
+    expect(body).toContain(ru.t('draft.preview.graph_unresolved', { count: 1 }));
+
+    const priorSnapshot = { ...widget, graph_appearance: undefined, sources_partial: undefined, host_name: undefined };
+    const fallback = html(render(WidgetSources, { props: { i18n: ru, widget: priorSnapshot } }).body);
+    expect(fallback).toContain(ru.t('server.preview.sources_unavailable'));
+    expect(fallback).not.toContain('Saved host');
+  });
+
+  it('offers the source connection as the next step for publishing a disconnected 8.0.0 copy', () => {
+    const draft: DraftDetail = { ...dashboardCopy, source: { ...dashboardCopy.source!, server_version: '8.0.0' }, pages: page.pages };
+    const body = html(render(DraftWorkspace, { props: { i18n: ru, localId: draft.local_id, section: 'publication',
+      result: { status: 'ready', draft } } }).body);
+    expect(body).toContain(ru.t('publication.blocker.copy_connection'));
+    expect(body).toContain('href="/connections"');
+    expect(body).toMatch(disabledButton(ru.t('publication.action.confirm_dialog')));
+  });
+
   it('renders source, target, composition and next steps of a page copy', () => {
     const { body } = render(DraftWorkspace, {
       props: { i18n: ru, localId: page.local_id, section: 'overview', result: { status: 'ready', draft: page } }
@@ -348,6 +399,25 @@ describe('«Recent», «Overview» and «Structure»', () => {
     expect(body).not.toContain('overview-append-actions');
     expect(html(render(DraftWorkspace, { props: { ...props, demo: true } }).body))
       .toMatch(disabledButton('Добавить страницу в панель'));
+  });
+
+  it('offers renaming and a checked path to editing an opened server copy', () => {
+    const draft: DraftDetail = { ...page, ...dashboardCopy, pages: page.pages, kind: 'dashboard' };
+    const body = render(DraftWorkspace, { props: {
+      i18n: ru, localId: draft.local_id, section: 'overview', result: { status: 'ready', draft },
+      onrename: async () => ({ status: 'ready' as const, draft }), onportablecreated: () => {}
+    } }).body;
+    expect(body).toContain(ru.t('drafts.rename.title'));
+    expect(body).toContain('Подготовить копию к редактированию');
+    expect(body).toContain('Проверить возможность редактирования');
+    expect(body).toContain('Панель на сервере не изменится');
+  });
+
+  it('prefills a new publication name from the local draft name', () => {
+    const body = render(SaveCopyPublication, { props: {
+      i18n: ru, localId: 'draft-id', sourceName: 'Моя копия', writable: true, connected: true
+    } }).body;
+    expect(body).toContain('value="Моя копия"');
   });
 
   it('has no target step for a dashboard', () => {

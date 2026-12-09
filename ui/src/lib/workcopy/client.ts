@@ -19,7 +19,7 @@ import type {
   DraftsClient,
   DraftSummary
 } from '../shell/drafts';
-import type { GraphAppearance } from '../shell/drafts';
+import type { DraftWidget, GraphAppearance } from '../shell/drafts';
 import { parseTimestamp } from '../timestamp';
 
 // ---------------------------------------------------------------- wire types
@@ -85,6 +85,8 @@ interface WireDetail extends WireSummary {
       readonly unbound_sources?: number;
       readonly blueprint_id?: string;
       readonly graph_appearance?: GraphAppearance;
+      readonly item_appearance?: DraftWidget['item_appearance'];
+      readonly static_appearance?: DraftWidget['static_appearance'];
     }>;
   }>;
   readonly properties: { readonly display_period: number; readonly auto_start: boolean } | null;
@@ -167,6 +169,7 @@ export interface PreviewWidget {
   readonly editable: boolean;
   readonly sources?: ReadonlyArray<{ readonly host_name: string | null; readonly item_name: string | null }>;
   readonly sources_partial?: boolean;
+  readonly static_appearance?: DraftWidget['static_appearance'];
 }
 
 export interface PreviewPage {

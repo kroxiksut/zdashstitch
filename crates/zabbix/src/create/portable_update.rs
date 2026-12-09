@@ -21,9 +21,15 @@ use crate::{
 use std::sync::atomic::{AtomicBool, Ordering};
 
 mod composition;
+mod linked_period;
+mod mixed_repeated_title;
 pub(super) mod reference_page;
+mod repeated_growth;
+mod shared_growth;
+mod shared_mixed;
 
 pub const MAX_PORTABLE_APPEND_WIDGETS: usize = 256;
+pub(super) const REPEATED_GROWTH_CONTRACT: &str = "expand_portable_graph_and_repeated_items_8_0_0";
 const APPEND_GRAPH_AND_ITEM_CONTRACT: &str = "append_portable_graph_and_item_8_0_0";
 const APPEND_GRAPH_AND_ITEM_PAGE_CONTRACT: &str = "append_portable_graph_and_item_page_8_0_0";
 const APPEND_PATTERN_PAIR_CONTRACT: &str = "append_portable_pattern_graph_and_item_8_0_0";
@@ -134,6 +140,7 @@ pub enum PortableUpdateReadback {
     UpdatedPatternItemName,
     UpdatedPatternExpression,
     UpdatedGraphAndItemsCompositionReferences,
+    UpdatedLinkedPeriod,
     UpdatedIndependentRolePairs {
         page: usize,
     },
@@ -189,6 +196,11 @@ pub enum PortableUpdateReadback {
         pages: Vec<NewGraphIds>,
     },
     ExpandedMixedHosts,
+    ExpandedRepeatedRole,
+    ExpandedSharedGraphs,
+    ExpandedSharedMixed {
+        additions: Vec<Vec<[u32; 4]>>,
+    },
     AppendedLinkedMixedPage {
         page_count: usize,
     },
@@ -198,6 +210,18 @@ pub enum PortableUpdateReadback {
 }
 
 impl PortableUpdateReadback {
+    /// Full mixed Graph and repeated-card observation, including IDs and access.
+    /// Only the proven unordered widget and field arrays are canonicalized.
+    pub fn mixed_title_fingerprint(snapshot: &VersionedDashboardSnapshot) -> Option<String> {
+        mixed_repeated_title::observation_fingerprint(snapshot)
+    }
+
+    pub fn repeated_growth_baseline_fingerprint(
+        snapshot: &VersionedDashboardSnapshot,
+    ) -> Option<String> {
+        repeated_growth::baseline_fingerprint(snapshot)
+    }
+
     pub const fn is_blueprint(&self) -> bool {
         matches!(
             self,
@@ -220,6 +244,10 @@ impl PortableUpdateReadback {
         };
         if actual == expected {
             return true;
+        }
+        if *self == Self::Exact {
+            return mixed_repeated_title::observation_fingerprint(snapshot).as_deref()
+                == Some(expected);
         }
         if !matches!(
             self,
@@ -252,6 +280,18 @@ impl PortableUpdateReadback {
         }
         if *self == Self::Exact {
             return Some(snapshot.fingerprint().to_owned());
+        }
+        if *self == Self::UpdatedLinkedPeriod {
+            return super::linked_period_observation(snapshot, None);
+        }
+        if *self == Self::ExpandedRepeatedRole {
+            return repeated_growth::observation_fingerprint(snapshot);
+        }
+        if *self == Self::ExpandedSharedGraphs {
+            return shared_growth::fingerprint(snapshot);
+        }
+        if let Self::ExpandedSharedMixed { additions } = self {
+            return shared_mixed::fingerprint(snapshot, additions);
         }
         let raw = snapshot.raw_api_document();
         if matches!(
@@ -451,6 +491,9 @@ impl PortableUpdateReadback {
             | Self::UpdatedIndependentRolePairs { .. }
             | Self::ExpandedIndependentRole { .. }
             | Self::ExpandedMixedHosts
+            | Self::ExpandedRepeatedRole
+            | Self::ExpandedSharedGraphs
+            | Self::ExpandedSharedMixed { .. }
             | Self::AppendedLinkedMixedItem { .. }
             | Self::AppendedBlueprint
             | Self::AppendedBlueprintAt { .. } => {
@@ -508,7 +551,7 @@ impl PortableUpdateReadback {
                 page.as_object_mut()?.remove("dashboard_pageid")?;
                 (page, 0, 2)
             }
-            Self::LinkedComposition { .. } => return None,
+            Self::LinkedComposition { .. } | Self::UpdatedLinkedPeriod => return None,
         };
         let widgets = page["widgets"].as_array_mut()?;
         if widgets.len() != first_widget.checked_add(count)? {
@@ -561,6 +604,12 @@ struct ScopedAccessUpdate {
 }
 
 pub enum PortableUpdateDifference {
+    UnchangedWidget {
+        page: String,
+        name: String,
+        x: u32,
+        y: u32,
+    },
     AddPage {
         name: String,
         number: usize,
@@ -1396,7 +1445,10 @@ fn expanded_mixed_hosts_normalizes_only_the_new_widget_id_and_field_order() {
     }
 }
 
-fn rect(widget: &Value) -> Option<[u32; 4]> {
+pub(super) const GRID_WIDTH: u32 = 72;
+pub(super) const GRID_HEIGHT: u32 = 64;
+
+pub(super) fn rect(widget: &Value) -> Option<[u32; 4]> {
     let unsigned = |key| text(widget.get(key))?.parse::<u32>().ok();
     let (x, y, width, height) = (
         unsigned("x")?,
@@ -1405,7 +1457,8 @@ fn rect(widget: &Value) -> Option<[u32; 4]> {
         unsigned("height")?,
     );
     let (right, bottom) = (x.checked_add(width)?, y.checked_add(height)?);
-    (width > 0 && height > 0 && right <= 72 && bottom <= 64).then_some([x, y, right, bottom])
+    (width > 0 && height > 0 && right <= GRID_WIDTH && bottom <= GRID_HEIGHT)
+        .then_some([x, y, right, bottom])
 }
 
 const GEOMETRY: [&str; 4] = ["x", "y", "width", "height"];
@@ -1467,14 +1520,20 @@ fn field_differences(
 }
 
 pub(super) fn has_room(widgets: &[Value], added: &Value) -> Option<bool> {
-    let [left, top, right, bottom] = rect(added)?;
+    let added = rect(added)?;
     for widget in widgets {
-        let [x, y, r, b] = rect(widget)?;
-        if left < r && x < right && top < b && y < bottom {
+        if rectangles_overlap(added, rect(widget)?) {
             return Some(false);
         }
     }
     Some(true)
+}
+
+pub(super) fn rectangles_overlap(
+    [left, top, right, bottom]: [u32; 4],
+    [other_left, other_top, other_right, other_bottom]: [u32; 4],
+) -> bool {
+    left < other_right && other_left < right && top < other_bottom && other_top < bottom
 }
 
 fn page_position(pages: &[Value], pageid: &str) -> Option<usize> {
@@ -2000,9 +2059,13 @@ fn differences(
     use PortableUpdateDifference::*;
     match *readback {
         PortableUpdateReadback::AppendedBlueprint
-        | PortableUpdateReadback::AppendedBlueprintAt { .. } => None,
+        | PortableUpdateReadback::AppendedBlueprintAt { .. }
+        | PortableUpdateReadback::UpdatedLinkedPeriod => None,
         PortableUpdateReadback::LinkedComposition { .. }
         | PortableUpdateReadback::ExpandedMixedHosts
+        | PortableUpdateReadback::ExpandedRepeatedRole
+        | PortableUpdateReadback::ExpandedSharedGraphs
+        | PortableUpdateReadback::ExpandedSharedMixed { .. }
         | PortableUpdateReadback::UpdatedIndependentRolePairs { .. }
         | PortableUpdateReadback::ExpandedIndependentRole { .. }
         | PortableUpdateReadback::UpdatedLldItem
@@ -2408,6 +2471,16 @@ impl ReadWriteGateway {
                 .verify_eight_zero_access_update(target, selection)
                 .await;
         }
+        if !matches!(&change, PortableGraphChange::AppendPage { .. })
+            && graphs
+                .iter()
+                .any(|graph| graph_8_0::has_nondefault_page_period(&graph.create_params))
+        {
+            return Err(
+                CreateRejection::new(CreateRejectionCode::ContractUnverified)
+                    .with("contract", graph_8_0::PAGE_PERIOD_CONTRACT),
+            );
+        }
         if !graph_8_0::exact_version(target.server_version())
             || !(1..=MAX_PORTABLE_APPEND_WIDGETS).contains(&graphs.len())
             || !self
@@ -2456,6 +2529,7 @@ impl ReadWriteGateway {
                 .len();
             let proof = graph.scoped_graph.as_ref().ok_or_else(unverified)?;
             if proof.nondefault_rotation
+                || proof.is_repeated_item_create()
                 || proof.is_reference_append() != (mixed_contract == Some(reference_page::CONTRACT))
             {
                 return Err(unverified());
@@ -2752,6 +2826,13 @@ impl ReadWriteGateway {
         }
         if let Some(previous) = &update.previous_mixed_sources
             && !previous.recheck(self).await
+        {
+            return FailedBeforeSend;
+        }
+        if update.readback == PortableUpdateReadback::UpdatedLinkedPeriod
+            && !self
+                .portable_target_is_editable(target.dashboard_id())
+                .await
         {
             return FailedBeforeSend;
         }

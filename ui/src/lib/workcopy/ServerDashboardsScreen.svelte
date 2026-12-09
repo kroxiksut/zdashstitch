@@ -88,6 +88,10 @@
   });
 
   $effect(() => {
+    if (tab !== 'server-tab-dashboards') untrack(() => store.clearSelection());
+  });
+
+  $effect(() => {
     const pages = preview?.pages ?? [];
     if (!pages.some((page) => page.dashboard_pageid === takePage)) takePage = pages[0]?.dashboard_pageid ?? '';
   });
@@ -171,6 +175,7 @@
               placeholder={i18n.t('server.search.placeholder')}
               aria-invalid={searchError ? 'true' : undefined}
               aria-describedby={searchError ? 'server-search-error' : undefined}
+              oninput={() => store.clearSelection()}
               bind:value={store.searchInput}
             />
           </div>

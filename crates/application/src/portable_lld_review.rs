@@ -1,8 +1,17 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Read-only target review. The result never grants publication authority.
 mod graph_8_0;
+pub(crate) use graph_8_0::layout::place as place_portable_layouts;
 mod sources;
-pub(crate) use graph_8_0::{check_portable_item_create, place_append_widgets};
+#[cfg(test)]
+pub(crate) use graph_8_0::repeated_item_tests::mixed_draft;
+pub(crate) use graph_8_0::{
+    check_portable_item_create, copied_graph_item_and_clocks,
+    copied_graph_pair_and_items_three_pages, copied_graph_pair_and_items_two_pages,
+    copied_graph_pair_with_items, copied_widget_blocker, linked_period_fields,
+    place_append_widgets, portable_graph_and_repeated_item_count, portable_repeated_item_count,
+    repeated_growth_role, shared_mixed_shape,
+};
 
 use crate::workcopy::store::{LocalStore, read_bounded, write_atomic};
 use crate::workcopy::{WorkcopyError, WorkcopyService};
@@ -16,7 +25,8 @@ use zdashstitch_core::formats::{
     TypedPortableBundle, ValueType, Widget, ZabbixWidgetFieldValue,
 };
 use zdashstitch_zabbix::{
-    HostDetails, ItemFlags, ReadOnlyGateway, WidgetCapabilityRegistry, WidgetFieldType,
+    ConfirmedGraphLldRow, HostDetails, ItemFlags, ReadOnlyGateway, WidgetCapabilityRegistry,
+    WidgetFieldType,
 };
 
 use self::sources::{LldSource, widget_sources};
@@ -99,13 +109,17 @@ fn save_binding(store: &LocalStore, binding: StoredBinding) -> Result<(), Workco
         .lock()
         .map_err(|_| WorkcopyError::new("storage_write_failed"))?;
     let mut file = read_bindings(store)?;
-    file.bindings.retain(|old| {
-        !(old.local_id == binding.local_id
-            && old.server == binding.server
-            && old.page_index == binding.page_index
-            && old.widget_index == binding.widget_index
-            && old.field_index == binding.field_index)
-    });
+    // A review can complete after a newer revision has already been
+    // confirmed or reopened. Keep the newer confirmation in that case.
+    if file
+        .bindings
+        .iter()
+        .any(|old| same_binding_address(old, &binding) && old.revision > binding.revision)
+    {
+        return Err(WorkcopyError::new("workcopy_revision_conflict"));
+    }
+    file.bindings
+        .retain(|old| !same_binding_address(old, &binding));
     if file.bindings.len() >= MAX_BINDINGS {
         return Err(WorkcopyError::new("storage_limit_reached"));
     }
@@ -121,6 +135,14 @@ fn save_binding(store: &LocalStore, binding: StoredBinding) -> Result<(), Workco
     write_atomic(&dir, FILE, &raw)
 }
 
+fn same_binding_address(left: &StoredBinding, right: &StoredBinding) -> bool {
+    left.local_id == right.local_id
+        && left.server == right.server
+        && left.page_index == right.page_index
+        && left.widget_index == right.widget_index
+        && left.field_index == right.field_index
+}
+
 fn transfer_binding(
     store: &LocalStore,
     old: &StoredBinding,
@@ -134,14 +156,7 @@ fn transfer_binding(
         .bindings
         .iter()
         .enumerate()
-        .filter_map(|(i, binding)| {
-            (binding.local_id == old.local_id
-                && binding.server == old.server
-                && binding.page_index == old.page_index
-                && binding.widget_index == old.widget_index
-                && binding.field_index == old.field_index)
-                .then_some(i)
-        })
+        .filter_map(|(i, binding)| same_binding_address(binding, old).then_some(i))
         .collect();
     if positions.len() != 1 || file.bindings[positions[0]] != *old {
         return Err(WorkcopyError::new("portable_lld_review_changed"));
@@ -206,6 +221,8 @@ pub struct PortableLldReview {
     require_saved_fingerprint: bool,
     #[serde(skip)]
     transferable_fingerprint: String,
+    #[serde(skip)]
+    provenance: BTreeMap<String, Option<String>>,
 }
 
 impl PortableLldReview {
@@ -257,6 +274,8 @@ pub struct VerifiedPortableLldEvidence {
     draft_fingerprint: String,
     selections: Vec<VerifiedSelection>,
     patterns: Vec<crate::portable_pattern_review::SavedPattern>,
+    dynamic_group: Option<Vec<zdashstitch_zabbix::ConfirmedPatternDataset>>,
+    linked_period_lld_rows: Vec<ConfirmedGraphLldRow>,
     selected_single_host_patterns: BTreeSet<(usize, usize, usize)>,
     scope: Option<PortableGraphSelection>,
 }
@@ -303,6 +322,14 @@ struct VerifiedSelection {
 }
 
 impl VerifiedPortableLldEvidence {
+    pub(crate) fn dynamic_group(&self) -> Option<&[zdashstitch_zabbix::ConfirmedPatternDataset]> {
+        self.dynamic_group.as_deref()
+    }
+
+    pub(crate) fn linked_period_lld_rows(&self) -> &[ConfirmedGraphLldRow] {
+        &self.linked_period_lld_rows
+    }
+
     pub(crate) fn draft_fingerprint(&self) -> &str {
         &self.draft_fingerprint
     }
@@ -434,9 +461,7 @@ impl WorkcopyService {
             .ok()
             .is_some_and(|(actual_revision, bundle)| {
                 actual_revision == revision
-                    && serde_json::to_vec(&bundle)
-                        .ok()
-                        .is_some_and(|bytes| format!("{:x}", Sha256::digest(bytes)) == fingerprint)
+                    && bundle_fingerprint(&bundle).is_ok_and(|hash| hash == fingerprint)
             })
     }
     /// Materialize only fixed-layout, known item/clock widgets, with LLD
@@ -546,8 +571,11 @@ impl WorkcopyService {
                 }
                 widgets.push(serde_json::json!({"type":widget_type,"name":name,"x":x.to_string(),"y":y.to_string(),"width":w.to_string(),"height":h.to_string(),"view_mode":"0","fields":encoded_fields}));
             }
-            pages
-                .push(serde_json::json!({"name":page.name,"display_period":"0","widgets":widgets}));
+            pages.push(serde_json::json!({
+                "name": page.name,
+                "display_period": page.display_period.unwrap_or(0).to_string(),
+                "widgets": widgets,
+            }));
         }
         if used != evidence.selections.len() {
             return Err(invalid());
@@ -608,6 +636,20 @@ impl WorkcopyService {
         let mut typed_metrics = BTreeMap::new();
         let mut pattern_roles = BTreeMap::new();
         let mut patterns = Vec::new();
+        let linked_period = if version.to_string() == "8.0.0" && scope.is_none() {
+            linked_period_fields(&bundle)
+        } else {
+            None
+        };
+        let mut linked_period_lld_rows = Vec::new();
+        let group_fields = linked_period.or_else(|| {
+            if strict && scope.is_none() {
+                graph_8_0::dynamic_group_fields(&bundle).map(|fields| (0, 0, fields))
+            } else {
+                None
+            }
+        });
+        let mut group_reviews = BTreeMap::new();
         let mut selected_single_host_patterns = BTreeSet::new();
         let has_patterns = strict
             && pages.iter().enumerate().any(|(page_index, page)| {
@@ -738,6 +780,11 @@ impl WorkcopyService {
                                     ));
                                 }
                             }
+                            if group_fields.is_some_and(|(page, widget, _)| {
+                                (page_index, widget_index) == (page, widget)
+                            }) {
+                                group_reviews.insert(field_index, current.visible_matches);
+                            }
                             patterns.push(saved);
                         }
                     }
@@ -758,7 +805,17 @@ impl WorkcopyService {
                                 field_index,
                             },
                         )
-                        .await?;
+                        .await
+                        .map_err(|error| {
+                            if error.code() == "portable_lld_binding_missing" {
+                                error
+                                    .with("page_number", (page_index + 1).to_string())
+                                    .with("widget_number", (widget_index + 1).to_string())
+                                    .with("field_number", (field_index + 1).to_string())
+                            } else {
+                                error
+                            }
+                        })?;
                     let singleton = bundle
                         .project
                         .roles
@@ -791,6 +848,17 @@ impl WorkcopyService {
                             .is_some_and(|previous| previous != reopened.itemid)
                     {
                         return Err(WorkcopyError::new("portable_lld_review_changed"));
+                    }
+                    if linked_period.is_some()
+                        && (page_index, widget_index) == (0, 0)
+                        && let Some(reference) =
+                            source.metric.filter(|m| m.lld == LldSource::Instance)
+                    {
+                        let row =
+                            linked_period_row(&bundle, reference, &reopened).ok_or_else(|| {
+                                WorkcopyError::new("portable_lld_identity_unavailable")
+                            })?;
+                        linked_period_lld_rows.push(row);
                     }
                     let require_saved_fingerprint = reopened.review.require_saved_fingerprint;
                     selections.push(VerifiedSelection {
@@ -834,6 +902,16 @@ impl WorkcopyService {
         if after_revision != revision || after_bundle != bundle {
             return Err(WorkcopyError::new("workcopy_revision_conflict"));
         }
+        let dynamic_group = group_fields
+            .map(|(page, widget, fields)| {
+                if patterns.iter().any(|saved| {
+                    (saved.review.page_index, saved.review.widget_index) != (page, widget)
+                }) {
+                    return Err(WorkcopyError::new("portable_pattern_review_changed"));
+                }
+                graph_8_0::confirmed_group(fields, &patterns, &group_reviews)
+            })
+            .transpose()?;
         let evidence = VerifiedPortableLldEvidence {
             local_id: local_id.into(),
             revision,
@@ -843,6 +921,8 @@ impl WorkcopyService {
             draft_fingerprint: digest,
             selections,
             patterns,
+            dynamic_group,
+            linked_period_lld_rows,
             selected_single_host_patterns,
             scope,
         };
@@ -874,6 +954,8 @@ impl WorkcopyService {
         if fresh.draft_fingerprint != evidence.draft_fingerprint
             || fresh.visibility_role != evidence.visibility_role
             || fresh.patterns != evidence.patterns
+            || fresh.dynamic_group != evidence.dynamic_group
+            || fresh.linked_period_lld_rows != evidence.linked_period_lld_rows
             || fresh.selected_single_host_patterns != evidence.selected_single_host_patterns
             || fresh.selections != evidence.selections
         {
@@ -1032,6 +1114,7 @@ impl WorkcopyService {
                     reader.capabilities().version.to_string(),
                     host
                 ]))?,
+                provenance: BTreeMap::new(),
             });
         };
         let catalog = bundle.catalogs.get(target.catalog).ok_or_else(invalid)?;
@@ -1087,6 +1170,11 @@ impl WorkcopyService {
         for item in items.objects {
             if strict && (!seen.insert(item.itemid.clone()) || item.hostid != request.hostid) {
                 return Err(invalid());
+            }
+            // The verified 8.0 write contracts require an active item. Do not
+            // offer disabled or status-unknown items as confirmable targets.
+            if strict && item.enabled != Some(true) {
+                continue;
             }
             if !is_lld {
                 let origin_matches = match metric.origin {
@@ -1247,6 +1335,7 @@ impl WorkcopyService {
             host: None,
             require_saved_fingerprint: strict || source.typed,
             transferable_fingerprint,
+            provenance,
         })
     }
     pub async fn confirm_portable_lld(
@@ -1288,6 +1377,35 @@ fn portable_pages(bundle: &TypedPortableBundle) -> &[Page] {
         ProjectRoot::Page(page) => std::slice::from_ref(page),
         ProjectRoot::Dashboard(dashboard) => &dashboard.pages,
     }
+}
+
+fn linked_period_row(
+    bundle: &TypedPortableBundle,
+    reference: sources::MetricSource<'_>,
+    reopened: &PortableLldReopened,
+) -> Option<ConfirmedGraphLldRow> {
+    let catalog = bundle.catalogs.get(reference.catalog)?;
+    let metric = catalog.metrics.iter().find(|metric| {
+        metric.id == reference.metric && metric.origin == MetricOrigin::LldPrototype
+    })?;
+    let itemid = reopened.itemid.as_ref()?;
+    let candidate = reopened
+        .review
+        .candidates
+        .iter()
+        .find(|candidate| candidate.itemid == *itemid)?;
+    Some(ConfirmedGraphLldRow {
+        itemid: itemid.clone(),
+        hostid: reopened.hostid.clone(),
+        key: candidate.key.clone(),
+        parent_itemid: reopened.review.provenance.get(itemid)?.as_ref()?.clone(),
+        template_uuid: catalog
+            .source
+            .template_uuid
+            .as_deref()?
+            .to_ascii_lowercase(),
+        prototype_uuid: metric.uuid.as_deref()?.to_ascii_lowercase(),
+    })
 }
 
 fn transfer_fingerprint(value: &serde_json::Value) -> Result<String, WorkcopyError> {
@@ -1384,7 +1502,7 @@ fn transferable_source_signature(
     ]))
 }
 
-fn bundle_fingerprint(bundle: &TypedPortableBundle) -> Result<String, WorkcopyError> {
+pub(crate) fn bundle_fingerprint(bundle: &TypedPortableBundle) -> Result<String, WorkcopyError> {
     let bytes = serde_json::to_vec(bundle)
         .map_err(|_| WorkcopyError::new("portable_lld_review_invalid"))?;
     Ok(format!("{:x}", Sha256::digest(bytes)))
@@ -1412,6 +1530,34 @@ async fn complete_pattern_visibility(reader: &ReadOnlyGateway) -> Result<String,
 mod transfer_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn late_confirmation_preserves_the_newer_revision() -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let store = LocalStore::at(directory.path().to_path_buf());
+        let newer = StoredBinding {
+            local_id: "draft".into(),
+            server: "a".repeat(64),
+            revision: 3,
+            draft_fingerprint: "b".repeat(64),
+            page_index: 0,
+            widget_index: 0,
+            field_index: 1,
+            hostid: "101".into(),
+            itemid: Some("201".into()),
+            review_fingerprint: Some("c".repeat(64)),
+            transferable_fingerprint: Some("d".repeat(64)),
+        };
+        save_binding(&store, newer.clone())?;
+        let old = StoredBinding {
+            revision: 2,
+            itemid: Some("200".into()),
+            ..newer.clone()
+        };
+        assert!(save_binding(&store, old).is_err());
+        assert!(read_bindings(&store)?.bindings == vec![newer]);
+        Ok(())
+    }
 
     #[test]
     fn source_signature_keeps_selector_metric_and_logical_identity() {

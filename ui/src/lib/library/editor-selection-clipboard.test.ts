@@ -5,6 +5,7 @@ import EditorCanvas from './EditorCanvas.svelte';
 import { selectWidget, widgetOrder } from './editor-selection';
 import { moveSelection } from './editor-geometry';
 import { PageClipboard, applyPaste, inspectPaste, type ClipboardContext } from './editor-clipboard';
+import { applyResolvedPaste, emptyResolution, inspectResolvedPaste } from './editor-paste-resolution';
 import { compositionFindings } from './editor-composition';
 import { EditorHistory } from './editor-history';
 import type { NewOfflinePage } from './client';
@@ -32,6 +33,20 @@ describe('local page selection and group geometry', () => {
 });
 
 describe('memory-only clipboard transaction', () => {
+  it('copies embedded-catalog widgets only within the same page and rechecks the evidence', () => {
+    const ctx = context(); ctx.page.catalogs = []; ctx.embeddedCatalogs = ['catalog'];
+    const clipboard = new PageClipboard();
+    expect(clipboard.copy(ctx, ['first'], false)).toEqual([]);
+    const copied = clipboard.read();
+    const applied = applyResolvedPaste(copied, ctx, 'first_free', () => 'copy', emptyResolution());
+    expect(applied.issues).toEqual([]); expect(applied.ids).toEqual(['copy']);
+    expect(inspectResolvedPaste(copied, { ...ctx, sourceId: 'another-page' }, 'first_free', emptyResolution()).issues).toContainEqual({ code: 'catalog', value: 'catalog' });
+    expect(inspectResolvedPaste(copied, { ...ctx, embeddedCatalogs: [] }, 'first_free', emptyResolution()).issues).toContainEqual({ code: 'catalog', value: 'catalog' });
+    const changed = structuredClone(ctx); changed.metrics.catalog[0].units = 'ms';
+    expect(inspectResolvedPaste(copied, changed, 'first_free', emptyResolution()).issues).toContainEqual({ code: 'metric', value: 'metric' });
+    changed.metrics = structuredClone(ctx.metrics); changed.page.roles.source.slots = ['other'];
+    expect(inspectResolvedPaste(copied, changed, 'first_free', emptyResolution()).issues).toContainEqual({ code: 'role', value: 'source' });
+  });
   it('allocates new IDs, keeps group offsets and neighbors, and undoes as one step', () => {
     const ctx = context(); const clipboard = new PageClipboard();
     const source = ctx.page.widgets[0]; if (source.kind !== 'graph') throw new Error('fixture');

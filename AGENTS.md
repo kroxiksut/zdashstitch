@@ -38,6 +38,7 @@ All user-visible text from Rust/Axum, TypeScript and Svelte uses shared localiza
 ## 5. How to work
 
 - For authorized laboratory and development hosts, check the owner's existing SSH keys under `.ssh/ai` and host-specific SSH configuration before assuming access is unavailable. Never copy or expose private keys or credentials.
+- The owner authorizes transferring source files needed for development and running tests on previously authorized laptops on the local network without asking again. Preserve the laptops, their existing data and other projects; use isolated task-specific locations and clean up your own temporary artifacts. VirtualBox VMs may be used for destructive experiments, subject to the production and laboratory data restrictions above.
 - Use the completed **R0-01** matrix in `docs/MVP_TRACEABILITY.md`, then start **P0** from the local `TASKS_RU.md`; follow dependencies and the G0–G6 gates in the README. Parallelize only independent non-write work.
 - Before each task: state touched files, expected behavior, checks and risks. After: report actual changed files, commands/tests, real outcomes and limitations.
 - Update local task checkboxes **only after acceptance**. Keep `IMPLEMENTATION_LOG.md`. Use `OPEN_DECISIONS.md` to request human approval for changes in schema, security boundaries, public contracts, supported versions or MVP scope.

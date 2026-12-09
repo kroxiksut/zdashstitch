@@ -107,6 +107,9 @@ fn mark_pattern(
 
 fn mark_all(state: &mut CloneMappingState, reason: CloneCheckReason) {
     for mapping in &mut state.mappings {
+        if let Some(added) = &mut mapping.added_series {
+            mark_resolution(&mut added.resolution, CloneBindingCheck::Stale, reason);
+        }
         for reference in &mut mapping.references {
             for resolution in &mut reference.targets {
                 mark_resolution(resolution, CloneBindingCheck::Stale, reason);
@@ -145,16 +148,14 @@ fn selected_lld_is_visible(stored: &TargetMetricResolution, fresh: &ResolutionRo
 fn all_slots(state: &CloneMappingState) -> Result<Vec<TargetSlot>, CloneRevalidationError> {
     let mut by_id = BTreeMap::new();
     for mapping in &state.mappings {
-        if let SourceHostDecision::TargetSlots(slots) = &mapping.decision {
-            for slot in slots {
-                match by_id.insert(slot.slot_id.clone(), slot.clone()) {
-                    Some(previous) if previous != *slot => {
-                        return Err(CloneRevalidationError::new(
-                            "clone_revalidation_slot_conflict",
-                        ));
-                    }
-                    _ => {}
+        for slot in mapping.selected_slots() {
+            match by_id.insert(slot.slot_id.clone(), slot.clone()) {
+                Some(previous) if previous != *slot => {
+                    return Err(CloneRevalidationError::new(
+                        "clone_revalidation_slot_conflict",
+                    ));
                 }
+                _ => {}
             }
         }
     }
@@ -240,6 +241,43 @@ pub(crate) async fn revalidate_clone_mapping_from_source<L: ResolverLookup + Clo
         .map_err(|_| CloneRevalidationError::new("clone_revalidation_source_invalid"))?;
 
     for mapping in &mut fresh_state.mappings {
+        if let Some(added) = &mut mapping.added_series {
+            let ids = added
+                .items()
+                .map(|item| item.itemid.clone())
+                .collect::<Vec<_>>();
+            let observed = lookup
+                .items_by_ids(&ids)
+                .await
+                .map_err(|err| CloneRevalidationError::new(err.failure().code.as_str()))?;
+            let items_current =
+                observed.len() == ids.len() && added.items().all(|item| observed.contains(item));
+            let request = ReplaceHostRequest {
+                source_hostid: mapping.source_host.hostid.clone(),
+                target_hostid: added.slot.host.hostid.clone(),
+                scope: ResolveScope::Dashboard,
+            };
+            let result = resolve_replace_host_with(lookup, &model, &request)
+                .await
+                .map_err(|err| CloneRevalidationError::new(err.code()))?;
+            let current = items_current
+                && result.source_host == mapping.source_host
+                && result.target_host.as_ref() == Some(&added.slot.host)
+                && result
+                    .rows
+                    .iter()
+                    .any(|row| row.field == added.sample && fresh_matches(&added.resolution, row));
+            if current {
+                added.resolution.check = CloneBindingCheck::Checked;
+                added.resolution.check_reason = None;
+            } else {
+                mark_resolution(
+                    &mut added.resolution,
+                    CloneBindingCheck::Stale,
+                    CloneCheckReason::ResolutionChanged,
+                );
+            }
+        }
         let SourceHostDecision::TargetSlots(slots) = &mapping.decision else {
             continue;
         };

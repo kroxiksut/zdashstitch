@@ -659,7 +659,10 @@ mod tests {
         let root = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
         let store = OfflinePageStore::new(root.path().to_path_buf());
         let saved = store
-            .save_converted(bundle)
+            .save_converted(crate::offline_preview::ConvertedDraft {
+                bundle,
+                preview: Default::default(),
+            })
             .unwrap_or_else(|e| panic!("{e}"));
         let reopened = store
             .get(&saved.local_id)
@@ -678,12 +681,16 @@ mod tests {
             &snapshot,
             "portable".into(),
             Some(bindings.for_snapshot(&snapshot)),
+            false,
         )
         .unwrap_or_else(|e| panic!("{e}"));
         let dashboards =
             crate::offline_dashboards::OfflineDashboardStore::new(root.path().to_path_buf());
         let saved_dashboard = dashboards
-            .save_converted(dashboard_bundle)
+            .save_converted(crate::offline_preview::ConvertedDraft {
+                bundle: dashboard_bundle,
+                preview: Default::default(),
+            })
             .unwrap_or_else(|e| panic!("{e}"));
         let reopened_dashboard = dashboards
             .get(&saved_dashboard.local_id)

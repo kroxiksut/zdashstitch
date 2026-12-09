@@ -71,11 +71,20 @@ impl WorkcopyService {
         local_id: &str,
         page_id: &str,
     ) -> Result<TypedPortableBundle, WorkcopyError> {
+        self.convert_dashboard_page_draft(local_id, page_id)
+            .map(|draft| draft.bundle)
+    }
+
+    pub(crate) fn convert_dashboard_page_draft(
+        &self,
+        local_id: &str,
+        page_id: &str,
+    ) -> Result<crate::offline_preview::ConvertedDraft, WorkcopyError> {
         let (file, base, operations) = self.load_log(local_id)?;
         if file.kind != DraftKind::Dashboard {
             return Err(WorkcopyError::new("portable_conversion_scope_unsupported"));
         }
-        let local = materialize_existing_widgets(base, &operations)?;
+        let local = materialize_existing_widgets(base.clone(), &operations)?;
         ensure_selected_dashboard_page(&local, page_id)?;
         let mut random = [0u8; 16];
         getrandom::fill(&mut random)
@@ -89,7 +98,13 @@ impl WorkcopyService {
         );
         let mut bundle = convert_page(&local, page_id, project_id)?;
         append_converted_blueprints(&mut bundle, &local, Some(page_id), &operations)?;
-        Ok(bundle)
+        Ok(with_preview_evidence(
+            bundle,
+            file.base.preview_observation.as_ref(),
+            &base,
+            &local,
+            Some(page_id),
+        ))
     }
 
     /// Checks the current Local state without creating a project or writing.
@@ -183,11 +198,18 @@ impl WorkcopyService {
         &self,
         local_id: &str,
     ) -> Result<TypedPortableBundle, WorkcopyError> {
+        self.convert_page_draft(local_id).map(|draft| draft.bundle)
+    }
+
+    pub(crate) fn convert_page_draft(
+        &self,
+        local_id: &str,
+    ) -> Result<crate::offline_preview::ConvertedDraft, WorkcopyError> {
         let (file, base, operations) = self.load_log(local_id)?;
         if file.kind != DraftKind::Page {
             return Err(WorkcopyError::new("portable_conversion_scope_unsupported"));
         }
-        let local = materialize_existing_widgets(base, &operations)?;
+        let local = materialize_existing_widgets(base.clone(), &operations)?;
         let page_id = &file
             .source
             .page
@@ -207,7 +229,13 @@ impl WorkcopyService {
         let mut bundle = convert_page(&local, page_id, project_id)?;
         append_converted_blueprints(&mut bundle, &local, Some(page_id), &operations)?;
         apply_workcopy_name(&mut bundle, &file.name)?;
-        Ok(bundle)
+        Ok(with_preview_evidence(
+            bundle,
+            file.base.preview_observation.as_ref(),
+            &base,
+            &local,
+            Some(page_id),
+        ))
     }
 
     /// Converts a dependency-free dashboard without changing its source.
@@ -215,11 +243,19 @@ impl WorkcopyService {
         &self,
         local_id: &str,
     ) -> Result<TypedPortableBundle, WorkcopyError> {
+        self.convert_dashboard_draft(local_id)
+            .map(|draft| draft.bundle)
+    }
+
+    pub(crate) fn convert_dashboard_draft(
+        &self,
+        local_id: &str,
+    ) -> Result<crate::offline_preview::ConvertedDraft, WorkcopyError> {
         let (file, base, operations) = self.load_log(local_id)?;
         if file.kind != DraftKind::Dashboard {
             return Err(WorkcopyError::new("portable_conversion_scope_unsupported"));
         }
-        let local = materialize_existing_widgets(base, &operations)?;
+        let local = materialize_existing_widgets(base.clone(), &operations)?;
         let mut random = [0u8; 16];
         getrandom::fill(&mut random)
             .map_err(|_| WorkcopyError::new("random_source_unavailable"))?;
@@ -233,8 +269,108 @@ impl WorkcopyService {
         let mut bundle = convert_dashboard(&local, project_id)?;
         append_converted_blueprints(&mut bundle, &local, None, &operations)?;
         apply_workcopy_name(&mut bundle, &file.name)?;
-        Ok(bundle)
+        Ok(with_preview_evidence(
+            bundle,
+            file.base.preview_observation.as_ref(),
+            &base,
+            &local,
+            None,
+        ))
     }
+}
+
+pub(crate) fn with_preview_evidence(
+    bundle: TypedPortableBundle,
+    observation: Option<&crate::offline_preview::SnapshotObservation>,
+    observed: &VersionedDashboardSnapshot,
+    local: &VersionedDashboardSnapshot,
+    selected_page: Option<&str>,
+) -> crate::offline_preview::ConvertedDraft {
+    use crate::offline_preview::{ConvertedDraft, PreviewEvidence};
+
+    let mut preview = PreviewEvidence::default();
+    if let Some(version) = observation.and_then(|observation| observation.version_for(observed))
+        && observed.server_version() == local.server_version()
+        && let Some(base_pages) = observed.raw_api_document()["pages"].as_array()
+        && let Some(local_pages) = local.raw_api_document()["pages"].as_array()
+    {
+        let originals = unique_documents(base_pages, "dashboard_pageid");
+        let current = unique_documents(local_pages, "dashboard_pageid");
+        let pairs = match (&bundle.project.root, selected_page) {
+            (ProjectRoot::Page(page), Some(id)) => current
+                .get(id)
+                .copied()
+                .flatten()
+                .map(|raw| vec![(page, raw)])
+                .unwrap_or_default(),
+            (ProjectRoot::Dashboard(dashboard), None) => conversion_order(local_pages, local)
+                .ok()
+                .filter(|pages| pages.len() == dashboard.pages.len())
+                .map(|pages| {
+                    dashboard
+                        .pages
+                        .iter()
+                        .zip(pages.into_iter().map(|(_, raw)| raw))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        for (page, raw) in pairs {
+            let Some(id) = raw["dashboard_pageid"].as_str() else {
+                continue;
+            };
+            if !current.get(id).is_some_and(Option::is_some) {
+                continue;
+            }
+            let Some(base_widgets) = originals
+                .get(id)
+                .copied()
+                .flatten()
+                .and_then(|page| page["widgets"].as_array())
+            else {
+                continue;
+            };
+            let Some(local_widgets) = raw["widgets"].as_array() else {
+                continue;
+            };
+            let originals = unique_documents(base_widgets, "widgetid");
+            let current = unique_documents(local_widgets, "widgetid");
+            for (index, (widget, raw_widget)) in page.widgets.iter().zip(local_widgets).enumerate()
+            {
+                if let Some(id) = raw_widget["widgetid"].as_str()
+                    && widget.id() == format!("widget-{}", index + 1)
+                    && current.get(id).is_some_and(Option::is_some)
+                    && originals.get(id).copied().flatten() == Some(raw_widget)
+                {
+                    preview.insert_observed(
+                        &bundle.project.project_id,
+                        &page.id,
+                        widget,
+                        raw_widget,
+                        version,
+                    );
+                }
+            }
+        }
+    }
+    ConvertedDraft { bundle, preview }
+}
+
+fn unique_documents<'a>(
+    documents: &'a [Value],
+    id_field: &str,
+) -> BTreeMap<&'a str, Option<&'a Value>> {
+    let mut by_id = BTreeMap::new();
+    for document in documents {
+        if let Some(id) = document[id_field].as_str() {
+            by_id
+                .entry(id)
+                .and_modify(|previous| *previous = None)
+                .or_insert(Some(document));
+        }
+    }
+    by_id
 }
 
 fn blueprint_count(operations: &[Operation], page_id: Option<&str>) -> usize {
@@ -259,7 +395,7 @@ pub(crate) fn append_converted_blueprints(
         .as_array()
         .ok_or_else(|| WorkcopyError::new("snapshot_corrupt"))?;
     let sources = if page_id.is_none() {
-        conversion_order(source_pages)?
+        conversion_order(source_pages, snapshot)?
     } else {
         Vec::new()
     };
@@ -394,10 +530,13 @@ fn convert_dashboard(
     snapshot: &VersionedDashboardSnapshot,
     project_id: String,
 ) -> Result<TypedPortableBundle, WorkcopyError> {
-    convert_dashboard_bound(snapshot, project_id, None)
+    convert_dashboard_bound(snapshot, project_id, None, false)
 }
 
-fn conversion_order(raw_pages: &[Value]) -> Result<Vec<(Option<u16>, &Value)>, WorkcopyError> {
+fn conversion_order<'a>(
+    raw_pages: &'a [Value],
+    snapshot: &VersionedDashboardSnapshot,
+) -> Result<Vec<(Option<u16>, &'a Value)>, WorkcopyError> {
     let mut ordered = raw_pages
         .iter()
         .map(|page| {
@@ -407,6 +546,9 @@ fn conversion_order(raw_pages: &[Value]) -> Result<Vec<(Option<u16>, &Value)>, W
                 .map(|sortorder| (sortorder, page))
         })
         .collect::<Result<Vec<_>, _>>()?;
+    if snapshot.has_implicit_page_order() {
+        return Ok(ordered);
+    }
     if raw_pages.len() > 1 && ordered.iter().any(|(sortorder, _)| sortorder.is_none()) {
         return Err(WorkcopyError::new("portable_conversion_unsupported_data"));
     }
@@ -421,6 +563,7 @@ pub(crate) fn convert_dashboard_bound(
     snapshot: &VersionedDashboardSnapshot,
     project_id: String,
     evidence: Option<SnapshotBindings<'_>>,
+    verified_implicit_page_order: bool,
 ) -> Result<TypedPortableBundle, WorkcopyError> {
     let profile = conversion_profile(snapshot)?;
     let bindings = evidence
@@ -473,7 +616,10 @@ pub(crate) fn convert_dashboard_bound(
     let raw_pages = raw["pages"]
         .as_array()
         .ok_or_else(|| WorkcopyError::new("snapshot_corrupt"))?;
-    let ordered = conversion_order(raw_pages)?;
+    if snapshot.has_implicit_page_order() && !verified_implicit_page_order {
+        return Err(WorkcopyError::new("portable_conversion_unsupported_data"));
+    }
+    let ordered = conversion_order(raw_pages, snapshot)?;
     let mut pages = Vec::with_capacity(ordered.len());
     let mut used_references = BTreeSet::new();
     for (index, (_, raw_page)) in ordered.into_iter().enumerate() {
@@ -491,11 +637,7 @@ pub(crate) fn convert_dashboard_bound(
     }
     let bundle = TypedPortableBundle {
         project: TypedProject {
-            format: if rotation.is_some() {
-                TypedProjectFormat::V3
-            } else {
-                TypedProjectFormat::V2
-            },
+            format: TypedProjectFormat::for_dashboard(rotation, &pages),
             project_id: project_id.clone(),
             kind: ProjectKind::Dashboard,
             declared_compatibility: profile.widget_version_range(),
@@ -577,6 +719,42 @@ pub(crate) fn convert_page_bound(
     let bindings = evidence
         .map(|evidence| evidence.get(snapshot))
         .transpose()?;
+    let pages = snapshot.raw_api_document()["pages"]
+        .as_array()
+        .ok_or_else(|| WorkcopyError::new("snapshot_corrupt"))?;
+    let (page_index, raw) = pages
+        .iter()
+        .enumerate()
+        .find(|(_, page)| page["dashboard_pageid"].as_str() == Some(page_id))
+        .ok_or_else(|| WorkcopyError::new("workcopy_corrupt"))?;
+    ensure_only_keys(
+        raw,
+        &[
+            "dashboard_pageid",
+            "name",
+            "display_period",
+            "sortorder",
+            "widgets",
+        ],
+    )?;
+    let display_period = raw
+        .get("display_period")
+        .map(|value| {
+            let unsupported = || WorkcopyError::new("portable_conversion_page_period_unsupported");
+            let period = number_u16(value).map(u32::from).map_err(|_| unsupported())?;
+            if !Page::valid_display_period(period) {
+                return Err(unsupported());
+            }
+            if profile == AdapterProfile::V8_0 && snapshot.server_version().patch == 0 {
+                Ok(Some(period))
+            } else if period == 0 {
+                Ok(None)
+            } else {
+                Err(unsupported())
+            }
+        })
+        .transpose()?
+        .flatten();
     let inventory = inspect(snapshot, DraftKind::Page, Some(page_id))?;
     if profile == AdapterProfile::V8_0 && inventory.unclassified_widgets > 0 {
         return Err(WorkcopyError::new("portable_conversion_widget_unsupported"));
@@ -591,33 +769,6 @@ pub(crate) fn convert_page_bound(
         || inventory.unknown_fields > 0
     {
         return Err(WorkcopyError::new("portable_conversion_binding_required"));
-    }
-    let pages = snapshot.raw_api_document()["pages"]
-        .as_array()
-        .ok_or_else(|| WorkcopyError::new("snapshot_corrupt"))?;
-    let raw = pages
-        .iter()
-        .find(|page| page["dashboard_pageid"].as_str() == Some(page_id))
-        .ok_or_else(|| WorkcopyError::new("workcopy_corrupt"))?;
-    let page_index = pages
-        .iter()
-        .position(|page| page["dashboard_pageid"].as_str() == Some(page_id))
-        .ok_or_else(|| WorkcopyError::new("workcopy_corrupt"))?;
-    ensure_only_keys(
-        raw,
-        &[
-            "dashboard_pageid",
-            "name",
-            "display_period",
-            "sortorder",
-            "widgets",
-        ],
-    )?;
-    if raw
-        .get("display_period")
-        .is_some_and(|value| !is_zero(value))
-    {
-        return Err(WorkcopyError::new("portable_conversion_unsupported_data"));
     }
     let raw_widgets = raw["widgets"]
         .as_array()
@@ -753,6 +904,7 @@ pub(crate) fn convert_page_bound(
             .as_str()
             .ok_or_else(|| WorkcopyError::new("snapshot_corrupt"))?
             .to_owned(),
+        display_period,
         widgets,
     };
     if page.widgets.iter().any(|widget| match widget {
@@ -765,7 +917,7 @@ pub(crate) fn convert_page_bound(
         .map_err(|_| WorkcopyError::new("portable_conversion_reference_required"))?;
     let bundle = TypedPortableBundle {
         project: TypedProject {
-            format: TypedProjectFormat::V2,
+            format: TypedProjectFormat::for_page(&page),
             project_id,
             kind: ProjectKind::Page,
             declared_compatibility: profile.widget_version_range(),
@@ -894,6 +1046,9 @@ fn inspect(
     }
     Ok(result)
 }
+
+#[cfg(test)]
+mod preview_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1446,6 +1601,62 @@ mod tests {
                 Some("portable_conversion_unsupported_data")
             );
         }
+    }
+
+    #[test]
+    fn verified_eight_zero_two_and_three_page_conversion_keeps_implicit_api_order() {
+        let fixtures = json!([
+            {"dashboard_pageid": "702", "name": "First", "widgets": []},
+            {"dashboard_pageid": "701", "name": "Second", "widgets": []},
+            {"dashboard_pageid": "704", "name": "Third", "widgets": []},
+            {"dashboard_pageid": "703", "name": "Fourth", "widgets": []}
+        ]);
+        let all_pages = fixtures
+            .as_array()
+            .unwrap_or_else(|| panic!("fixture pages"));
+        let convert = |version: &str, raw: Value, verified| {
+            let snapshot = VersionedDashboardSnapshot::from_adapter_raw(
+                "conn-synthetic".to_owned(),
+                version
+                    .parse()
+                    .unwrap_or_else(|error| panic!("version: {error}")),
+                raw,
+            )
+            .unwrap_or_else(|error| panic!("snapshot: {error}"));
+            convert_dashboard_bound(&snapshot, "pr-synthetic".to_owned(), None, verified)
+        };
+        for count in [2, 3] {
+            let raw = json!({"dashboardid":"700","name":"Source","pages":&all_pages[..count]});
+            let converted = convert("8.0.0", raw.clone(), true)
+                .unwrap_or_else(|error| panic!("convert: {error}"));
+            let ProjectRoot::Dashboard(dashboard) = converted.project.root else {
+                panic!("dashboard root expected");
+            };
+            let names = dashboard
+                .pages
+                .iter()
+                .map(|page| page.name.as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(names, ["First", "Second", "Third"][..count]);
+            assert!(convert("8.0.0", raw.clone(), false).is_err());
+            assert!(convert("8.0.1", raw.clone(), true).is_err());
+            assert!(convert("7.4.16", raw.clone(), true).is_err());
+            for invalid in [Value::Null, json!("0")] {
+                let mut mixed = raw.clone();
+                mixed["pages"][count - 1]["sortorder"] = invalid;
+                assert!(convert("8.0.0", mixed, true).is_err());
+            }
+            let mut duplicate = raw.clone();
+            for page in duplicate["pages"]
+                .as_array_mut()
+                .unwrap_or_else(|| panic!("pages"))
+            {
+                page["sortorder"] = json!("1");
+            }
+            assert!(convert("8.0.0", duplicate, true).is_err());
+        }
+        let four_pages = json!({"dashboardid":"700","name":"Source","pages":fixtures});
+        assert!(convert("8.0.0", four_pages, true).is_err());
     }
 
     #[test]

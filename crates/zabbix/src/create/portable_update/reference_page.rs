@@ -21,13 +21,15 @@ fn valid_reference(value: &str) -> bool {
     value.len() == 5 && value.bytes().all(|byte| byte.is_ascii_alphanumeric())
 }
 
-pub(super) struct Pair<'a> {
-    code: &'a str,
-    provider: (usize, usize),
-    consumer: (usize, usize),
+pub(in crate::create) struct Pair<'a> {
+    pub(in crate::create) code: &'a str,
+    pub(in crate::create) provider: (usize, usize),
+    pub(in crate::create) consumer: (usize, usize),
 }
 
-pub(super) fn pair(page: &Value) -> Option<Pair<'_>> {
+/// Resolves a single period edge in a two-Graph page, independently of the
+/// datasets supported by the calling contract.
+pub(in crate::create) fn period_link(page: &Value) -> Option<Pair<'_>> {
     let [first, second] = page["widgets"].as_array()?.as_slice() else {
         return None;
     };
@@ -44,7 +46,6 @@ pub(super) fn pair(page: &Value) -> Option<Pair<'_>> {
             return None;
         }
         let fields = widget["fields"].as_array()?;
-        let mut dataset = Vec::with_capacity(5);
         let mut names = BTreeSet::new();
         let mut links = 0;
         for (field_index, field) in fields.iter().enumerate() {
@@ -53,7 +54,6 @@ pub(super) fn pair(page: &Value) -> Option<Pair<'_>> {
                 return None;
             }
             if !is_reference_field(name) {
-                dataset.push(field.clone());
                 continue;
             }
             if text(field.get("type"))?.as_str() != "1" {
@@ -72,8 +72,7 @@ pub(super) fn pair(page: &Value) -> Option<Pair<'_>> {
             }
             links += 1;
         }
-        let ids = graph_8_0::explicit_dataset_item_ids(&dataset, 0, 2)?;
-        if links != 1 || dataset.len() != 5 || !matches!(ids.as_slice(), [a, b] if a != b) {
+        if links != 1 {
             return None;
         }
     }
@@ -84,6 +83,19 @@ pub(super) fn pair(page: &Value) -> Option<Pair<'_>> {
         provider,
         consumer,
     })
+}
+
+pub(super) fn pair(page: &Value) -> Option<Pair<'_>> {
+    let link = period_link(page)?;
+    for (widget, field) in [link.provider, link.consumer] {
+        let mut dataset = page["widgets"][widget]["fields"].as_array()?.clone();
+        dataset.remove(field);
+        let ids = graph_8_0::explicit_dataset_item_ids(&dataset, 0, 2)?;
+        if dataset.len() != 5 || !matches!(ids.as_slice(), [a, b] if a != b) {
+            return None;
+        }
+    }
+    Some(link)
 }
 
 pub(in crate::create) fn without_links(document: &Value) -> Option<Value> {

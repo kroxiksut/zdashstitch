@@ -33,7 +33,12 @@ export class PageEditingSession {
     }
   }
   lost(): void { this.stop(); if (!this.disposed) this.changed('read_only'); }
+  pageHidden(persisted: boolean): void {
+    // A cached document can return; keep its session until normal expiry or renewal.
+    if (!persisted) this.dispose();
+  }
   dispose(): void {
+    if (this.disposed) return;
     this.disposed = true; this.stop();
     if (this.id) void this.client.releasePage(this.id).catch(() => {});
   }

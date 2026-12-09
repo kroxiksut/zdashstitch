@@ -7,6 +7,14 @@
     "message": "Подключитесь к целевому Zabbix, выберите видимые узлы сети для роли и проверьте совпадения. Маска может совпасть и с другими узлами. Подтверждение временное и не разрешает публикацию.",
     "placeholders": {}
   },
+  "portable_review.graph_override_scope": {
+    "message": "Переопределение применяется к рядам, выбранным набором данных графика.",
+    "placeholders": {}
+  },
+  "portable_review.graph_problems_scope": {
+    "message": "Проверьте фильтр узлов сети для проблем. В режиме выбранных элементов Zabbix также учитывает элементы графика и период времени.",
+    "placeholders": {}
+  },
   "portable_review.pattern": {
     "message": "Маска",
     "placeholders": {}
@@ -31,11 +39,31 @@
     "message": "Показать совпадения",
     "placeholders": {}
   },
+  "portable_review.target_count": {
+    "message": "Число целевых узлов сети",
+    "placeholders": {}
+  },
+  "portable_review.target_slot": {
+    "message": "Целевой узел сети {number}",
+    "placeholders": { "number": "number" }
+  },
+  "portable_review.duplicate_target": {
+    "message": "Выберите отдельный узел сети для каждого места.",
+    "placeholders": {}
+  },
+  "portable_review.host_outside_scope": {
+    "message": "Для публикации выберите совпавшие узлы сети или сузьте маску узлов.",
+    "placeholders": {}
+  },
   "portable_review.matches": {
     "message": "Совпадений, видимых этой учётной записи: {count}",
     "placeholders": {
       "count": "number"
     }
+  },
+  "portable_review.selected_matches": {
+    "message": "Совпадения на выбранных узлах сети ({count})",
+    "placeholders": { "count": "number" }
   },
   "portable_review.outside": {
     "message": "Вне выбранных узлов сети",
@@ -57,17 +85,81 @@
     "message": "Проверка не выполнена или данные изменились. Проверьте подключение и повторите просмотр.",
     "placeholders": {}
   },
+  "portable_review.changed": {
+    "message": "Источник или его совпадения изменились. Снова проверьте маску перед подтверждением.",
+    "placeholders": {}
+  },
+  "portable_review.too_many_matches": {
+    "message": "Доступных узлов или элементов слишком много для полной проверки. Проверьте объём данных; иногда помогает уточнить маску.",
+    "placeholders": {}
+  },
+  "portable_review.decision_required": {
+    "message": "Перед подтверждением проверьте и отметьте совпадения за пределами выбранных узлов.",
+    "placeholders": {}
+  },
+  "portable_review.unconfirmed": {
+    "message": "Новый выбор не подтверждён. Перед публикацией подтвердите его или отмените изменение; до подтверждения сохраняется прежний выбор.",
+    "placeholders": {}
+  },
+  "portable_review.cancel_unconfirmed": {
+    "message": "Отменить новый выбор",
+    "placeholders": {}
+  },
+  "portable_review.discard_unconfirmed": {
+    "message": "Отменить неподтверждённый выбор? Прежний сохранённый выбор останется.",
+    "placeholders": {}
+  },
   "portable_lld.title": {
     "message": "Привязки источников",
     "placeholders": {}
   },
   "portable_lld.help": {
-    "message": "Выберите целевой узел сети для каждого слота. Для метрики каталога подтвердите подходящий элемент данных на этом узле.",
+    "message": "Выберите целевой узел сети для каждого слота. Если метрика создаётся обнаружением низкого уровня, выберите на этом узле нужный обнаруженный элемент данных.",
+    "placeholders": {}
+  },
+  "portable_lld.connect_first": {
+    "message": "Подключитесь к Zabbix, чтобы выбрать и проверить реальные узлы и элементы данных. Редактировать черновик можно без подключения.",
+    "placeholders": {}
+  },
+  "portable_lld.duplicate_host": {
+    "message": "{name} (ID узла {id})",
+    "placeholders": { "name": "text", "id": "text" }
+  },
+  "portable_lld.progress": {
+    "message": "Проверено в этом сеансе: {count} из {total}. Перед публикацией источники проверяются повторно.",
+    "placeholders": { "count": "number", "total": "number" }
+  },
+  "portable_lld.next_source": {
+    "message": "Следующий источник",
     "placeholders": {}
   },
   "portable_lld.field": {
     "message": "Исходное поле",
     "placeholders": {}
+  },
+  "portable_lld.source_widget": {
+    "message": "{kind} «{name}»",
+    "placeholders": { "name": "text", "kind": "text" }
+  },
+  "portable_lld.source_location": {
+    "message": "{page} / {widget} / {details}",
+    "placeholders": { "page": "text", "widget": "text", "details": "text" }
+  },
+  "portable_lld.source_address": {
+    "message": "Страница {page}, виджет {widget}, поле {field}",
+    "placeholders": { "page": "number", "widget": "number", "field": "number" }
+  },
+  "portable_lld.graph_row": {
+    "message": "Набор данных {dataset}, ряд {row}",
+    "placeholders": { "dataset": "number", "row": "number" }
+  },
+  "portable_lld.source_checked": {
+    "message": "{source} · Проверено",
+    "placeholders": { "source": "text" }
+  },
+  "portable_lld.reuse_host": {
+    "message": "Использовать ранее выбранный узел сети {name}",
+    "placeholders": { "name": "text" }
   },
   "portable_lld.find": {
     "message": "Проверить источник",
@@ -82,7 +174,7 @@
     "placeholders": {}
   },
   "portable_lld.empty": {
-    "message": "Подходящие элементы данных не подтверждены.",
+    "message": "Подходящие элементы данных не найдены. Проверьте узел, шаблон и состояние элементов.",
     "placeholders": {}
   },
   "portable_lld.confirm": {
@@ -95,6 +187,22 @@
   },
   "portable_lld.failed": {
     "message": "Не удалось проверить привязку. Проверьте черновик, подключение и доступ к источнику.",
+    "placeholders": {}
+  },
+  "portable_lld.sources_failed": {
+    "message": "Не удалось загрузить список источников для привязки в этом черновике.",
+    "placeholders": {}
+  },
+  "portable_lld.retry_sources": {
+    "message": "Повторить загрузку источников",
+    "placeholders": {}
+  },
+  "portable_lld.reopen_retry_required": {
+    "message": "Показана последняя подтверждённая привязка. Откройте её заново перед подготовкой публикации.",
+    "placeholders": {}
+  },
+  "portable_lld.missing_slots": {
+    "message": "В некоторых ролях не заданы места для узлов сети. Измените каждую роль из списка, добавьте хотя бы одно место и сохраните черновик.",
     "placeholders": {}
   },
   "portable_lld.reopen": {

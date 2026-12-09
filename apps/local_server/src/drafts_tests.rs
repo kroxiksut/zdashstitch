@@ -51,6 +51,12 @@ mod clone_8_0;
 #[path = "drafts_tests/portable_8_0.rs"]
 mod portable_8_0;
 
+#[path = "drafts_tests/dynamic_graph_group.rs"]
+mod dynamic_graph_group;
+
+#[path = "drafts_tests/portable_mixed_roundtrip.rs"]
+mod portable_mixed_roundtrip;
+
 #[path = "drafts_tests/lab_p5_04.rs"]
 mod lab_p5_04;
 
@@ -78,12 +84,24 @@ async fn rpc(
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         == Some(format!("Bearer {TOKEN}").as_str());
+    if authorized
+        && method == "dashboard.get"
+        && script.list["memory_hide_readback"] == true
+        && script.list.get("created").is_some()
+    {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
     let result = match method.as_str() {
+        "item.get" if script.list["copied_graph_item_read_failed"] == true => {
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
+        "apiinfo.version" if script.list["short_8_0"] == true => json!("8.0"),
         "apiinfo.version" if script.list["exact_8_0"] == true => json!("8.0.0"),
+        "apiinfo.version" if script.list["kept_growth"] == true => json!("8.0.0"),
         "apiinfo.version" if script.list["clone_8_0"] == true => json!("8.0.2"),
         "apiinfo.version" => json!("7.4.16"),
         "user.checkAuthentication" if body["params"]["token"] == TOKEN => {
-            json!({"userid": "3", "username": "synthetic", "roleid":"9", "type":"3"})
+            json!({"userid": "3", "username": "synthetic", "roleid":"9", "type":if script.list["memory_fixture"] == true {"2"} else {"3"}})
         }
         _ if !authorized => {
             return Json(json!({"jsonrpc": "2.0", "id": id, "error": {
@@ -91,13 +109,141 @@ async fn rpc(
             }}))
             .into_response();
         }
+        "host.get" if script.list["memory_fixture"] == true => {
+            let requested = body["params"]["hostids"].as_array().cloned().unwrap_or_default();
+            json!(requested.into_iter().filter_map(|host| {
+                let hostid = host.as_str()?;
+                if !["40001", "40002", "40003"].contains(&hostid) { return None; }
+                if script.list["memory_hidden_host"] == host { return None; }
+                Some(json!({"hostid":hostid,"host":format!("test-{hostid}"),"name":format!("Test {hostid}"),"status":"0"}))
+            }).collect::<Vec<_>>())
+        }
+        "item.get" if script.list["memory_fixture"] == true && body["params"].get("hostids").is_some() => {
+            let host = body["params"]["hostids"][0].as_str().unwrap_or_default();
+            let (item, free) = match host { "40001" => ("30001","30011"), "40002" => ("30002","30012"), "40003" => ("30003","30013"), _ => ("","") };
+            let mut candidates = vec![(item, "used", "31000")];
+            if script.list["memory_two_metrics"] == true { candidates.push((free, "free", "31001")); }
+            let mut rows: Vec<_> = candidates.into_iter().filter(|(id, _, _)| !id.is_empty() && script.list["memory_missing_item"] != *id).map(|(item, key, parent)|
+                json!({"itemid":item,"hostid":host,"key_":format!("zdashstitch.gui.memory.{key}"),"name":format!("Test memory {key}"),
+                "value_type":"3","units":if script.list["memory_changed_units"] == item {"%"} else {"B"},
+                "status":if script.list["memory_unknown_status"] == item {Value::Null} else if script.list["memory_disabled_item"] == item {json!("1")} else {json!("0")},"flags":"0","templateid":parent,"itemDiscovery":[],"hosts":[{"hostid":host,"name":"Test host"}]})).collect();
+            if script.list["memory_two_catalogs"] == true || script.list["copied_graph_cpu"] == true {
+                let cpu = match host { "40001" => "30101", "40002" => "30102", "40003" => "30103", _ => "" };
+                if !cpu.is_empty() && script.list["memory_missing_item"] != cpu {
+                    rows.push(json!({"itemid":cpu,"hostid":host,"key_":if script.list["memory_changed_key"] == cpu {"zdashstitch.e2e.cpu.other"} else {"zdashstitch.e2e.cpu.load"},"name":"Test CPU load",
+                        "value_type":if script.list["memory_changed_type"] == cpu {"3"} else {"0"},"units":if script.list["memory_changed_units"] == cpu {"B"} else {"%"},
+                        "status":if script.list["memory_unknown_status"] == cpu {Value::Null} else if script.list["memory_disabled_item"] == cpu {json!("1")} else {json!("0")},
+                        "flags":"0","templateid":"31100","itemDiscovery":[],"hosts":[{"hostid":host,"name":"Test host"}]}));
+                }
+            }
+            if body["params"]["countOutput"] == true { json!(rows.len().to_string()) } else { json!(rows) }
+        }
+        "item.get" if script.list["copied_graph_fixture"] == true && body["params"].get("selectHosts").is_some() => {
+            let requested = body["params"]["itemids"].as_array().cloned().unwrap_or_default();
+            json!(requested.iter().filter_map(|value| {
+                let id = value.as_str()?;
+                let (host, templateid, key, name, value_type, units) = match id {
+                    "30001" => ("40001", "31000", "zdashstitch.gui.memory.used", "Test memory used", "3", "B"),
+                    "30002" => ("40002", "31000", "zdashstitch.gui.memory.used", "Test memory used", "3", "B"),
+                    "30003" => ("40003", "31000", "zdashstitch.gui.memory.used", "Test memory used", "3", "B"),
+                    "30011" => ("40001", "31001", "zdashstitch.gui.memory.free", "Test memory free", "3", "B"),
+                    "30012" => ("40002", "31001", "zdashstitch.gui.memory.free", "Test memory free", "3", "B"),
+                    "30013" => ("40003", "31001", "zdashstitch.gui.memory.free", "Test memory free", "3", "B"),
+                    "31000" => ("60001", "0", "zdashstitch.gui.memory.used", "Test memory used", "3", "B"),
+                    "31001" => ("60001", "0", "zdashstitch.gui.memory.free", "Test memory free", "3", "B"),
+                    "30101" | "30102" | "30103" | "31100" if script.list["copied_graph_cpu"] == true => {
+                        let (host, parent) = match id {
+                            "30101" => ("40001", "31100"),
+                            "30102" => ("40002", "31100"),
+                            "30103" => ("40003", "31100"),
+                            _ => ("60001", "0"),
+                        };
+                        (host, parent, "zdashstitch.e2e.cpu.load", "Test CPU load", "0", "%")
+                    }
+                    _ => return None,
+                };
+                Some(json!({"itemid":id,"hostid":host,"key_":key,"name":name,"value_type":value_type,"units":units,"status":"0","flags":"0","templateid":templateid,"hosts":[{"hostid":host,"name":format!("Test {host}")}]}))
+            }).collect::<Vec<_>>())
+        }
+        "item.get" if script.list["memory_fixture"] == true && body["params"].get("selectDiscoveryData").is_some() => {
+            let requested = body["params"]["itemids"].as_array().cloned().unwrap_or_default();
+            json!(requested.into_iter().filter_map(|value| {
+                let item = value.as_str()?;
+                let host = match item { "30001" | "30011" | "30101" => "40001", "30002" | "30012" | "30102" => "40002", "30003" | "30013" | "30103" => "40003", _ => return None };
+                if script.list["memory_missing_item"] == item { return None; }
+                if ["30101","30102","30103"].contains(&item) && (script.list["memory_two_catalogs"] == true || script.list["copied_graph_cpu"] == true) {
+                    return Some(json!({"itemid":item,"hostid":host,"key_":if script.list["memory_changed_key"] == item {"zdashstitch.e2e.cpu.other"} else {"zdashstitch.e2e.cpu.load"},"value_type":if script.list["memory_changed_type"] == item {"3"} else {"0"},
+                        "units":if script.list["memory_changed_units"] == item {"B"} else {"%"},
+                        "status":if script.list["memory_unknown_status"] == item {Value::Null} else if script.list["memory_disabled_item"] == item {json!("1")} else {json!("0")},"flags":"0"}));
+                }
+                let key = if ["30011","30012","30013"].contains(&item) { "free" } else { "used" };
+                Some(json!({"itemid":item,"hostid":host,"key_":format!("zdashstitch.gui.memory.{key}"),"value_type":"3",
+                    "units":if script.list["memory_changed_units"] == item {"%"} else {"B"},"status":"0","flags":"0"}))
+            }).collect::<Vec<_>>())
+        }
+        "item.get" if script.list["memory_fixture"] == true && body["params"].get("itemids").is_some() => {
+            let item = body["params"]["itemids"][0].as_str().unwrap_or_default();
+            match item {
+                "30001" | "30002" | "30003" => json!([{"itemid":item,"hostid":"40001","templateid":"31000","uuid":""}]),
+                "30011" | "30012" | "30013" => json!([{"itemid":item,"hostid":"40001","templateid":"31001","uuid":""}]),
+                "31000" => json!([{"itemid":"31000","hostid":"60001","templateid":"0","uuid":"2fc5c02cd2d64ee4bee52cabb3f0dd75"}]),
+                "31001" => json!([{"itemid":"31001","hostid":"60001","templateid":"0","uuid":"8fae893574e04888aa7b0910c6a73869"}]),
+                "30101" | "30102" | "30103" if script.list["memory_two_catalogs"] == true || script.list["copied_graph_cpu"] == true => json!([{"itemid":item,"hostid":"40001","templateid":"31100","uuid":""}]),
+                "31100" if script.list["copied_graph_cpu"] == true => json!([{"itemid":"31100","hostid":"60001","templateid":"0","uuid":"0d7929bdec5b4b198fe24320e4600cab"}]),
+                "31100" if script.list["memory_two_catalogs"] == true => json!([{"itemid":"31100","hostid":"60002","templateid":"0","uuid":if script.list["memory_changed_uuid"] == true {"ad7929bdec5b4b198fe24320e4600cab"} else {"0d7929bdec5b4b198fe24320e4600cab"}}]),
+                _ => json!([]),
+            }
+        }
+        "template.get" if script.list["memory_fixture"] == true && body["params"]["templateids"] == json!(["60001"]) =>
+            json!([{"templateid":"60001","uuid":"02735609c8974bc7bc7c607d6339cb03"}]),
+        "template.get" if script.list["memory_two_catalogs"] == true && body["params"]["templateids"] == json!(["60002"]) =>
+            json!([{"templateid":"60002","uuid":"bdf9b7327ae34f1db3e9390f5169dfb1"}]),
         "dashboard.get"
-            if script.list["lld_fixture"] == true
+            if (script.list["lld_fixture"] == true || script.list["memory_fixture"] == true)
                 && body["params"]["dashboardids"] == json!(["99999"]) =>
         {
-            json!([script.list["created"]])
+            let mut observed = script.list["created"].clone();
+            if let Some((path, value)) = script.list["copied_pair_readback_patch"].as_array()
+                .and_then(|patch| match patch.as_slice() { [path, value] => Some((path.as_str()?, value)), _ => None })
+            {
+                *observed.pointer_mut(path).unwrap_or_else(|| panic!("pair read-back field")) = value.clone();
+            }
+            if script.list["copied_pair_swap_widgets"] == true {
+                observed["pages"][0]["widgets"].as_array_mut().unwrap_or_else(|| panic!("pair widgets")).swap(0, 1);
+            }
+            if script.list["copied_pair_swap_pages"] == true {
+                observed["pages"].as_array_mut().unwrap_or_else(|| panic!("pair pages")).swap(0, 1);
+            }
+            if script.list["copied_pair_swap_rows"] == true {
+                let fields = &mut observed["pages"][0]["widgets"][1]["fields"];
+                let first = fields[1]["value"].take();
+                let second = fields[3]["value"].take();
+                fields[1]["value"] = second;
+                fields[3]["value"] = first;
+            }
+            if script.list["copied_pair_reorder_fields"] == true {
+                for page in observed["pages"].as_array_mut().unwrap_or_else(|| panic!("pair pages")) {
+                    for widget in page["widgets"].as_array_mut().unwrap_or_else(|| panic!("pair widgets")) {
+                        widget["fields"].as_array_mut().unwrap_or_else(|| panic!("pair fields")).reverse();
+                    }
+                }
+            }
+            if let Some(name) = script.list["copied_graph_readback_changed"].as_str() {
+                let widget = &mut observed["pages"][0]["widgets"][0];
+                if let Some(fields) = widget["fields"].as_array_mut()
+                    && let Some(field) = fields.iter_mut().find(|field| field["name"] == name)
+                {
+                    field["value"] = script.list["copied_graph_readback_value"]
+                        .as_str()
+                        .map_or_else(|| json!("F0F0F0"), |value| json!(value));
+                }
+            }
+            json!([observed])
         }
         "dashboard.get" if body["params"].get("dashboardids").is_some() => {
+            if script.list["copied_pair_source_unavailable"] == true {
+                panic!("publication unexpectedly read the copied source dashboard");
+            }
             if script.snapshots.len() > 1 {
                 script.snapshots.pop_front().unwrap_or(Value::Null)
             } else {
@@ -108,6 +254,16 @@ async fn rpc(
                     .unwrap_or_else(|| json!([]))
             }
         }
+        "dashboard.get" if script.list["kept_growth"] == true => json!([]),
+        "dashboard.get" if script.list["copied_pair_name_conflict"] == true => {
+            let mut collision = script.snapshots.front().unwrap_or_else(|| panic!("source fixture"))[0].clone();
+            collision["name"] = body["params"]["filter"]["name"][0].clone();
+            json!([collision])
+        }
+        "dashboard.get" if script.list["memory_fixture"] == true && script.list["memory_show_created"] == true => {
+            if body["params"]["countOutput"] == true { json!("1") } else { json!([script.list["created"]]) }
+        }
+        "dashboard.get" if script.list["memory_fixture"] == true => json!([]),
         "dashboard.get" if script.list["lld_fixture"] == true => json!([]),
         "dashboard.get" => script.list.clone(),
         "host.get" if script.list["blueprint_fixture"] == true
@@ -128,16 +284,52 @@ async fn rpc(
             clone_8_0::lookup(&script.list, &method, &body["params"])
         }
         "dashboard.create"
-            if script.list["lld_fixture"] == true && script.list["verified_create"] == true =>
+            if (script.list["lld_fixture"] == true || script.list["memory_fixture"] == true) && script.list["verified_create"] == true =>
         {
             let mut created = body["params"].clone();
             created["dashboardid"] = json!("99999");
             created["userid"] = json!("3");
+            if script.list["memory_fixture"] == true {
+                created["users"] = json!([]);
+                created["userGroups"] = json!([]);
+                created["pages"][0]["dashboard_pageid"] = json!("999991");
+                created["pages"][0]["widgets"][0]["widgetid"] = json!("999992");
+                if script.list["copied_graph_pair"] == true
+                    && let Some(widgets) = created["pages"][0]["widgets"].as_array_mut()
+                {
+                    for (index, widget) in widgets.iter_mut().enumerate().skip(1) {
+                        widget["widgetid"] = json!((999_994 + index).to_string());
+                    }
+                }
+                if script.list["copied_graph_pair"] == true
+                    && let Some(page) = created["pages"].get_mut(1)
+                {
+                    page["dashboard_pageid"] = json!("998991");
+                    for (index, widget) in page["widgets"].as_array_mut().unwrap_or_else(|| panic!("pair widgets")).iter_mut().enumerate() {
+                        widget["widgetid"] = json!((998_992 + index).to_string());
+                    }
+                }
+                if script.list["copied_graph_pair"] == true
+                    && let Some(page) = created["pages"].get_mut(2)
+                {
+                    page["dashboard_pageid"] = json!("997991");
+                    for (index, widget) in page["widgets"].as_array_mut().unwrap_or_else(|| panic!("pair widgets")).iter_mut().enumerate() {
+                        widget["widgetid"] = json!((997_992 + index).to_string());
+                    }
+                }
+                if script.list["memory_two_catalogs"] == true {
+                    created["pages"][1]["dashboard_pageid"] = json!("999993");
+                    created["pages"][1]["widgets"][0]["widgetid"] = json!("999994");
+                }
+            }
             script.list["created"] = created;
+            if script.list["memory_drop_create_response"] == true {
+                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            }
             json!({"dashboardids":["99999"]})
         }
-        "role.get" if script.list["lld_fixture"] == true => {
-            json!([{"roleid":"9","type":"3","rules":{"api.access":"1","api.mode":"0","api":[],"actions":[{"name":"edit_dashboards","status":if script.list["deny_create"] == true { "0" } else { "1" }}]}}])
+        "role.get" if script.list["lld_fixture"] == true || script.list["memory_fixture"] == true => {
+            json!([{"roleid":"9","type":if script.list["memory_fixture"] == true {"2"} else {"3"},"rules":{"api.access":"1","api.mode":"0","api":[],"actions":[{"name":"edit_dashboards","status":if script.list["deny_create"] == true { "0" } else { "1" }}]}}])
         }
         "item.get" if script.list["preview_sources"] == true && body["params"].get("selectHosts").is_some() && body["params"].get("selectValueMap").is_none() => {
             if script.list["preview_failure"] == true {
@@ -265,9 +457,18 @@ async fn rpc(
         "host.get" if body["params"]["hostids"] == json!(["40001"]) => json!([
             {"hostid":"40001","host":"synthetic-host","name":if script.list["pattern_host_changed"] == true { "db-new" } else { "Synthetic host" }}
         ]),
-        "item.get" if script.list["preview_sources"] == true && body["params"].get("selectValueMap").is_some() => json!([
-            {"itemid":"30001", "hostid":"40001", "name":"Memory used", "value_type":"3", "units":"B", "valuemapid":"0", "valuemap":[], "hosts":[{"hostid":"40001", "name":"Node A"}]}
-        ]),
+        "item.get" if script.list["preview_sources"] == true && body["params"].get("selectValueMap").is_some() => {
+            let requested = body["params"]["itemids"].as_array();
+            json!([
+                ("30001", "40001", "Node A"),
+                ("30002", "40002", "Node B"),
+            ].into_iter().filter(|(itemid, _, _)| {
+                requested.is_some_and(|ids| ids.iter().any(|id| id == *itemid))
+            }).map(|(itemid, hostid, name)| json!({
+                    "itemid":itemid, "hostid":hostid, "name":"Memory used", "value_type":"3", "units":"B",
+                    "valuemapid":"0", "valuemap":[], "hosts":[{"hostid":hostid, "name":name}]
+            })).collect::<Vec<_>>())
+        }
         "item.get" => json!([
             {"itemid": "30001", "value_type": "3", "units": "", "valuemapid": "0", "valuemap": []}
         ]),
@@ -2231,6 +2432,262 @@ async fn server_routes_need_the_active_connection() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn static_widget_appearance_is_read_only_before_and_after_copying() {
+    let mut source = dashboard("Global view fixture");
+    let widgets = [
+        (
+            "clock",
+            json!([{"type":0,"name":"clock_type","value":"0"},{"type":4,"name":"itemid.0","value":"987654321"}]),
+        ),
+        (
+            "hostavail",
+            json!([{"type":0,"name":"layout","value":"1"},{"type":0,"name":"only_totals","value":"0"}]),
+        ),
+        (
+            "problems",
+            json!([{"type":0,"name":"show","value":"3"},{"type":1,"name":"problem","value":"Private example"}]),
+        ),
+        (
+            "problemsbysv",
+            json!([{"type":0,"name":"show_type","value":"1"},{"type":0,"name":"layout","value":"0"}]),
+        ),
+        (
+            "systeminfo",
+            json!([{"type":0,"name":"info_type","value":"1"}]),
+        ),
+        (
+            "tophosts",
+            json!([
+                {"type":1,"name":"columns.0.name","value":"Host name"},
+                {"type":1,"name":"columns.1.name","value":"Example secret"},
+                {"type":1,"name":"columns.2.name","value":"Processes"},
+                {"type":1,"name":"columns.2.item","value":"EXAMPLE._itemid"}
+            ]),
+        ),
+        ("vendor.unknown", json!([])),
+    ];
+    source["pages"][0]["widgets"] = json!(
+        widgets
+            .iter()
+            .enumerate()
+            .map(|(index, (kind, fields))| {
+                json!({"widgetid":(50100 + index).to_string(),"type":kind,"name":"","x":0,
+            "y":index * 2,"width":12,"height":2,"view_mode":if index == 0 { 1 } else { 0 },
+            "fields":fields})
+            })
+            .collect::<Vec<_>>()
+    );
+    let expected = [
+        json!({"kind":"clock","show_header":false,"clock_type":0,"time_type":null,"time_format":null,"time_seconds":null}),
+        json!({"kind":"hostavail","show_header":true,"layout":1,"only_totals":false}),
+        json!({"kind":"problems","show_header":true,"show":3,"show_tags":null,"show_timeline":null,"row_limit":null}),
+        json!({"kind":"problemsbysv","show_header":true,"show_type":1,"layout":0}),
+        json!({"kind":"systeminfo","show_header":true,"info_type":1,"show_update_details":null}),
+        json!({"kind":"tophosts","show_header":true,"order":null,"row_limit":null,
+            "column_titles":["host_name",null,"processes"],"column_titles_partial":true}),
+    ];
+    let check = |response: &Value| {
+        let widgets = response["pages"][0]["widgets"]
+            .as_array()
+            .unwrap_or_else(|| panic!("preview widgets"));
+        for (widget, appearance) in widgets.iter().zip(&expected) {
+            assert_eq!(&widget["static_appearance"], appearance);
+        }
+        assert!(widgets[expected.len()].get("static_appearance").is_none());
+        let json = response.to_string();
+        for hidden in [
+            "987654321",
+            "Private example",
+            "Example secret",
+            "EXAMPLE._itemid",
+            "columns.0.name",
+        ] {
+            assert!(!json.contains(hidden), "unexpected snapshot field");
+        }
+    };
+    for (flags, version) in [(json!({"exact_8_0":true}), "8.0.0"), (json!({}), "7.4.16")] {
+        let mut app = App::start(Script {
+            snapshots: VecDeque::from([json!([source])]),
+            list: flags,
+            methods: Vec::new(),
+        })
+        .await;
+        let connection = app.connect().await;
+        let server_path = format!("/api/server/{connection}/dashboards/501");
+        let (status, preview) = app.call("GET", &server_path, None).await;
+        assert_eq!(status, StatusCode::OK, "{version}: {preview}");
+        check(&preview);
+        assert_eq!(app.stored_files(), 0);
+
+        let (status, imported) = app
+            .call(
+                "POST",
+                &format!("{server_path}/import"),
+                Some(json!({"scope":"dashboard"})),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{version}: {imported}");
+        let local_id = imported["local_id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("local copy ID"));
+        let methods = app.methods();
+        app.reopen().await;
+        let (status, detail) = app
+            .call("GET", &format!("/api/drafts/{local_id}"), None)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{version}: {detail}");
+        check(&detail);
+        assert_eq!(app.methods(), methods);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::unwrap_used)]
+async fn offline_static_preview_requires_an_exact_observation_and_reopens_without_rpc() {
+    let mut source = dashboard("Offline preview");
+    let pages = source["pages"].as_array_mut().unwrap();
+    pages.truncate(1);
+    pages[0]["widgets"] = json!([{
+        "widgetid":"50100", "type":"clock", "name":"Clock",
+        "x":"0", "y":"0", "width":"12", "height":"3", "view_mode":"0",
+        "fields":[{"type":"0", "name":"clock_type", "value":"1"}]
+    }]);
+    for (flags, version, exact, scope) in [
+        (json!({"exact_8_0":true}), "8.0.0", true, "dashboard"),
+        (json!({}), "7.4.16", true, "page"),
+        (json!({"short_8_0":true}), "8.0", false, "page"),
+    ] {
+        let mut app = App::start(Script {
+            snapshots: VecDeque::from([json!([source])]),
+            list: flags,
+            methods: Vec::new(),
+        })
+        .await;
+        let connection = app.connect().await;
+        let server_path = format!("/api/server/{connection}/dashboards/501");
+        let request = if scope == "page" {
+            json!({"scope":"page", "dashboard_pageid":"5010"})
+        } else {
+            json!({"scope":"dashboard"})
+        };
+        let (status, imported) = app
+            .call("POST", &format!("{server_path}/import"), Some(request))
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{version}: {imported}");
+        let id = imported["local_id"].as_str().unwrap();
+        let reads = app.methods();
+        let (status, converted) = app
+            .call(
+                "POST",
+                &format!("/api/drafts/{id}/make-portable"),
+                Some(json!({})),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{version}: {converted}");
+        let id = converted["local_id"].as_str().unwrap();
+        app.reopen().await;
+        let (status, opened) = if scope == "page" {
+            app.call("GET", &format!("/api/library/offline-pages/{id}"), None)
+                .await
+        } else {
+            app.call(
+                "GET",
+                &format!("/api/library/offline-dashboards/{id}/pages/page-1"),
+                None,
+            )
+            .await
+        };
+        assert_eq!(status, StatusCode::OK, "{version}: {opened}");
+        if exact {
+            assert_eq!(
+                opened["static_appearances"]["widget-1"],
+                json!({
+                    "kind":"clock", "show_header":true, "clock_type":1,
+                    "time_type":null, "time_format":null, "time_seconds":null
+                })
+            );
+        } else {
+            assert!(opened.get("static_appearances").is_none(), "{opened}");
+        }
+        assert!(opened.get("preview_evidence").is_none());
+        assert!(!opened.to_string().contains("50100"));
+        assert_eq!(
+            app.methods(),
+            reads,
+            "{version}: conversion and reopening are offline"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn copied_item_preview_reopens_without_network_or_raw_ids() {
+    let mut source = dashboard("Item preview");
+    source["pages"][0]["widgets"] = json!([{
+        "widgetid":"50100", "type":"item", "name":"Memory", "x":"0", "y":"0", "width":"24", "height":"6", "view_mode":"0",
+        "fields":[{"type":"4", "name":"itemid.0", "value":"30001"}, {"type":"1", "name":"bg_color", "value":"AABBCC"}]
+    }]);
+    let mut app = App::start(Script {
+        snapshots: VecDeque::from([json!([source])]),
+        list: json!({"exact_8_0":true,"preview_sources":true}),
+        methods: Vec::new(),
+    })
+    .await;
+    let connection = app.connect().await;
+    let (status, imported) = app
+        .call(
+            "POST",
+            &format!("/api/server/{connection}/dashboards/501/import"),
+            Some(json!({"scope":"dashboard"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{imported}");
+    let local_id = imported["local_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("local copy ID"));
+    let path = format!("/api/drafts/{local_id}");
+    let methods = app.methods();
+    for _ in 0..2 {
+        let (status, detail) = app.call("GET", &path, None).await;
+        assert_eq!(status, StatusCode::OK, "{detail}");
+        assert_eq!(
+            detail["pages"][0]["widgets"][0]["item_appearance"],
+            json!({"background":"AABBCC", "value_color":null, "description":null, "host_name":"Node A", "item_name":"Memory used"})
+        );
+    }
+    app.reopen().await;
+    let (status, detail) = app.call("GET", &path, None).await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(
+        detail["pages"][0]["widgets"][0]["item_appearance"]["item_name"],
+        "Memory used"
+    );
+    let storage = app
+        .storage
+        .path()
+        .join("workcopies")
+        .join(local_id)
+        .join("workcopy.json");
+    let bytes = std::fs::read(&storage).unwrap_or_else(|error| panic!("read workcopy: {error}"));
+    let mut old: Value =
+        serde_json::from_slice(&bytes).unwrap_or_else(|error| panic!("parse workcopy: {error}"));
+    let saved = old["local_metadata"]["items"]["30001"]
+        .as_object_mut()
+        .unwrap_or_else(|| panic!("fixture item metadata"));
+    saved.remove("display_name");
+    saved.remove("owner_name");
+    let bytes = serde_json::to_vec(&old).unwrap_or_else(|error| panic!("encode workcopy: {error}"));
+    std::fs::write(&storage, bytes).unwrap_or_else(|error| panic!("write workcopy: {error}"));
+    app.reopen().await;
+    let (status, old_detail) = app.call("GET", &path, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        old_detail["pages"][0]["widgets"][0]["item_appearance"],
+        json!({"background":"AABBCC", "value_color":null, "description":null, "host_name":null, "item_name":null})
+    );
+    assert_eq!(app.methods(), methods);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn copied_graph_appearance_survives_reopening() {
     let mut source = dashboard("Memory test");
     source["pages"][0]["widgets"] = json!([{
@@ -2243,6 +2700,15 @@ async fn copied_graph_appearance_survives_reopening() {
             {"type":"0", "name":"legend", "value":"0"},
             {"type":"0", "name":"lefty", "value":"0"}]
     }]);
+    source["pages"][1] = json!({
+        "dashboard_pageid":"5011", "name":"Second page", "display_period":"0",
+        "widgets":[{
+            "widgetid":"50101", "type":"svggraph", "name":"Capacity", "x":"0", "y":"0", "width":"24", "height":"6", "view_mode":"1",
+            "fields":[{"type":"0", "name":"ds.0.dataset_type", "value":"0"},
+                {"type":"4", "name":"ds.0.itemids.0", "value":"30002"},
+                {"type":"1", "name":"ds.0.color.0", "value":"DDEEFF"}]
+        }]
+    });
     let mut app = App::start(Script {
         snapshots: VecDeque::from([json!([source])]),
         list: json!({"exact_8_0":true,"preview_sources":true}),
@@ -2335,6 +2801,15 @@ async fn copied_graph_appearance_survives_reopening() {
     assert_eq!(
         reopened["pages"][0]["widgets"][0]["graph_appearance"]["datasets"][0]["sources"],
         json!([{"host_name":"Node A", "item_name":"Memory used", "units":"B", "color":"AABBCC"}])
+    );
+    assert_eq!(reopened["pages"][1]["name"], "Second page");
+    let capacity = &reopened["pages"][1]["widgets"][0]["graph_appearance"];
+    assert_eq!(capacity["show_header"], false);
+    assert_eq!(capacity["colors"], json!(["DDEEFF"]));
+    assert_eq!(capacity["references"], json!([]));
+    assert_eq!(
+        capacity["datasets"][0]["sources"],
+        json!([{"host_name":"Node B", "item_name":"Memory used", "units":"B", "color":"DDEEFF"}])
     );
     assert!(
         !app.methods()
@@ -3385,6 +3860,12 @@ async fn portable_dynamic_masks_persist_and_revalidate_confirmation() {
             .map(Vec::len),
         Some(2)
     );
+    let mut same_host = multi.clone();
+    same_host["targets"][1]["host"]["hostid"] = same_host["targets"][0]["host"]["hostid"].clone();
+    assert_ne!(
+        app.call("POST", &review_path, Some(same_host)).await.0,
+        StatusCode::OK
+    );
     multi["targets"][1]["slot_id"] = json!("first");
     assert_ne!(
         app.call("POST", &review_path, Some(multi)).await.0,
@@ -3532,6 +4013,51 @@ async fn portable_dynamic_masks_persist_and_revalidate_confirmation() {
             .is_err(),
         "fields using one role must not disagree on targets"
     );
+    drop(guard);
+    let (other_address, _) = zabbix(Script {
+        list: json!({"pattern_global":true}),
+        ..Script::default()
+    })
+    .await;
+    let (status, profile) = app
+        .call(
+            "POST",
+            "/api/connections",
+            Some(json!({
+                "name":"Independent synthetic lab","address":other_address,
+                "auth":{"method":"api_token","store_token":false},"trust":{"kind":"system"},
+                "confirm_plain_http_token_storage":true
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let other = profile["local_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("other connection"));
+    let (status, _) = app
+        .call(
+            "POST",
+            &format!("/api/connections/{other}/connect"),
+            Some(json!({"secret":TOKEN})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let same_ids = json!({"revision":dashboard.revision,"page_index":0,"widget_index":0,"field_index":1,
+        "targets":[{"slot_id":"first","host":{"hostid":"40002","host":"ignored","name":"ignored"}}]});
+    let (status, other_preview) = app
+        .call(
+            "POST",
+            &format!("/api/drafts/{local}/portable-pattern-review"),
+            Some(same_ids.clone()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(other_preview["visible_matches"], preview["visible_matches"]);
+    assert_ne!(other_preview["fingerprint"], preview["fingerprint"]);
+    let (status, _) = app.call("POST", &format!("/api/drafts/{local}/portable-pattern-confirm"), Some(json!({
+        "review":same_ids,"fingerprint":preview["fingerprint"],"acknowledge_visible_outside":true
+    }))).await;
+    assert_eq!(status, StatusCode::CONFLICT);
     assert!(
         !app.methods()
             .iter()

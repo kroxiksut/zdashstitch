@@ -271,6 +271,11 @@
     "message": "Создано из этой копии",
     "placeholders": {}
   },
+  "drafts.editor.prepare_title": { "message": "Подготовить копию к редактированию", "placeholders": {} },
+  "drafts.editor.prepare_help": { "message": "Проверьте, какие виджеты и источники можно перенести в редактируемый локальный черновик. Панель на сервере не изменится.", "placeholders": {} },
+  "drafts.editor.prepare_action": { "message": "Проверить возможность редактирования…", "placeholders": {} },
+  "drafts.editor.add_from_library": { "message": "Добавить виджет из библиотеки…", "placeholders": {} },
+  "drafts.editor.add_from_library_help": { "message": "В разделе «Структура» выберите страницу и вставьте поддерживаемую заготовку виджета из библиотеки. Другие типы виджетов пока могут быть недоступны для редактирования.", "placeholders": {} },
   "drafts.action.make_portable": {
     "message": "Сделать переносимой для экспорта…",
     "placeholders": {}
@@ -365,6 +370,10 @@
   },
   "drafts.portable.blocker.dashboard_rotation_unsupported": {
     "message": "Переносимый формат не сохраняет настройку автозапуска слайд-шоу этой панели. Можно взять отдельную страницу.",
+    "placeholders": {}
+  },
+  "drafts.portable.blocker.page_period_unsupported": {
+    "message": "Период отображения страницы нельзя перенести с исходного сервера.",
     "placeholders": {}
   },
   "drafts.portable.blocker.dashboard_period_unsupported": {
@@ -570,6 +579,10 @@
   "drafts.rename.done": {
     "message": "Переименовано: «{name}»",
     "placeholders": {"name": "text"}
+  },
+  "drafts.copy_dated": {
+    "message": "{name} — копия {date}",
+    "placeholders": {"name": "text", "date": "text"}
   },
   "drafts.copy_name": {
     "message": "{name} (копия {number})",

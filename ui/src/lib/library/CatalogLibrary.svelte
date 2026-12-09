@@ -4,6 +4,7 @@
   import { Button } from '../components';
   import type { I18n } from '../i18n';
   import ReusableLibrary from './ReusableLibrary.svelte';
+  import { templateImportError } from './template-import-errors';
   import { createCatalogClient, type CatalogDeletionPreview, type CatalogPreview, type CatalogSummary, type LibraryIndex, type LibraryPageSummary, type OfflinePage, type SnapshotSummary, type SnapshotComparison, type SnapshotDeletionPreview } from './client';
 
   let { i18n, ontaken }: { i18n: I18n; ontaken?: (page: OfflinePage) => void } = $props();
@@ -224,7 +225,7 @@
                   {/each}
                 </ul>
               {:else}
-                <p>{i18n.t('template_import.rejected', { code: file.code })}
+                <p>{templateImportError(i18n, file.code)}
                   {#if file.line !== null && file.column !== null}
                     {i18n.t('template_import.position', { line: file.line, column: file.column })}
                   {/if}

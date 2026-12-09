@@ -2,8 +2,9 @@
 
 use axum::{extract::Query, http::Uri};
 use zdashstitch_application::{
-    CloneLldRow, ClonePatternReviewRequest, ClonePublicationRequest, CloneSeriesOption,
-    CloneSetupRequest, DashboardAccessState, SavedCloneWorkcopy,
+    CloneGrowthEdit, CloneGrowthEditRequest, CloneGrowthPreview, CloneLldRow,
+    ClonePatternReviewRequest, ClonePublicationRequest, CloneSeriesOption, CloneSetupRequest,
+    DashboardAccessState, SavedCloneGrowth, SavedCloneWorkcopy,
     clone_mapping::ClonePatternRequirement, plan_clone_dashboard_with_access,
 };
 
@@ -59,6 +60,14 @@ pub(super) fn routes() -> Router<LocalSecurity> {
             post(preview_growth),
         )
         .route("/drafts/{local_id}/clone/{clone_id}", get(open))
+        .route(
+            "/drafts/{local_id}/clone/{clone_id}/growth",
+            get(growth_options).post(edit_growth),
+        )
+        .route(
+            "/drafts/{local_id}/clone/{clone_id}/growth/hosts",
+            get(growth_hosts),
+        )
         .route(
             "/drafts/{local_id}/clone/{clone_id}/comparison",
             get(comparison),
@@ -435,6 +444,7 @@ struct SetupBody {
     unattributed: usize,
     growth_samples: Vec<CloneSeriesOption>,
     review_visible_patterns: bool,
+    keep_pair_growth: bool,
 }
 
 async fn setup(
@@ -474,6 +484,7 @@ async fn setup(
                     unattributed: setup.inventory.unattributed.len(),
                     growth_samples: setup.growth_samples,
                     review_visible_patterns: setup.review_visible_patterns,
+                    keep_pair_growth: setup.keep_pair_growth,
                 })
             },
         )
@@ -611,6 +622,9 @@ struct DraftBody {
     widgets: usize,
     changed: usize,
     targets: Vec<String>,
+    local_fingerprint: String,
+    growth: Vec<SavedCloneGrowth>,
+    can_extend_growth: bool,
     kept_fields: Vec<String>,
     kept_digest: Option<String>,
     missing_contracts: Vec<&'static str>,
@@ -651,9 +665,8 @@ fn draft_body(
         .flat_map(|mapping| &mapping.references)
         .filter(|reference| !reference.targets.is_empty())
         .count();
-    let last_outcome = journal
-        .list()
-        .map_err(|error| journal_failure(&error))?
+    let listing = journal.list().map_err(|error| journal_failure(&error))?;
+    let last_outcome = listing
         .entries
         .iter()
         .filter(|entry| {
@@ -665,18 +678,27 @@ fn draft_body(
         })
         .max_by_key(|entry| entry.confirmed_at_ms)
         .map(OutcomeBody::from_entry);
+    let growth = branch.saved_growth();
     Ok(DraftBody {
         clone_id: branch.local_id().to_owned(),
         name: intent.target_name().to_owned(),
         pages: analysis.page_count,
         widgets: analysis.widget_count,
-        changed,
+        changed: changed + growth.len(),
         targets: intent
             .target()
             .hosts
             .iter()
             .map(|host| host.name.clone())
             .collect(),
+        local_fingerprint: branch.local().fingerprint().to_owned(),
+        growth,
+        can_extend_growth: branch.can_extend_kept_growth()
+            && blocked.is_none()
+            && !listing
+                .entries
+                .iter()
+                .any(|entry| sent_clone_entry(entry, branch.local_id())),
         kept_fields,
         kept_digest,
         missing_contracts,
@@ -684,6 +706,34 @@ fn draft_body(
         blocked,
         last_outcome,
     })
+}
+
+fn sent_clone_entry(entry: &zdashstitch_application::JournalEntry, clone_id: &str) -> bool {
+    entry.intent == "clone_dashboard"
+        && entry.sends > 0
+        && entry
+            .source
+            .as_ref()
+            .is_some_and(|source| source.local_id == clone_id)
+}
+
+fn ensure_growth_journal_safe(journal: &PublishJournal, clone_id: &str) -> Result<(), Refusal> {
+    let listing = journal.list().map_err(|error| journal_failure(&error))?;
+    if listing
+        .damaged
+        .iter()
+        .any(|entry| entry.may_belong_to_source(clone_id))
+    {
+        return Err(code(StatusCode::CONFLICT, "journal_damaged"));
+    }
+    if listing
+        .entries
+        .iter()
+        .any(|entry| sent_clone_entry(entry, clone_id))
+    {
+        return Err(code(StatusCode::CONFLICT, "clone_local_changed"));
+    }
+    Ok(())
 }
 
 fn load_branch(
@@ -698,6 +748,116 @@ fn load_branch(
         return Err(code(StatusCode::NOT_FOUND, "workcopy_not_found"));
     }
     Ok(branch)
+}
+
+async fn growth_options(
+    Extension(connections): Extension<ConnectionsHandle>,
+    Extension(drafts): Extension<DraftsHandle>,
+    PathParams((local_id, clone_id)): PathParams<(String, String)>,
+) -> Response {
+    respond(
+        run(
+            connections,
+            drafts,
+            move |service, journal, connections| async move {
+                let guard = connections.ok_or_else(|| failure(not_connected()))?;
+                let guard = guard.lock().await;
+                let branch = load_branch(&service, &local_id, &clone_id)?;
+                let connection = &branch.draft().intent().source().connection_id;
+                ensure_draft_connection(&guard, connection).map_err(failure)?;
+                let reader = guard.reader().ok_or_else(|| failure(not_connected()))?;
+                ensure_growth_journal_safe(&journal, &clone_id)?;
+                service
+                    .clone_growth_edit_options(reader, &branch)
+                    .await
+                    .map_err(workcopy_failure)
+            },
+        )
+        .await,
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GrowthHostQuery {
+    #[serde(default)]
+    search: String,
+    expected_local_fingerprint: String,
+}
+
+async fn growth_hosts(
+    Extension(connections): Extension<ConnectionsHandle>,
+    Extension(drafts): Extension<DraftsHandle>,
+    PathParams((local_id, clone_id)): PathParams<(String, String)>,
+    uri: Uri,
+) -> Response {
+    let Ok(Query(query)) = Query::<GrowthHostQuery>::try_from_uri(&uri) else {
+        return code(StatusCode::BAD_REQUEST, "request_invalid").into_response();
+    };
+    if query.search.chars().count() > 128 || query.expected_local_fingerprint.len() != 64
+        || !query.expected_local_fingerprint.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+        return code(StatusCode::BAD_REQUEST, "request_invalid").into_response();
+    }
+    respond(run(connections, drafts, move |service, journal, connections| async move {
+        let guard = connections.ok_or_else(|| failure(not_connected()))?;
+        let guard = guard.lock().await;
+        let branch = load_branch(&service, &local_id, &clone_id)?;
+        ensure_draft_connection(&guard, &branch.draft().intent().source().connection_id).map_err(failure)?;
+        let reader = guard.reader().ok_or_else(|| failure(not_connected()))?;
+        ensure_growth_journal_safe(&journal, &clone_id)?;
+        let found = service.clone_growth_hosts(reader, &branch, &query.expected_local_fingerprint, &query.search).await
+            .map_err(|error| match error.code() {
+                "clone_local_changed" | "clone_mapping_changed" | "clone_intent_source_changed" | "clone_intent_server_changed" | "clone_growth_selection_invalid" => code(StatusCode::CONFLICT, error.code()),
+                _ => workcopy_failure(error),
+            })?;
+        ensure_growth_journal_safe(&journal, &clone_id)?;
+        Ok(found)
+    }).await)
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum GrowthEditBody {
+    Preview(CloneGrowthPreview),
+    Saved(Box<DraftBody>),
+}
+
+async fn edit_growth(
+    Extension(connections): Extension<ConnectionsHandle>,
+    Extension(drafts): Extension<DraftsHandle>,
+    PathParams((local_id, clone_id)): PathParams<(String, String)>,
+    body: Bytes,
+) -> Response {
+    let request: CloneGrowthEditRequest = match parse(&body) {
+        Ok(request) => request,
+        Err(error) => return error.into_response(),
+    };
+    respond(
+        run(
+            connections,
+            drafts,
+            move |service, journal, connections| async move {
+                let guard = connections.ok_or_else(|| failure(not_connected()))?;
+                let guard = guard.lock().await;
+                let branch = load_branch(&service, &local_id, &clone_id)?;
+                let connection = &branch.draft().intent().source().connection_id;
+                ensure_draft_connection(&guard, connection).map_err(failure)?;
+                let reader = guard.reader().ok_or_else(|| failure(not_connected()))?;
+                ensure_growth_journal_safe(&journal, &clone_id)?;
+                match service
+                    .edit_saved_clone_growth(reader, branch, request)
+                    .await
+                    .map_err(workcopy_failure)?
+                {
+                    CloneGrowthEdit::Preview(preview) => Ok(GrowthEditBody::Preview(preview)),
+                    CloneGrowthEdit::Saved(branch) => draft_body(&service, &journal, &branch)
+                        .map(Box::new)
+                        .map(GrowthEditBody::Saved),
+                }
+            },
+        )
+        .await,
+    )
 }
 
 async fn save(

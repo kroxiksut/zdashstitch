@@ -352,6 +352,8 @@ impl AddWidgetEntry {
                 .count() as u32,
             blueprint_id: Some(self.blueprint_id.clone()),
             graph_appearance: super::view::graph_appearance(&display),
+            item_appearance: None,
+            static_appearance: None,
         }
     }
 

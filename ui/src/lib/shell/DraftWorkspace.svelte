@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import type { I18n } from '../i18n';
   import BindingsSection from '../bindings/BindingsSection.svelte';
   import CloneSection from '../bindings/CloneSection.svelte';
@@ -11,7 +11,9 @@
   import StylePublication from '../publication/StylePublication.svelte';
   import { copyDraftName, copyNaming } from '../workcopy/server';
   import { createHttpWorkcopyClients, type PortableConversionOutcome } from '../workcopy/client';
-  import { Breadcrumb, EmptyState, Skeleton, StatusBadge, resolveText, type LocalizedText } from '../components';
+  import { Breadcrumb, EmptyState, Icon, Skeleton, StatusBadge, resolveText, type LocalizedText } from '../components';
+  import RenameDialog from './RenameDialog.svelte';
+  import type { DraftRenameResult } from './drafts';
   import ChecksSection from './ChecksSection.svelte';
   import OverviewSection from './OverviewSection.svelte';
   import StructureSection from './StructureSection.svelte';
@@ -47,6 +49,7 @@
     publication,
     recovery,
     onportablecreated,
+    onrename,
     profileName = () => null,
     draftNames = []
   }: {
@@ -69,6 +72,7 @@
     /** Unfinished journal operations (P1-01G §4): shown in the workspace of the affected draft. */
     recovery?: RecoveryStore;
     onportablecreated?: (outcome: PortableConversionOutcome) => void;
+    onrename?: (localId: string, name: string) => Promise<DraftRenameResult>;
     profileName?: (connectionLocalId: string) => string | null;
     /** Names of the known local drafts, for «… (копия N)». */
     draftNames?: ReadonlyArray<string>;
@@ -82,6 +86,14 @@
   });
 
   let refreshed = $state<DraftDetail | null>(null);
+  let renaming = $state(false);
+  let renameTrigger = $state<HTMLButtonElement>();
+  async function closeRename(renamed: boolean): Promise<void> {
+    renaming = false;
+    if (renamed) { refreshed = null; await refreshCopy(); }
+    await tick();
+    renameTrigger?.focus();
+  }
   const draft = $derived(result?.status === 'ready'
     ? (refreshed?.local_id === result.draft.local_id && refreshed.updated_at >= result.draft.updated_at
       ? refreshed : result.draft)
@@ -164,7 +176,7 @@
         ]}
       />
       <header class="context-line">
-        <h1>{draft.name}</h1>
+        <div class="draft-title-row"><h1>{draft.name}</h1>{#if onrename}<button bind:this={renameTrigger} class="draft-rename-button" type="button" aria-label={i18n.t('drafts.rename.title')} title={i18n.t('drafts.rename.title')} onclick={() => (renaming = true)}><Icon name="pencil" size={20} /></button>{/if}</div>
         <div class="badges">
           <StatusBadge {i18n} label={KIND_LABEL[draft.kind]} tone="info" />
           <StatusBadge {i18n} label={ORIGIN_LABEL[draft.origin]} tone="info" />
@@ -196,6 +208,15 @@
             {/key}
           {/if}
         {/snippet}
+        {#if !demo && draft.kind === 'dashboard' && draft.origin === 'server_copy' && onportablecreated}
+          <section class="workspace-section" aria-labelledby="prepare-editor-title">
+            <h2 id="prepare-editor-title">{i18n.t('drafts.editor.prepare_title')}</h2>
+            <p>{i18n.t('drafts.editor.prepare_help')}</p>
+            <WorkcopyPortableConversion {i18n} {draft} {portable} {onportablecreated} actionLabel={{ id: 'drafts.editor.prepare_action' }} />
+            <p><a href={draftPath(localId, 'structure')}>{i18n.t('drafts.editor.add_from_library')}</a></p>
+            <p class="muted">{i18n.t('drafts.editor.add_from_library_help')}</p>
+          </section>
+        {/if}
         <OverviewSection {i18n} {draft} {connected}
           refreshNames={!demo && draft.source?.connection_local_id === activeConnectionId && activeConnectionId !== null ? updateGraphNames : undefined}
           {namesBusy} {namesFailed}
@@ -206,13 +227,15 @@
             ? prepareAppendPage : undefined} />
       {:else if section === 'structure'}
         <StructureSection {i18n} {draft}
+          editorPath={!demo && draft.kind === 'dashboard' && draft.origin === 'server_copy' && onportablecreated ? draftPath(localId, 'overview') : undefined}
+          clonePath={!demo && replaceHost && draft.kind === 'dashboard' && draft.origin === 'server_copy' && draft.source?.server_version === '8.0.0' ? draftPath(localId, 'bindings') : undefined}
           copyStyle={draft.origin === 'server_copy' && draft.source?.server_version ? { id: draft.local_id, serverVersion: draft.source.server_version } : undefined}
           copyBlueprint={!demo && draft.origin === 'server_copy' && draft.source?.server_version
             ? { id: draft.local_id, serverVersion: draft.source.server_version, connected: serverReads, onchanged: () => void refreshCopy() } : undefined} />
       {:else if section === 'bindings' && replaceHost}
         {#if !demo && draft.kind === 'dashboard' && draft.origin === 'server_copy'}
           {#key localId}
-            <CloneSection {i18n} {localId} connected={serverReads} writable={serverReads && connection?.writable === true}
+            <CloneSection {i18n} {localId} {draft} connected={serverReads} writable={serverReads && connection?.writable === true}
               onjournal={recovery ? (id) => { void recovery?.show(id); } : undefined} />
           {/key}
         {/if}
@@ -221,15 +244,15 @@
         <EmptyState {i18n} heading={{ id: 'draft.nav.bindings' }} reason={{ id: 'common.state.coming_later' }} />
       {:else if section === 'checks'}
         <ChecksSection {i18n} {draft} />
-      {:else if !demo && draft.origin === 'server_copy' && draft.kind === 'dashboard' && connection?.version === '8.0.0'}
+      {:else if !demo && draft.origin === 'server_copy' && draft.kind === 'dashboard' && draft.source?.server_version === '8.0.0'}
         {#if replaceHost && replaceHost.localId === localId && replaceHost.preview}
           <PublicationSection {i18n} store={replaceHost} {draft} {localId} {serverReads} {connection} {publication} {recovery} {profileName} {draftName} copyName={refetchName} separateCopy />
         {:else if recovery}
           <RecoveryBanner {i18n} store={recovery} {localId} {profileName} {draftName} activeConnectionId={activeConnectionId} />
         {/if}
         {#key localId}
-          <SaveCopyPublication {i18n} {localId} sourceName={draft.source?.dashboard_name ?? draft.name}
-            connected={serverReads} writable={serverReads && connection.writable === true} />
+          <SaveCopyPublication {i18n} {localId} sourceName={draft.name}
+            connected={serverReads && connection?.version === '8.0.0'} writable={serverReads && connection?.version === '8.0.0' && connection.writable === true} />
         {/key}
       {:else if replaceHost}
         <PublicationSection {i18n} store={replaceHost} {draft} {localId} {serverReads} {connection} {publication} {recovery} {profileName} {draftName} copyName={refetchName} />
@@ -239,3 +262,12 @@
     {/if}
   </main>
 </div>
+
+{#if renaming && draft && onrename}
+  <RenameDialog {i18n} {draft} {onrename} onclose={(renamed) => void closeRename(renamed)} />
+{/if}
+
+<style>
+  .draft-title-row { display: flex; align-items: center; gap: var(--space-2); }
+  .draft-rename-button { display: inline-flex; align-items: center; justify-content: center; min-width: 32px; min-height: 32px; color: var(--text-primary); background: transparent; border: 0; cursor: pointer; }
+</style>

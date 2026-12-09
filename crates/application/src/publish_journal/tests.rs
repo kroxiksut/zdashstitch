@@ -120,6 +120,7 @@ fn large_portable_manifest_is_durable_before_a_send_and_survives_replay() {
             widgets: (0..256)
                 .map(|widget| PlannedWidget {
                     widget_id: format!("widget-{widget:057}"),
+                    slot_id: None,
                     geometry: [(widget % 18) * 4, (widget / 18) * 4, 4, 4],
                 })
                 .collect(),
@@ -131,6 +132,7 @@ fn large_portable_manifest_is_durable_before_a_send_and_survives_replay() {
         widget_id: pages[0].widgets[0].widget_id.clone(),
         create_another: false,
         pages,
+        mixed_title_bundle: None,
     };
     let portable = OperationRecord {
         intent: "create_dashboard",
@@ -173,6 +175,7 @@ fn portable_create_blocks_parallel_and_finished_creates_of_the_same_draft() {
             widget_id: "widget".into(),
             create_another: false,
             pages: Vec::new(),
+            mixed_title_bundle: None,
         }),
         ..create_record(name, Some(root))
     };
@@ -556,6 +559,7 @@ fn check_blueprint_restart(readback: zdashstitch_zabbix::PortableUpdateReadback)
             readback,
             deployment_id: None,
             mapping: None,
+            mixed_title: None,
         }),
         ..record("971")
     };

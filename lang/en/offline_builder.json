@@ -1,4 +1,13 @@
 {
+  "offline_builder.graph_metric_numeric": { "message": "Graphs require numeric metrics", "placeholders": {} },
+  "offline_builder.graph_choose_role_first": { "message": "Add a host role to choose metrics.", "placeholders": {} },
+  "offline_builder.graph_series_limit": { "message": "All {count} source selections are in use. Remove a row to add another source.", "placeholders": { "count": "number" } },
+  "offline_builder.graph_source_number": { "message": "{number}. {metric}", "placeholders": { "number": "number", "metric": "text" } },
+  "offline_builder.graph_place_used": { "message": "{place} · already used for this metric", "placeholders": { "place": "text" } },
+  "offline_builder.graph_no_free_places": { "message": "This role has no unused host positions for this metric. Check the other rows or choose a different role.", "placeholders": {} },
+  "offline_builder.graph_result": { "message": "Graph rows in display order", "placeholders": {} },
+  "offline_builder.graph_result_help": { "message": "Check the order before applying the graph. Choose the Zabbix hosts and items in source bindings before publishing.", "placeholders": {} },
+  "offline_builder.graph_sources_incomplete": { "message": "Choose a host role and position for each incomplete source.", "placeholders": {} },
   "redaction.title": {
     "message": "Prepare a copy with replacements",
     "placeholders": {}
@@ -282,7 +291,7 @@
     "placeholders": {}
   },
   "package_import.invalid": {
-    "message": "The package could not be validated.",
+    "message": "The file could not be validated. Check that it is a supported ZDashstitch ZIP package or YAML file, or obtain a new copy from a trusted source.",
     "placeholders": {}
   },
   "package_import.failed": {
@@ -295,6 +304,10 @@
   },
   "offline_builder.export": {
     "message": "Export page package",
+    "placeholders": {}
+  },
+  "offline_builder.export_tools": {
+    "message": "Export and sensitive data",
     "placeholders": {}
   },
   "offline_builder.export_failed": {
@@ -314,7 +327,11 @@
     "placeholders": {}
   },
   "offline_builder.error": {
-    "message": "The page operation failed. Check the selected metrics and try again.",
+    "message": "The page operation failed. Try again.",
+    "placeholders": {}
+  },
+  "offline_builder.save_invalid": {
+    "message": "The draft could not be saved. Check the page name, widget layout, and selected sources, then save again.",
     "placeholders": {}
   },
   "offline_builder.catalog_in_use": {
@@ -329,6 +346,8 @@
     "message": "The local page was saved.",
     "placeholders": {}
   },
+  "offline_builder.page_display_period": {"message":"Page display period","placeholders":{}},
+  "offline_builder.page_period_inherit": {"message":"Use the dashboard’s default","placeholders":{}},
   "offline_builder.page_name": {
     "message": "Page name",
     "placeholders": {}
@@ -367,6 +386,8 @@
     "message": "Metrics for this page",
     "placeholders": {}
   },
+  "offline_builder.metric_search": { "message": "Search metrics by name or key", "placeholders": {} },
+  "offline_builder.metric_search_empty": { "message": "No metrics match the search in this catalog.", "placeholders": {} },
   "offline_builder.widget_title": {
     "message": "Widget title",
     "placeholders": {}
@@ -419,7 +440,15 @@
     "placeholders": {}
   },
   "offline_builder.role_in_use": {
-    "message": "Remove widgets that use this role before removing the role.",
+    "message": "This change is incompatible with widget sources. First change those widget sources or choose a different role.",
+    "placeholders": {}
+  },
+  "offline_builder.dashboard_role_blocked": {
+    "message": "For widgets that use every host in this role, use the host-slot preview to see which pages will change.",
+    "placeholders": {}
+  },
+  "offline_builder.dashboard_sources_conflict": {
+    "message": "The host group cannot be changed because it may affect other widgets or pages. Your edits are still here; review the other pages or use a separate local page.",
     "placeholders": {}
   },
   "offline_builder.role_id": {
@@ -442,6 +471,14 @@
     "message": "Slot IDs, one per line, in host order",
     "placeholders": {}
   },
+  "offline_builder.add_slot": {
+    "message": "Add a host slot",
+    "placeholders": {}
+  },
+  "offline_builder.add_slot_help": {
+    "message": "A slot is a placeholder. Choose the actual Zabbix host later in Source bindings.",
+    "placeholders": {}
+  },
   "offline_builder.add_role": {
     "message": "Add role",
     "placeholders": {}
@@ -457,6 +494,18 @@
     "placeholders": {
       "metric": "text"
     }
+  },
+  "offline_builder.source_up": {
+    "message": "Move source {number} up",
+    "placeholders": { "number": "number" }
+  },
+  "offline_builder.source_down": {
+    "message": "Move source {number} down",
+    "placeholders": { "number": "number" }
+  },
+  "offline_builder.source_order_help": {
+    "message": "When a source uses all hosts, its rows move together.",
+    "placeholders": {}
   },
   "offline_builder.source_role": {
     "message": "Host role",
@@ -475,19 +524,19 @@
     "placeholders": {}
   },
   "offline_builder.select_slot": {
-    "message": "One explicitly selected slot",
+    "message": "One selected host position",
     "placeholders": {}
   },
   "offline_builder.slot": {
-    "message": "Logical slot",
+    "message": "Host position",
     "placeholders": {}
   },
   "offline_builder.choose_slot": {
-    "message": "Choose a slot",
+    "message": "Choose a position",
     "placeholders": {}
   },
   "offline_builder.add_metric_slot": {
-    "message": "Add graph row for another slot",
+    "message": "Add a graph row for another host position",
     "placeholders": {}
   },
   "offline_builder.remove_metric_row": {
@@ -523,6 +572,10 @@
     "message": "The list shows at most 256 instances and 512 metric sources; totals include the entire composition.",
     "placeholders": {}
   },
+  "offline_editor.preview_graph_truncated": {
+    "message": "Showing the first {count} graph rows.",
+    "placeholders": {"count": "number"}
+  },
   "offline_builder.slots_missing": {
     "message": "This earlier page has no explicit logical slots. Edit its role to declare slots before saving changes.",
     "placeholders": {}
@@ -537,6 +590,26 @@
   },
   "offline_builder.leave_dirty": {
     "message": "The form has unsaved changes. Leave and discard them?",
+    "placeholders": {}
+  },
+  "offline_builder.discard_role_input": {
+    "message": "Discard the unfinished host role changes?",
+    "placeholders": {}
+  },
+  "offline_builder.discard_role_sources": {
+    "message": "Removing this host role will remove its selected metrics from the unfinished widget. Continue?",
+    "placeholders": {}
+  },
+  "offline_builder.discard_catalog_sources": {
+    "message": "Changing this catalog will remove its selected metrics from the unfinished widget. Continue?",
+    "placeholders": {}
+  },
+  "offline_builder.discard_widget_input": {
+    "message": "Discard the unfinished widget changes?",
+    "placeholders": {}
+  },
+  "offline_builder.create_unknown": {
+    "message": "Creation could not be confirmed. The page may already exist. Check your drafts before trying again.",
     "placeholders": {}
   },
   "offline_builder.library_unavailable": {
@@ -645,6 +718,18 @@
     "message": "Page canvas: 72 columns × 64 rows",
     "placeholders": {}
   },
+  "offline_editor.preview_local_help": { "message": "Preview without values. Host groups and slots are local selections until you connect and confirm sources.", "placeholders": {} },
+  "offline_editor.preview_accessible": { "message": "{box} · {sources}", "placeholders": { "box": "text", "sources": "text" } },
+  "offline_editor.preview_auto_title": { "message": "{name} · {placement}", "placeholders": { "name": "text", "placement": "text" } },
+  "offline_editor.preview_repeat_title": { "message": "{name} · {place}", "placeholders": { "name": "text", "place": "text" } },
+  "offline_editor.preview_metric_missing": { "message": "Metric unavailable", "placeholders": {} },
+  "offline_editor.preview_source_missing": { "message": "Host selection incomplete", "placeholders": {} },
+  "offline_editor.preview_source_one": { "message": "Host group: {role}", "placeholders": { "role": "text" } },
+  "offline_editor.preview_source_all": { "message": "All places in group: {role}", "placeholders": { "role": "text" } },
+  "offline_editor.preview_source_slot": { "message": "Group: {role}, place: {slot}", "placeholders": { "role": "text", "slot": "text" } },
+  "offline_editor.preview_series": { "message": "{metric} · {source}", "placeholders": { "metric": "text", "source": "text" } },
+  "offline_editor.preview_preserved": { "message": "Saved widget; appearance not checked", "placeholders": {} },
+  "offline_editor.inspected_widget": { "message": "Selected widget", "placeholders": {} },
   "offline_editor.canvas_help": {
     "message": "Select a widget. Arrows move by 1 cell; Shift+arrows by 6; Ctrl+arrows resize. Delete removes a supported widget, Ctrl+D duplicates it. Placement and size also have numeric controls. Zoom changes only the view.",
     "placeholders": {}
@@ -714,12 +799,40 @@
     "message": "Apply position and size",
     "placeholders": {}
   },
+  "offline_editor.size_for": {
+    "message": "Size of {widget}",
+    "placeholders": {"widget":"text"}
+  },
+  "offline_editor.apply_size": {
+    "message": "Apply size",
+    "placeholders": {}
+  },
   "offline_editor.place": {
     "message": "Place in first free space",
     "placeholders": {}
   },
+  "offline_editor.auto_preview": {
+    "message": "Automatic position preview",
+    "placeholders": {}
+  },
+  "offline_editor.mixed_layout_preview": {
+    "message": "Layout preview with logical places for hosts.",
+    "placeholders": {}
+  },
+  "offline_editor.auto_preview_unavailable": {
+    "message": "Automatic positions cannot be previewed for this page. Repeated or unknown widgets, invalid positions, or insufficient space may prevent calculation. Check the widget list below.",
+    "placeholders": {}
+  },
   "offline_editor.repeat_auto": {
     "message": "Repeated widgets: automatic placement after host binding",
+    "placeholders": {}
+  },
+  "offline_editor.repeat_preview_slot": {
+    "message": "Place {slot}",
+    "placeholders": {"slot":"text"}
+  },
+  "offline_editor.repeat_slots": {
+    "message": "Planned places for hosts, in order (hosts are selected later):",
     "placeholders": {}
   },
   "offline_editor.pattern_expression": {
@@ -807,7 +920,7 @@
     "placeholders": {}
   },
   "offline_editor.open_elsewhere": {
-    "message": "Open for editing in another tab. This tab is read-only; unsaved input remains available for copying.",
+    "message": "The editor is busy: this page may be open in another tab or may have just been reloaded. This view is read-only; unsaved input can still be copied. If no other editing is in progress, select Edit here.",
     "placeholders": {}
   },
   "offline_editor.owner_unavailable": {

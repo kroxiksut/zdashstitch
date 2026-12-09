@@ -19,7 +19,7 @@ use zdashstitch_application::catalog_library::{
 };
 use zdashstitch_application::library_index::LibraryIndex;
 use zdashstitch_application::offline_dashboards::{
-    CreateDashboard, OfflineDashboardStore, UpdateDashboard,
+    CreateDashboard, OfflineDashboardStore, RoleGrowthRequest, UpdateDashboard,
 };
 use zdashstitch_application::offline_page_sessions::PageEditSessions;
 use zdashstitch_application::offline_pages::{CreatePage, OfflinePageStore, UpdatePage};
@@ -117,6 +117,10 @@ pub(super) fn routes() -> Router<LocalSecurity> {
         .route(
             "/library/offline-dashboards/{id}/pages/{page_id}",
             get(open_dashboard_page).post(update_dashboard_page),
+        )
+        .route(
+            "/library/offline-dashboards/{id}/pages/{page_id}/role-growth",
+            post(grow_dashboard_role),
         )
         .route(
             "/library/offline-dashboards/{id}/pages/{page_id}/edit-session",
@@ -1446,6 +1450,31 @@ async fn update_dashboard_page(
             dashboard_page_key(&id, &page_id),
             token.as_deref(),
             || OfflineDashboardStore::new(root).update_page(&id, &page_id, request),
+        )?)
+    })
+    .await;
+    respond(StatusCode::OK, result)
+}
+
+async fn grow_dashboard_role(
+    Extension(handle): Extension<DraftsHandle>,
+    Path((id, page_id)): Path<(String, String)>,
+    Extension(sessions): Extension<Arc<PageEditSessions>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let request: RoleGrowthRequest = match super::parse(&body) {
+        Ok(request) => request,
+        Err(failure) => return failure.into_response(),
+    };
+    let token = editor_token(&headers);
+    let result = blocking(move || {
+        let root = handle.root()?;
+        Ok(sessions.with_owner(
+            root.clone(),
+            dashboard_page_key(&id, &page_id),
+            token.as_deref(),
+            || OfflineDashboardStore::new(root).grow_role(&id, &page_id, &request),
         )?)
     })
     .await;

@@ -344,6 +344,26 @@ impl WorkcopyService {
                 request.field_index,
                 &request.targets,
             )?;
+            // Overrides filter rows selected by the dataset. The exact linked
+            // form uses the same item expression and an unrestricted host selector.
+            let override_hosts = (reader.capabilities().version.to_string() == "8.0.0"
+                && matches!(
+                    requirement.field.field_name.as_str(),
+                    "or.0.hosts.0" | "or.0.items.0"
+                )
+                && crate::portable_lld_review::linked_period_fields(&bundle).is_some_and(
+                    |(page, widget, fields)| {
+                        (page, widget) == (request.page_index, request.widget_index)
+                            && fields.len() == 12
+                    },
+                ))
+            .then(|| {
+                request
+                    .targets
+                    .iter()
+                    .map(|slot| slot.host.hostid.clone())
+                    .collect::<Vec<_>>()
+            });
             let fields: Vec<_> = fields.iter()
                 .filter(|field| field.name.contains(".item_tags"))
                 .map(|field| {
@@ -356,7 +376,10 @@ impl WorkcopyService {
                 }).collect();
             let target_pattern = requirement.source_pattern.clone();
             let review = preview_clone_pattern_8_0(
-                &PortablePatternLookup(reader),
+                &PortablePatternLookup {
+                    reader,
+                    override_hosts: override_hosts.as_deref(),
+                },
                 requirement,
                 target_pattern,
                 &request.targets,
@@ -435,27 +458,42 @@ impl WorkcopyService {
     }
 }
 
-struct PortablePatternLookup<'a>(&'a ReadOnlyGateway);
+struct PortablePatternLookup<'a> {
+    reader: &'a ReadOnlyGateway,
+    override_hosts: Option<&'a [String]>,
+}
 
 impl ClonePatternLookup for PortablePatternLookup<'_> {
     async fn hosts_by_ids(&self, ids: &[String]) -> Result<Vec<HostDetails>, ZabbixError> {
-        self.0.hosts_by_ids(ids).await
+        self.reader.hosts_by_ids(ids).await
     }
 
     async fn host_items(&self, hostid: &str) -> Result<HostObjects<ItemDetails>, ZabbixError> {
-        self.0.portable_host_items(hostid).await
+        self.reader.portable_host_items(hostid).await
     }
 
     async fn visible_hosts_8_0(
         &self,
         pattern: &str,
     ) -> Result<HostObjects<HostDetails>, ZabbixError> {
-        let visible = self.0.portable_svggraph_host_matches(pattern).await?;
+        if pattern == "*"
+            && let Some(ids) = self.override_hosts
+        {
+            return Ok(HostObjects {
+                objects: self.reader.hosts_by_ids(ids).await?,
+                truncated: false,
+            });
+        }
+        let visible = self.reader.portable_svggraph_host_matches(pattern).await?;
         if pattern == "*"
             && visible.truncated
-            && self.0.portable_pattern_inventory_role().await?.is_some()
+            && self
+                .reader
+                .portable_pattern_inventory_role()
+                .await?
+                .is_some()
         {
-            return self.0.clone_svggraph_host_matches(pattern).await;
+            return self.reader.clone_svggraph_host_matches(pattern).await;
         }
         Ok(visible)
     }
@@ -468,11 +506,11 @@ impl ClonePatternLookup for PortablePatternLookup<'_> {
     ) -> Result<HostObjects<SvgGraphItemMatch>, ZabbixError> {
         if hostids.len() > MAX_HOST_SEARCH {
             return self
-                .0
+                .reader
                 .clone_svggraph_item_matches(hostids, pattern, filter)
                 .await;
         }
-        self.0
+        self.reader
             .portable_svggraph_item_matches(hostids, pattern, filter)
             .await
     }

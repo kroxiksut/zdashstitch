@@ -87,6 +87,7 @@ use zdashstitch_zabbix::{
     verify_dashboard_create_for,
 };
 
+use crate::offline_dashboards::CopiedGraphComposition;
 use crate::publish_journal::{JournalError, PublishJournal, TargetKey, TargetRef};
 use crate::publisher::{
     CapabilityCheck, CompatibilityFinding, CompatibilityReport, FindingCode, FindingGroup,
@@ -428,7 +429,23 @@ async fn plan_portable_create(
             PlanInvalidReason::ConnectionChanged,
         ));
     }
-    if exact_eight_zero {
+    let graph_and_repeated_items = exact_eight_zero
+        && crate::portable_lld_review::portable_graph_and_repeated_item_count(&draft.bundle)
+            .is_some();
+    let copied_graphs = if exact_eight_zero {
+        draft
+            .copied_graph_composition()
+            .map_err(CreatePlanError::Workcopy)?
+    } else {
+        None
+    };
+    let shared_mixed = exact_eight_zero
+        .then(|| crate::portable_lld_review::shared_mixed_shape(&draft.bundle))
+        .flatten()
+        .filter(|shape| shape.slots.len() == 2);
+    let linked_period = exact_eight_zero
+        && crate::portable_lld_review::linked_period_fields(&draft.bundle).is_some();
+    if exact_eight_zero && shared_mixed.is_none() {
         crate::portable_lld_review::check_portable_item_create(&draft.bundle)
             .map_err(CreatePlanError::Workcopy)?;
     }
@@ -436,8 +453,22 @@ async fn plan_portable_create(
         .verify_portable_lld_for_plan(reader, &request.local_id, request.revision)
         .await
         .map_err(CreatePlanError::Workcopy)?;
+    if (graph_and_repeated_items
+        || copied_graphs.is_some()
+        || shared_mixed.is_some()
+        || linked_period)
+        && crate::portable_lld_review::bundle_fingerprint(&draft.bundle)
+            .map_err(CreatePlanError::Workcopy)?
+            != proof.draft_fingerprint()
+    {
+        return Err(CreatePlanError::Invalidated(
+            PlanInvalidReason::DraftChanged,
+        ));
+    }
     let scoped_graph = reader.capabilities().version.major == 8;
-    let materialized = if scoped_graph {
+    let materialized = if shared_mixed.is_some() {
+        service.materialize_portable_shared_mixed_8_0(&proof)
+    } else if scoped_graph {
         service.materialize_portable_create_8_0(&proof)
     } else {
         service.materialize_portable_lld_dashboard(&proof)
@@ -445,10 +476,11 @@ async fn plan_portable_create(
     .map_err(CreatePlanError::Workcopy)?;
     let planned_deployment = exact_eight_zero
         .then(|| {
-            crate::portable_deployment::PlannedDeployment::from_materialized(
-                &draft.bundle.project,
+            crate::portable_deployment::PlannedDeployment::from_portable_create(
+                &draft.bundle,
                 request.create_another,
-                [materialized.as_document()],
+                materialized.as_document(),
+                &request.target_name,
             )
         })
         .transpose()
@@ -468,9 +500,126 @@ async fn plan_portable_create(
         ));
     }
     let context = client.publication_context();
-    let create = if scoped_graph {
+    let repeated_item = exact_eight_zero
+        && crate::portable_lld_review::portable_repeated_item_count(&draft.bundle).is_some();
+    let create = if let Some(shape) = shared_mixed {
         client
-            .verify_eight_zero_portable_graph_create(
+            .verify_eight_zero_shared_mixed_create(
+                materialized.as_document(),
+                &request.connection_id,
+                proof.draft_fingerprint(),
+                &request.target_name,
+                &shape.groups,
+            )
+            .await
+    } else if graph_and_repeated_items {
+        client
+            .verify_eight_zero_portable_graph_and_repeated_items_create(
+                materialized.as_document(),
+                &request.connection_id,
+                proof.draft_fingerprint(),
+                &request.target_name,
+            )
+            .await
+    } else if repeated_item {
+        client
+            .verify_eight_zero_portable_repeated_item_create(
+                materialized.as_document(),
+                &request.connection_id,
+                proof.draft_fingerprint(),
+                &request.target_name,
+            )
+            .await
+    } else if matches!(
+        copied_graphs,
+        Some(CopiedGraphComposition::GraphItemAndClocks)
+    ) {
+        client
+            .verify_eight_zero_copied_graph_item_and_clocks_create(
+                materialized.as_document(),
+                &request.connection_id,
+                proof.draft_fingerprint(),
+                &request.target_name,
+            )
+            .await
+    } else if matches!(
+        copied_graphs,
+        Some(CopiedGraphComposition::PairAndItemsThreePages)
+    ) {
+        client
+            .verify_eight_zero_copied_graph_pair_and_items_three_pages_create(
+                materialized.as_document(),
+                &request.connection_id,
+                proof.draft_fingerprint(),
+                &request.target_name,
+            )
+            .await
+    } else if matches!(
+        copied_graphs,
+        Some(CopiedGraphComposition::PairAndItemsTwoPages)
+    ) {
+        client
+            .verify_eight_zero_copied_graph_pair_and_items_two_pages_create(
+                materialized.as_document(),
+                &request.connection_id,
+                proof.draft_fingerprint(),
+                &request.target_name,
+            )
+            .await
+    } else if matches!(copied_graphs, Some(CopiedGraphComposition::PairAndItems)) {
+        client
+            .verify_eight_zero_copied_graph_pair_and_items_create(
+                materialized.as_document(),
+                &request.connection_id,
+                proof.draft_fingerprint(),
+                &request.target_name,
+            )
+            .await
+    } else if matches!(copied_graphs, Some(CopiedGraphComposition::PairAndItem)) {
+        client
+            .verify_eight_zero_copied_graph_pair_and_item_create(
+                materialized.as_document(),
+                &request.connection_id,
+                proof.draft_fingerprint(),
+                &request.target_name,
+            )
+            .await
+    } else if matches!(copied_graphs, Some(CopiedGraphComposition::Pair)) {
+        client
+            .verify_eight_zero_copied_graph_pair_create(
+                materialized.as_document(),
+                &request.connection_id,
+                proof.draft_fingerprint(),
+                &request.target_name,
+            )
+            .await
+    } else if linked_period {
+        let review = proof.dynamic_group().ok_or_else(|| {
+            CreatePlanError::Workcopy(WorkcopyError::new("portable_pattern_review_changed"))
+        })?;
+        client
+            .verify_eight_zero_linked_period_create(
+                materialized.as_document(),
+                &request.connection_id,
+                proof.draft_fingerprint(),
+                &request.target_name,
+                review,
+                proof.linked_period_lld_rows(),
+            )
+            .await
+    } else if let Some(review) = proof.dynamic_group() {
+        client
+            .verify_eight_zero_dynamic_group_create(
+                materialized.as_document(),
+                &request.connection_id,
+                proof.draft_fingerprint(),
+                &request.target_name,
+                review,
+            )
+            .await
+    } else if scoped_graph {
+        client
+            .verify_eight_zero_portable_graph_new_dashboard(
                 materialized.as_document(),
                 &request.connection_id,
                 proof.draft_fingerprint(),
@@ -1289,9 +1438,7 @@ fn draft_unchanged(service: &WorkcopyService, binding: &CreateBinding) -> bool {
         return intent == &clone.intent
             && branch.draft().base().fingerprint() == binding.base_fingerprint
             && branch.local().fingerprint() == binding.local_fingerprint
-            && service
-                .begin_clone_workcopy(intent.clone())
-                .is_ok_and(|current| current.mapping() == branch.draft().mapping());
+            && service.validate_saved_clone_current(&branch).is_ok();
     }
     let Ok(file) = service.load(&binding.local_id) else {
         return false;

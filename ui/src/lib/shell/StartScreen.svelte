@@ -1,7 +1,6 @@
 <script lang="ts">
   import type { I18n } from '../i18n';
-  import { Button, Skeleton, StatusBadge } from '../components';
-  import ComingLater from './ComingLater.svelte';
+  import { Skeleton, StatusBadge } from '../components';
   import { duplicateNames, isoTime, recentDrafts, type DraftListResult } from './drafts';
   import { recentOriginText, sourceConnectionSuffix } from './format';
   import { KIND_LABEL, ORIGIN_LABEL } from './labels';
@@ -64,18 +63,12 @@
         <section class="tile" aria-labelledby="start-tile-dashboard">
           <h3 id="start-tile-dashboard">{i18n.t('object.kind.dashboard')}</h3>
           <p>{i18n.t('startup.local.dashboard_help')}</p>
-          <ComingLater {i18n} id="start-dashboard-actions">
-            <Button {i18n} label={{ id: 'startup.action.new_dashboard' }} disabled />
-            <Button {i18n} label={{ id: 'startup.action.assemble_dashboard' }} disabled />
-          </ComingLater>
+          <a class="button-link" href="/drafts" data-search-target="offline-dashboard-title">{i18n.t('startup.action.new_dashboard')}</a>
         </section>
         <section class="tile" aria-labelledby="start-tile-page">
           <h3 id="start-tile-page">{i18n.t('object.kind.page')}</h3>
           <p>{i18n.t('startup.local.page_help')}</p>
-          <ComingLater {i18n} id="start-page-actions">
-            <Button {i18n} label={{ id: 'startup.action.new_page' }} disabled />
-            <Button {i18n} label={{ id: 'startup.action.take_page' }} disabled />
-          </ComingLater>
+          <a class="button-link" href="/drafts" data-search-target="offline-builder-title">{i18n.t('startup.action.new_page')}</a>
         </section>
       </div>
       <a class="button-link" href="/library">{i18n.t('startup.action.import_files')}</a>

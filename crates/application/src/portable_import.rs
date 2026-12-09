@@ -558,6 +558,7 @@ mod tests {
                     expected_revision: saved.revision,
                     confirmed_widget_removals: vec![],
                     page: CreatePage {
+                        display_period: None,
                         name: "Renamed".into(),
                         evaluation_profile: None,
                         catalogs: vec![],

@@ -191,3 +191,32 @@ pub(super) fn widget_sources<'a>(
     }
     Ok(sources)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_many_role_needs_explicit_slots_before_binding() {
+        let mut roles = BTreeMap::from([(
+            "legacy".to_owned(),
+            Role {
+                cardinality: Cardinality::Many,
+                description: None,
+                slots: None,
+            },
+        )]);
+        assert!(selected_slots(&roles, "legacy", Selection::All, None, true).is_err());
+        if let Some(role) = roles.get_mut("legacy") {
+            role.slots = Some(vec![]);
+        }
+        assert!(selected_slots(&roles, "legacy", Selection::All, None, true).is_err());
+        if let Some(role) = roles.get_mut("legacy") {
+            role.slots = Some(vec!["first".into(), "second".into()]);
+        }
+        assert_eq!(
+            selected_slots(&roles, "legacy", Selection::All, None, true).ok(),
+            Some(vec![Some("first"), Some("second")])
+        );
+    }
+}

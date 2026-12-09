@@ -60,9 +60,24 @@ export type AccessState = Required<AccessSelection>;
 export type SharingChoice = { id: string; name: string };
 export type AccessChoices = { can_choose_owner: boolean; users: SharingChoice[]; groups: SharingChoice[]; truncated: boolean };
 export type PortableLinkStatus = 'current' | 'changed' | 'missing_or_denied' | 'other_server';
+export interface PortableDeploymentLink {
+  deployment_id: string;
+  project_id?: string;
+  root_id?: string;
+  connection_id: string;
+  dashboard_name: string;
+  source_revision: number;
+  last_operation_id: string;
+  target_server_version?: string;
+  dashboard: { dashboardid: string; pages?: Array<{
+    logical_id?: string;
+    widgets?: Array<{ logical_id?: string; slot_id?: string | null }>;
+  }> };
+}
 export type PortableUpdateChange =
   | { kind: 'add_page'; name: string; number: number }
   | { kind: 'add_widget'; page: string; name: string; x: number; y: number }
+  | { kind: 'unchanged_widget'; page: string; name: string; x: number; y: number }
   | { kind: 'remove_page'; name: string; number: number }
   | { kind: 'remove_widget'; page: string; name: string; x: number; y: number }
   | { kind: 'move_page'; name: string; from: number; to: number }
@@ -89,7 +104,7 @@ export interface PortablePublicationClient {
     remote: import('./model').RemoteDiff | null;
   }>;
   deployments(localId: string, cursor?: string): Promise<{
-    deployments: Array<{ deployment_id: string; connection_id: string; dashboard_name: string; source_revision: number; last_operation_id: string; dashboard: { dashboardid: string } }>;
+    deployments: PortableDeploymentLink[];
     recovery: JournalEntry[];
     history?: { items: Array<{ operation_id: string; intent: string; state: string; confirmed_at: string | null; target: { name: string | null } }>; next_cursor: string | null; damaged: boolean };
   }>;

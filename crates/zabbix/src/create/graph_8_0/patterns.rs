@@ -15,12 +15,56 @@ pub(crate) struct PatternSpec {
     hosts: Vec<String>,
     item: String,
     tags: SvgGraphItemTagFilter,
-    overlays: bool,
+    problem_selector: Option<usize>,
 }
 
 impl PatternSpec {
+    pub(super) fn plain_dataset(fields: &[Value], index: u32) -> Option<Self> {
+        let field = |tail: &str, kind| field_value(fields, &format!("ds.{index}.{tail}"), kind);
+        if !(4..=6).contains(&fields.len()) || uint(field("dataset_type", 0)?)? != 1 {
+            return None;
+        }
+        let color = field("color", 1)?.as_str()?;
+        if color.len() != 6 || !color.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return None;
+        }
+        let mask = |value: &Value| {
+            let value = value.as_str()?;
+            (!value.is_empty() && value.len() <= 255 && !value.chars().any(char::is_control))
+                .then(|| value.to_owned())
+        };
+        let hosts = (0..fields.len() - 3)
+            .map(|row| mask(field(&format!("hosts.{row}"), 1)?))
+            .collect::<Option<Vec<_>>>()?;
+        if hosts.iter().collect::<BTreeSet<_>>().len() != hosts.len() {
+            return None;
+        }
+        Some(Self {
+            hosts,
+            item: mask(field("items.0", 1)?)?,
+            tags: SvgGraphItemTagFilter::default(),
+            problem_selector: None,
+        })
+    }
+
+    pub(super) fn has_host_wildcard(&self) -> bool {
+        self.hosts.iter().any(|host| host.contains('*'))
+    }
+
     pub(super) fn has_exact_hosts(&self, count: usize) -> bool {
         self.hosts.len() == count && self.hosts.iter().all(|mask| !mask.contains('*'))
+    }
+
+    pub(super) fn has_item_wildcard(&self) -> bool {
+        self.item.contains('*')
+    }
+
+    pub(super) fn has_overlays(&self) -> bool {
+        self.problem_selector.is_some()
+    }
+
+    pub(super) fn keeps_problem_selector(&self, proposed: &Self) -> bool {
+        self.problem_selector == proposed.problem_selector
     }
 
     pub(crate) fn from_fields(fields: &[Value], dataset_index: u32) -> Option<Self> {
@@ -72,27 +116,33 @@ impl PatternSpec {
         if hosts.len() == 4 && option_fields != 0 {
             return None;
         }
-        match option_fields {
-            0 => {}
+        let problem_selector = match option_fields {
+            0 => None,
             4 if integer(&dataset("item_tags_evaltype")) == Some(0)
                 && mask(&dataset("item_tags.0.tag")).is_some()
                 && integer(&dataset("item_tags.0.operator")) == Some(4)
-                && string(&dataset("item_tags.0.value")) == Some("") => {}
+                && string(&dataset("item_tags.0.value")) == Some("") =>
+            {
+                None
+            }
             6 if string("or.0.hosts.0") == Some("*")
                 && item.is_ascii()
                 && mask("or.0.items.0") == Some(item)
                 && integer("or.0.invert_values") == Some(1)
                 && integer("show_problems") == Some(1)
-                && integer("graph_item_problems") == Some(1)
-                && hosts.contains(&mask("problemhosts.0")?) => {}
+                && integer("graph_item_problems") == Some(1) =>
+            {
+                let problem_host = mask("problemhosts.0")?;
+                Some(hosts.iter().position(|pattern| *pattern == problem_host)?)
+            }
             _ => return None,
-        }
+        };
         let tags = SvgGraphItemTagFilter::from_widget_fields(fields, dataset_index).ok()?;
         Some(Self {
             hosts: hosts.into_iter().map(str::to_owned).collect(),
             item: item.into(),
             tags,
-            overlays: option_fields == 6,
+            problem_selector,
         })
     }
 }
@@ -132,11 +182,49 @@ pub(crate) struct PatternInputs {
     visible_hosts: Vec<HostDetails>,
     hosts: Vec<Value>,
     host_mask_hits: Vec<HostDetails>,
+    host_mask_counts: Vec<usize>,
     visible_items: Vec<SvgGraphItemMatch>,
     renderer_items: Vec<Value>,
+    problem_host: Option<HostDetails>,
 }
 
 impl PatternInputs {
+    pub(super) fn matches_review(
+        &self,
+        review: &super::dynamic_group::ConfirmedPatternDataset,
+    ) -> bool {
+        let mut start = 0;
+        let hosts = self.host_mask_counts.iter().map(|count| {
+            let group = self.host_mask_hits[start..start + count]
+                .iter()
+                .map(|host| host.hostid.clone())
+                .collect::<BTreeSet<_>>();
+            start += count;
+            group
+        });
+        hosts.eq(review.host_masks.iter().cloned())
+            && self
+                .host_mask_hits
+                .iter()
+                .map(|host| host.hostid.clone())
+                .collect::<BTreeSet<_>>()
+                == review.target_hosts
+            && self.visible_items == review.item_matches
+            && match (&self.problem_host, &review.overlays) {
+                (None, None) => true,
+                (Some(host), Some(overlays)) => {
+                    host.hostid == overlays.problem_host
+                        && review.target_hosts == overlays.override_hosts
+                        && self
+                            .visible_items
+                            .iter()
+                            .filter(|item| review.target_hosts.contains(&item.hostid))
+                            .eq(&overlays.override_items)
+                }
+                _ => false,
+            }
+    }
+
     pub(crate) fn blueprint_projection(&self) -> Value {
         let visible: Vec<_> = self
             .visible_items
@@ -215,6 +303,18 @@ impl PatternInputs {
         explicit.discovered_origins.is_empty() && self.accepts_selected_items(explicit)
     }
 
+    pub(super) fn accepts_linked_period_provider(&self, explicit: &super::Inputs) -> bool {
+        self.roleid == explicit.roleid
+            && self.host_mask_hits.len() == 2
+            && self.host_mask_hits.iter().all(|hit| {
+                explicit
+                    .hosts
+                    .iter()
+                    .any(|host| host["hostid"] == hit.hostid.as_str())
+            })
+            && self.has_disjoint_rendered_items(explicit)
+    }
+
     fn accepts_selected_items(&self, explicit: &super::Inputs) -> bool {
         self.roleid == explicit.roleid
             && explicit.hosts.iter().all(|host| {
@@ -222,11 +322,15 @@ impl PatternInputs {
                     .iter()
                     .any(|hit| host["hostid"] == hit.hostid.as_str())
             })
-            && explicit.items.iter().all(|item| {
-                self.renderer_items
-                    .iter()
-                    .all(|rendered| item["itemid"] != rendered["itemid"])
-            })
+            && self.has_disjoint_rendered_items(explicit)
+    }
+
+    fn has_disjoint_rendered_items(&self, explicit: &super::Inputs) -> bool {
+        explicit.items.iter().all(|item| {
+            self.renderer_items
+                .iter()
+                .all(|rendered| item["itemid"] != rendered["itemid"])
+        })
     }
 
     pub(super) fn accepts_direct_item(&self, explicit: &super::Inputs) -> bool {
@@ -320,22 +424,30 @@ pub(in crate::create) async fn read_inputs(
     // a complete, batched inventory. Keep the earlier scope for other forms.
     let complete_inventory = spec.hosts.len() == 2
         && spec.hosts.iter().all(|pattern| !pattern.contains('*'))
-        && !spec.overlays
+        && !spec.has_overlays()
         && spec.tags == SvgGraphItemTagFilter::default();
-    read_inputs_in_scope(reader, spec, complete_inventory).await
+    read_inputs_in_scope(reader, spec, complete_inventory, false).await
 }
 
 pub(crate) async fn read_clone_inputs(
     reader: &ReadOnlyGateway,
     spec: &PatternSpec,
 ) -> crate::Result<Option<PatternInputs>> {
-    read_inputs_in_scope(reader, spec, true).await
+    read_inputs_in_scope(reader, spec, true, false).await
+}
+
+pub(super) async fn read_group_inputs(
+    reader: &ReadOnlyGateway,
+    spec: &PatternSpec,
+) -> crate::Result<Option<PatternInputs>> {
+    read_inputs_in_scope(reader, spec, true, true).await
 }
 
 async fn read_inputs_in_scope(
     reader: &ReadOnlyGateway,
     spec: &PatternSpec,
     complete_inventory: bool,
+    group: bool,
 ) -> crate::Result<Option<PatternInputs>> {
     let Some(roleid) = reader.eight_zero_pattern_create_role().await? else {
         return Ok(None);
@@ -356,15 +468,27 @@ async fn read_inputs_in_scope(
         return Ok(None);
     }
     let mut host_mask_hits = Vec::with_capacity(spec.hosts.len());
+    let mut host_mask_counts = Vec::with_capacity(spec.hosts.len());
     for pattern in &spec.hosts {
         let matching = reader.portable_svggraph_host_matches(pattern).await?;
-        let [host] = matching.objects.as_slice() else {
-            return Ok(None);
-        };
-        if matching.truncated || !visible_hosts.contains(host) || host_mask_hits.contains(host) {
+        if matching.truncated
+            || matching.objects.is_empty()
+            || (!group && matching.objects.len() != 1)
+        {
             return Ok(None);
         }
-        host_mask_hits.push(host.clone());
+        host_mask_counts.push(matching.objects.len());
+        let mut matches = matching.objects;
+        matches.sort_by(|a, b| a.hostid.cmp(&b.hostid));
+        for host in matches {
+            if !visible_hosts.contains(&host) || host_mask_hits.contains(&host) {
+                return Ok(None);
+            }
+            host_mask_hits.push(host);
+        }
+    }
+    if group && !(2..=3).contains(&host_mask_hits.len()) {
+        return Ok(None);
     }
     let hostids: Vec<_> = host_mask_hits
         .iter()
@@ -388,7 +512,10 @@ async fn read_inputs_in_scope(
             .portable_svggraph_item_matches(&all_ids, &spec.item, &spec.tags)
             .await?
     };
-    if complete_inventory && all_ids.len() > crate::lookups::MAX_HOST_SEARCH && !visible.truncated {
+    if complete_inventory
+        && (group || all_ids.len() > crate::lookups::MAX_HOST_SEARCH)
+        && !visible.truncated
+    {
         let mut after = reader.clone_svggraph_host_matches("*").await?;
         after.objects.sort_by(|a, b| a.hostid.cmp(&b.hostid));
         if after.truncated || after.objects != visible_hosts {
@@ -409,18 +536,36 @@ async fn read_inputs_in_scope(
     if visible.truncated
         || selected.truncated
         || selected_items.len() > RENDERER_LIMIT
-        || selected_host_ids.len() != spec.hosts.len()
+        || selected_host_ids.len() != hostids.len()
         || !visible_items
             .iter()
             .filter(|item| hostids.contains(&item.hostid))
             .eq(&selected_items)
-        || (spec.overlays
+        || (spec.has_overlays()
             && selected_items
                 .iter()
                 .any(|item| !ascii_glob(&spec.item, &item.name)))
     {
         return Ok(None);
     }
+    let problem_host = if let Some(selector) = spec.problem_selector {
+        let found = reader
+            .portable_svggraph_host_matches(&spec.hosts[selector])
+            .await?;
+        let [host] = found.objects.as_slice() else {
+            return Ok(None);
+        };
+        let first = host_mask_counts[..selector].iter().sum::<usize>();
+        if found.truncated
+            || host_mask_counts[selector] != 1
+            || host_mask_hits.get(first) != Some(host)
+        {
+            return Ok(None);
+        }
+        Some(host.clone())
+    } else {
+        None
+    };
     let itemids: Vec<_> = selected_items
         .iter()
         .map(|item| item.itemid.as_str())
@@ -450,8 +595,10 @@ async fn read_inputs_in_scope(
         visible_hosts,
         hosts,
         host_mask_hits,
+        host_mask_counts,
         visible_items,
         renderer_items,
+        problem_host,
     }))
 }
 
@@ -510,10 +657,14 @@ mod tests {
             }
             let mut tagged = [base.as_slice(), &tags].concat();
             let spec = PatternSpec::from_fields(&tagged, 0);
-            assert!(matches!(spec, Some(spec) if spec.hosts.len() == host_count && !spec.overlays));
+            assert!(
+                matches!(spec, Some(spec) if spec.hosts.len() == host_count && !spec.has_overlays())
+            );
             let mut overlaid = [base.as_slice(), &overlays].concat();
             let spec = PatternSpec::from_fields(&overlaid, 0);
-            assert!(matches!(spec, Some(spec) if spec.hosts.len() == host_count && spec.overlays));
+            assert!(
+                matches!(spec, Some(spec) if spec.hosts.len() == host_count && spec.has_overlays())
+            );
             let combined = [tagged.as_slice(), &overlays].concat();
             assert!(PatternSpec::from_fields(&combined, 0).is_none());
             tagged[host_count + 5]["value"] = json!("1");
@@ -536,8 +687,10 @@ mod tests {
                     name: format!("Probe {id}"),
                 })
                 .into(),
+            host_mask_counts: vec![1, 1, 1],
             visible_items: Vec::new(),
             renderer_items: vec![json!({"itemid":"22"})],
+            problem_host: None,
         };
         let mut explicit = super::super::Inputs {
             roleid: "8".into(),
@@ -583,8 +736,10 @@ mod tests {
             visible_hosts: Vec::new(),
             hosts: vec![json!({"hostid":"11","status":"0"})],
             host_mask_hits: Vec::new(),
+            host_mask_counts: Vec::new(),
             visible_items: Vec::new(),
             renderer_items: (first..last).map(|id| json!({"itemid":id})).collect(),
+            problem_host: None,
         };
         let mut first = evidence(1, 26);
         let mut second = evidence(26, 51);
@@ -608,5 +763,58 @@ mod tests {
         second.visible_items.push(hit(501));
         assert!(!first.accepts_clone_companion(&second));
         assert!(first.accepts_companion(&second));
+    }
+
+    #[test]
+    fn overlay_review_binds_rendered_rows_and_the_problem_host() {
+        use super::super::dynamic_group::{ConfirmedGraphOverlays, ConfirmedPatternDataset};
+
+        let host = |id: &str| HostDetails {
+            hostid: id.into(),
+            host: format!("synthetic-{id}"),
+            name: format!("Synthetic {id}"),
+        };
+        let item = |hostid: &str, itemid: &str| SvgGraphItemMatch {
+            hostid: hostid.into(),
+            itemid: itemid.into(),
+            name: "Synthetic metric".into(),
+        };
+        let visible_items = || vec![item("11", "21"), item("12", "22"), item("13", "23")];
+        let proof = PatternInputs {
+            roleid: "8".into(),
+            visible_hosts: vec![host("11"), host("12"), host("13")],
+            hosts: Vec::new(),
+            host_mask_hits: vec![host("11"), host("12")],
+            host_mask_counts: vec![1, 1],
+            visible_items: visible_items(),
+            renderer_items: vec![json!({"itemid":"21"}), json!({"itemid":"22"})],
+            problem_host: Some(host("12")),
+        };
+        let mut review = ConfirmedPatternDataset {
+            target_hosts: ["11".into(), "12".into()].into(),
+            host_masks: vec![["11".into()].into(), ["12".into()].into()],
+            item_matches: visible_items(),
+            overlays: Some(ConfirmedGraphOverlays {
+                override_hosts: ["11".into(), "12".into()].into(),
+                override_items: vec![item("11", "21"), item("12", "22")],
+                problem_host: "12".into(),
+            }),
+        };
+        assert!(proof.matches_review(&review));
+        let mut overlays = review
+            .overlays
+            .take()
+            .unwrap_or_else(|| panic!("fixture confirmation"));
+        assert!(!proof.matches_review(&review));
+        overlays.override_items.push(item("13", "23"));
+        review.overlays = Some(overlays);
+        assert!(!proof.matches_review(&review));
+        let overlays = review
+            .overlays
+            .as_mut()
+            .unwrap_or_else(|| panic!("fixture"));
+        overlays.override_items.pop();
+        overlays.problem_host = "11".into();
+        assert!(!proof.matches_review(&review));
     }
 }
