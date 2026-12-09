@@ -32,8 +32,8 @@ mod growth;
 mod lld;
 mod patterns;
 pub use growth::{
-    CloneGrowthEdit, CloneGrowthEditRequest, CloneGrowthHost, CloneGrowthHosts, CloneGrowthPreview, CloneSeriesOption,
-    SavedCloneGrowth,
+    CloneGrowthEdit, CloneGrowthEditRequest, CloneGrowthHost, CloneGrowthHosts, CloneGrowthPreview,
+    CloneSeriesOption, SavedCloneGrowth,
 };
 use growth::{CloneGrowthRequest, Growth, GrowthSelection};
 use lld::CloneLldChoice;

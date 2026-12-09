@@ -197,7 +197,9 @@ async fn portable_page_period_survives_copy_library_and_composition_with_v2() {
         offline_pages::{CreatePage, UpdatePage},
         page_library::PageLibrary,
     };
-    use zdashstitch_core::formats::{TypedProject, TypedProjectFormat, from_yaml_str, read_typed_package_bytes};
+    use zdashstitch_core::formats::{
+        TypedProject, TypedProjectFormat, from_yaml_str, read_typed_package_bytes,
+    };
 
     let remote = json!({
         "dashboardid":"90110", "name":"Source", "userid":"3", "private":"1",
@@ -208,20 +210,30 @@ async fn portable_page_period_survives_copy_library_and_composition_with_v2() {
         snapshots: VecDeque::from([json!([remote])]),
         list: json!({"exact_8_0":true}),
         methods: Vec::new(),
-    }).await;
+    })
+    .await;
     let connection = app.connect().await;
-    let (status, workcopy) = app.call("POST",
-        &format!("/api/server/{connection}/dashboards/90110/import"),
-        Some(json!({"scope":"page","dashboard_pageid":"90331","name":"Details"}))).await;
+    let (status, workcopy) = app
+        .call(
+            "POST",
+            &format!("/api/server/{connection}/dashboards/90110/import"),
+            Some(json!({"scope":"page","dashboard_pageid":"90331","name":"Details"})),
+        )
+        .await;
     assert_eq!(status, StatusCode::CREATED, "{workcopy}");
-    let path = format!("/api/drafts/{}/make-portable", workcopy["local_id"].as_str().expect("copy"));
+    let path = format!(
+        "/api/drafts/{}/make-portable",
+        workcopy["local_id"].as_str().expect("copy")
+    );
     let (status, converted) = app.call("POST", &path, Some(json!({}))).await;
     assert_eq!(status, StatusCode::CREATED, "{converted}");
     let id = converted["local_id"].as_str().expect("page ID");
     let storage = app.storage.path().to_path_buf();
     let pages = OfflinePageStore::new(storage.clone());
     let page = pages.get(id).expect("storage").expect("page");
-    let ProjectRoot::Page(root) = &page.bundle.project.root else { panic!("page") };
+    let ProjectRoot::Page(root) = &page.bundle.project.root else {
+        panic!("page")
+    };
     assert_eq!(root.display_period, Some(60));
     assert_eq!(page.bundle.project.format, TypedProjectFormat::V4);
     let yaml = pages.export_yaml(id).expect("YAML").expect("file");
@@ -232,38 +244,58 @@ async fn portable_page_period_survives_copy_library_and_composition_with_v2() {
     let zip = pages.export_package(id).expect("ZIP").expect("file");
     assert_eq!(read_typed_package_bytes(&zip).expect("parse"), page.bundle);
 
-    let updated = pages.update(id, UpdatePage {
-        expected_revision: page.revision,
-        confirmed_widget_removals: Vec::new(),
-        page: CreatePage {
-            name: "Renamed Details".into(),
-            display_period: None,
-            evaluation_profile: None,
-            catalogs: Vec::new(),
-            roles: Default::default(),
-            widgets: Vec::new(),
-        },
-    }).expect("edit with legacy request");
-    let ProjectRoot::Page(root) = &updated.bundle.project.root else { panic!("page") };
+    let updated = pages
+        .update(
+            id,
+            UpdatePage {
+                expected_revision: page.revision,
+                confirmed_widget_removals: Vec::new(),
+                page: CreatePage {
+                    name: "Renamed Details".into(),
+                    display_period: None,
+                    evaluation_profile: None,
+                    catalogs: Vec::new(),
+                    roles: Default::default(),
+                    widgets: Vec::new(),
+                },
+            },
+        )
+        .expect("edit with legacy request");
+    let ProjectRoot::Page(root) = &updated.bundle.project.root else {
+        panic!("page")
+    };
     assert_eq!(root.display_period, Some(60));
 
     let library = PageLibrary::new(storage.clone());
     let saved = library.save_draft(id).expect("library");
     let dashboards = OfflineDashboardStore::new(storage);
-    let old = dashboards.save_imported(serde_json::from_value(json!({
-        "project":{"format":"zdashstitch.project/v2","project_id":"old","kind":"dashboard",
-            "provenance":{"kind":"local"},"declared_compatibility":{"minimum":"8.0.0"},
-            "catalogs":[],"roles":{},"root":{"id":"old","kind":"global","name":"Old",
-                "pages":[{"id":"old-page","name":"Existing","widgets":[]}]}},
-        "catalogs":{}
-    })).expect("v2 fixture")).expect("save v2");
-    let composed = dashboards.update(&old.local_id, UpdateDashboard {
-        expected_revision: old.revision, name: "Old with transferred page".into(),
-        page_order: vec!["old-page".into()],
-        append_page_ids: vec![saved.library_id],
-        rotation: None,
-    }).expect("compose");
-    let ProjectRoot::Dashboard(root) = &composed.bundle.project.root else { panic!("dashboard") };
+    let old = dashboards
+        .save_imported(
+            serde_json::from_value(json!({
+                "project":{"format":"zdashstitch.project/v2","project_id":"old","kind":"dashboard",
+                    "provenance":{"kind":"local"},"declared_compatibility":{"minimum":"8.0.0"},
+                    "catalogs":[],"roles":{},"root":{"id":"old","kind":"global","name":"Old",
+                        "pages":[{"id":"old-page","name":"Existing","widgets":[]}]}},
+                "catalogs":{}
+            }))
+            .expect("v2 fixture"),
+        )
+        .expect("save v2");
+    let composed = dashboards
+        .update(
+            &old.local_id,
+            UpdateDashboard {
+                expected_revision: old.revision,
+                name: "Old with transferred page".into(),
+                page_order: vec!["old-page".into()],
+                append_page_ids: vec![saved.library_id],
+                rotation: None,
+            },
+        )
+        .expect("compose");
+    let ProjectRoot::Dashboard(root) = &composed.bundle.project.root else {
+        panic!("dashboard")
+    };
     assert_eq!(composed.bundle.project.format, TypedProjectFormat::V4);
     assert_eq!(root.rotation, None);
     assert_eq!(root.pages[0].display_period, None);

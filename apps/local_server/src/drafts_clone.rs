@@ -794,25 +794,51 @@ async fn growth_hosts(
     let Ok(Query(query)) = Query::<GrowthHostQuery>::try_from_uri(&uri) else {
         return code(StatusCode::BAD_REQUEST, "request_invalid").into_response();
     };
-    if query.search.chars().count() > 128 || query.expected_local_fingerprint.len() != 64
-        || !query.expected_local_fingerprint.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+    if query.search.chars().count() > 128
+        || query.expected_local_fingerprint.len() != 64
+        || !query
+            .expected_local_fingerprint
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
         return code(StatusCode::BAD_REQUEST, "request_invalid").into_response();
     }
-    respond(run(connections, drafts, move |service, journal, connections| async move {
-        let guard = connections.ok_or_else(|| failure(not_connected()))?;
-        let guard = guard.lock().await;
-        let branch = load_branch(&service, &local_id, &clone_id)?;
-        ensure_draft_connection(&guard, &branch.draft().intent().source().connection_id).map_err(failure)?;
-        let reader = guard.reader().ok_or_else(|| failure(not_connected()))?;
-        ensure_growth_journal_safe(&journal, &clone_id)?;
-        let found = service.clone_growth_hosts(reader, &branch, &query.expected_local_fingerprint, &query.search).await
-            .map_err(|error| match error.code() {
-                "clone_local_changed" | "clone_mapping_changed" | "clone_intent_source_changed" | "clone_intent_server_changed" | "clone_growth_selection_invalid" => code(StatusCode::CONFLICT, error.code()),
-                _ => workcopy_failure(error),
-            })?;
-        ensure_growth_journal_safe(&journal, &clone_id)?;
-        Ok(found)
-    }).await)
+    respond(
+        run(
+            connections,
+            drafts,
+            move |service, journal, connections| async move {
+                let guard = connections.ok_or_else(|| failure(not_connected()))?;
+                let guard = guard.lock().await;
+                let branch = load_branch(&service, &local_id, &clone_id)?;
+                ensure_draft_connection(&guard, &branch.draft().intent().source().connection_id)
+                    .map_err(failure)?;
+                let reader = guard.reader().ok_or_else(|| failure(not_connected()))?;
+                ensure_growth_journal_safe(&journal, &clone_id)?;
+                let found = service
+                    .clone_growth_hosts(
+                        reader,
+                        &branch,
+                        &query.expected_local_fingerprint,
+                        &query.search,
+                    )
+                    .await
+                    .map_err(|error| match error.code() {
+                        "clone_local_changed"
+                        | "clone_mapping_changed"
+                        | "clone_intent_source_changed"
+                        | "clone_intent_server_changed"
+                        | "clone_growth_selection_invalid" => {
+                            code(StatusCode::CONFLICT, error.code())
+                        }
+                        _ => workcopy_failure(error),
+                    })?;
+                ensure_growth_journal_safe(&journal, &clone_id)?;
+                Ok(found)
+            },
+        )
+        .await,
+    )
 }
 
 #[derive(Serialize)]

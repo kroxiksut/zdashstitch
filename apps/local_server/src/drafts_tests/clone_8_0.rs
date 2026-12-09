@@ -382,11 +382,21 @@ async fn keep_pair_growth_reopens_and_rechecks_each_of_three_items() {
     let mut second = source["pages"][0]["widgets"][0].clone();
     second["widgetid"] = json!("99002");
     second["x"] = json!("36");
-    for field in second["fields"].as_array_mut().unwrap_or_else(|| panic!("fields")) {
-        if field["name"] == "ds.0.itemids.0" { field["value"] = json!("30301"); }
-        if field["name"] == "ds.0.itemids.1" { field["value"] = json!("30401"); }
+    for field in second["fields"]
+        .as_array_mut()
+        .unwrap_or_else(|| panic!("fields"))
+    {
+        if field["name"] == "ds.0.itemids.0" {
+            field["value"] = json!("30301");
+        }
+        if field["name"] == "ds.0.itemids.1" {
+            field["value"] = json!("30401");
+        }
     }
-    source["pages"][0]["widgets"].as_array_mut().unwrap_or_else(|| panic!("widgets")).push(second);
+    source["pages"][0]["widgets"]
+        .as_array_mut()
+        .unwrap_or_else(|| panic!("widgets"))
+        .push(second);
     let mut app = App::start(Script {
         snapshots: VecDeque::from([json!([source])]),
         list: json!({"clone_8_0":true, "kept_growth":true}),
@@ -467,26 +477,74 @@ async fn keep_pair_growth_reopens_and_rechecks_each_of_three_items() {
                     .all(|r| r["targets"] == json!([])))
     );
     app.reopen().await;
-    let (status, reconnected) = app.call("POST", &format!("/api/connections/{connection}/connect"), Some(json!({"secret": TOKEN}))).await;
+    let (status, reconnected) = app
+        .call(
+            "POST",
+            &format!("/api/connections/{connection}/connect"),
+            Some(json!({"secret": TOKEN})),
+        )
+        .await;
     assert_eq!(status, StatusCode::OK, "{reconnected}");
-    let hosts_path = format!("{path}/{id}/growth/hosts?search=&expected_local_fingerprint={}", saved["local_fingerprint"].as_str().unwrap_or_else(|| panic!("fingerprint")));
+    let hosts_path = format!(
+        "{path}/{id}/growth/hosts?search=&expected_local_fingerprint={}",
+        saved["local_fingerprint"]
+            .as_str()
+            .unwrap_or_else(|| panic!("fingerprint"))
+    );
     let (status, found) = app.call("GET", &hosts_path, None).await;
     assert_eq!(status, StatusCode::OK, "{found}");
-    let hosts = found["hosts"].as_array().unwrap_or_else(|| panic!("hosts: {found}"));
-    for (host_id, reason) in [("40001", "source"), ("40002", "source"), ("40005", "selected")] {
-        assert_eq!(hosts.iter().find(|h| h["hostid"] == host_id).unwrap_or_else(|| panic!("missing {host_id}"))["unavailable_reason"], reason);
+    let hosts = found["hosts"]
+        .as_array()
+        .unwrap_or_else(|| panic!("hosts: {found}"));
+    for (host_id, reason) in [
+        ("40001", "source"),
+        ("40002", "source"),
+        ("40005", "selected"),
+    ] {
+        assert_eq!(
+            hosts
+                .iter()
+                .find(|h| h["hostid"] == host_id)
+                .unwrap_or_else(|| panic!("missing {host_id}"))["unavailable_reason"],
+            reason
+        );
     }
-    assert!(hosts.iter().find(|h| h["hostid"] == "40006").unwrap_or_else(|| panic!("free host"))["unavailable_reason"].is_null());
-    let stale = format!("{path}/{id}/growth/hosts?search=&expected_local_fingerprint={}", "0".repeat(64));
+    assert!(
+        hosts
+            .iter()
+            .find(|h| h["hostid"] == "40006")
+            .unwrap_or_else(|| panic!("free host"))["unavailable_reason"]
+            .is_null()
+    );
+    let stale = format!(
+        "{path}/{id}/growth/hosts?search=&expected_local_fingerprint={}",
+        "0".repeat(64)
+    );
     let calls = app.methods().len();
     assert_eq!(app.call("GET", &stale, None).await.0, StatusCode::CONFLICT);
-    assert_eq!(app.methods().len(), calls, "stale search must not call Zabbix");
-    app.script.lock().unwrap_or_else(|error| panic!("script: {error}")).list["hosts_truncated"] = json!(true);
+    assert_eq!(
+        app.methods().len(),
+        calls,
+        "stale search must not call Zabbix"
+    );
+    app.script
+        .lock()
+        .unwrap_or_else(|error| panic!("script: {error}"))
+        .list["hosts_truncated"] = json!(true);
     let (status, limited) = app.call("GET", &hosts_path, None).await;
     assert_eq!(status, StatusCode::OK, "{limited}");
     assert_eq!(limited["truncated"], true);
-    assert_eq!(limited["hosts"].as_array().unwrap_or_else(|| panic!("hosts")).len(), 100);
-    app.script.lock().unwrap_or_else(|error| panic!("script: {error}")).list["hosts_truncated"] = json!(false);
+    assert_eq!(
+        limited["hosts"]
+            .as_array()
+            .unwrap_or_else(|| panic!("hosts"))
+            .len(),
+        100
+    );
+    app.script
+        .lock()
+        .unwrap_or_else(|error| panic!("script: {error}"))
+        .list["hosts_truncated"] = json!(false);
     let active = app
         .connections
         .service()

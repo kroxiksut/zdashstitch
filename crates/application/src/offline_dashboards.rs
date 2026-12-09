@@ -561,7 +561,9 @@ impl OfflineDashboardStore {
             .iter_mut()
             .find(|page| page.id == page_id)
             .ok_or_else(corrupt)?;
-        dashboard.preview.retain_graph_edits(dashboard_id, target, &new_page);
+        dashboard
+            .preview
+            .retain_graph_edits(dashboard_id, target, &new_page);
         *target = new_page.clone();
         if target.display_period.is_some() {
             dashboard.bundle.project.format = TypedProjectFormat::V4;

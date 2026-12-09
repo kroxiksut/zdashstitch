@@ -325,12 +325,20 @@ impl WorkcopyService {
             page_id.as_deref(),
         );
         if file.source.matches_publication_identity(reader) {
-            let labels = choices.iter().filter_map(|choice| {
-                let item = facts.items.get(&choice.itemid)?;
-                let host = facts.hosts.get(&item.hostid)?;
-                Some(((choice.role.as_str(), choice.slot.as_str()), host.name.as_str()))
-            }).collect();
-            converted.preview.label_graph_hosts(&converted.bundle, &labels);
+            let labels = choices
+                .iter()
+                .filter_map(|choice| {
+                    let item = facts.items.get(&choice.itemid)?;
+                    let host = facts.hosts.get(&item.hostid)?;
+                    Some((
+                        (choice.role.as_str(), choice.slot.as_str()),
+                        host.name.as_str(),
+                    ))
+                })
+                .collect();
+            converted
+                .preview
+                .label_graph_hosts(&converted.bundle, &labels);
         }
         let saved_id = match file.kind {
             DraftKind::Page => {

@@ -741,7 +741,9 @@ pub(crate) fn convert_page_bound(
         .get("display_period")
         .map(|value| {
             let unsupported = || WorkcopyError::new("portable_conversion_page_period_unsupported");
-            let period = number_u16(value).map(u32::from).map_err(|_| unsupported())?;
+            let period = number_u16(value)
+                .map(u32::from)
+                .map_err(|_| unsupported())?;
             if !Page::valid_display_period(period) {
                 return Err(unsupported());
             }

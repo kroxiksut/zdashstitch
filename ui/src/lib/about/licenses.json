@@ -1679,7 +1679,7 @@
       "license": "MIT OR Apache-2.0",
       "name": "serde_json",
       "source": "crates.io",
-      "version": "1.0.154"
+      "version": "1.0.157"
     },
     {
       "kind": "rust",

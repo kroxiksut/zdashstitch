@@ -1643,36 +1643,82 @@ async fn lab_z80_keep_pair_growth_independent_graphs_http() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires the authorized exact 8.0.0 independent two-growth fixture"]
 async fn lab_z80_clone_growth_hosts_after_reopen() {
-    let (mut app, lab, proxy_task, connection, fixture) = connect_lab(FixtureKind::KeptPairTwoGrowths).await;
-    let (status, imported) = app.call("POST", &format!("/api/server/{connection}/dashboards/{}/import", lab.source), Some(json!({"scope":"dashboard"}))).await;
+    let (mut app, lab, proxy_task, connection, fixture) =
+        connect_lab(FixtureKind::KeptPairTwoGrowths).await;
+    let (status, imported) = app
+        .call(
+            "POST",
+            &format!("/api/server/{connection}/dashboards/{}/import", lab.source),
+            Some(json!({"scope":"dashboard"})),
+        )
+        .await;
     assert_eq!(status, StatusCode::CREATED, "import {}", imported["code"]);
-    let local = imported["local_id"].as_str().unwrap_or_else(|| panic!("source draft"));
+    let local = imported["local_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("source draft"));
     let path = format!("/api/drafts/{local}/clone");
     let (status, setup) = app.call("GET", &path, None).await;
     assert_eq!(status, StatusCode::OK, "setup {}", setup["code"]);
-    let source_id = fixture["grow_source"].as_str().unwrap_or_else(|| panic!("source host"));
-    let source_name = setup["hosts"].as_array().into_iter().flatten().find(|h| h["hostid"] == source_id)
-        .and_then(|h| h["name"].as_str()).unwrap_or_else(|| panic!("source name"));
+    let source_id = fixture["grow_source"]
+        .as_str()
+        .unwrap_or_else(|| panic!("source host"));
+    let source_name = setup["hosts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|h| h["hostid"] == source_id)
+        .and_then(|h| h["name"].as_str())
+        .unwrap_or_else(|| panic!("source name"));
     let saved = save_growth(&app, &path, &lab.title, &fixture).await;
-    let id = saved["clone_id"].as_str().unwrap_or_else(|| panic!("clone"));
+    let id = saved["clone_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("clone"));
     restart(&mut app, &connection).await;
     let (status, reopened) = app.call("GET", &format!("{path}/{id}"), None).await;
     assert_eq!(status, StatusCode::OK, "reopen {}", reopened["code"]);
-    let fingerprint = reopened["local_fingerprint"].as_str().unwrap_or_else(|| panic!("fingerprint"));
+    let fingerprint = reopened["local_fingerprint"]
+        .as_str()
+        .unwrap_or_else(|| panic!("fingerprint"));
     for (host_id, name, reason) in [
         (&fixture["grow_source"], source_name, Some("source")),
-        (&fixture["grow_target"], fixture["target_name"].as_str().unwrap_or_else(|| panic!("target name")), Some("selected")),
-        (&fixture["growth_groups"][1]["grow_target"], fixture["growth_groups"][1]["target_name"].as_str().unwrap_or_else(|| panic!("free name")), None),
+        (
+            &fixture["grow_target"],
+            fixture["target_name"]
+                .as_str()
+                .unwrap_or_else(|| panic!("target name")),
+            Some("selected"),
+        ),
+        (
+            &fixture["growth_groups"][1]["grow_target"],
+            fixture["growth_groups"][1]["target_name"]
+                .as_str()
+                .unwrap_or_else(|| panic!("free name")),
+            None,
+        ),
     ] {
         let mut query = reqwest::Url::parse("http://localhost/").unwrap_or_else(|_| panic!("url"));
-        query.query_pairs_mut().append_pair("search", name).append_pair("expected_local_fingerprint", fingerprint);
-        let uri = format!("{path}/{id}/growth/hosts?{}", query.query().unwrap_or_default());
+        query
+            .query_pairs_mut()
+            .append_pair("search", name)
+            .append_pair("expected_local_fingerprint", fingerprint);
+        let uri = format!(
+            "{path}/{id}/growth/hosts?{}",
+            query.query().unwrap_or_default()
+        );
         let (status, found) = app.call("GET", &uri, None).await;
         assert_eq!(status, StatusCode::OK, "search {}", found["code"]);
-        let row = found["hosts"].as_array().into_iter().flatten().find(|row| row["hostid"] == *host_id).unwrap_or_else(|| panic!("expected host missing"));
+        let row = found["hosts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|row| row["hostid"] == *host_id)
+            .unwrap_or_else(|| panic!("expected host missing"));
         assert_eq!(row["unavailable_reason"].as_str(), reason);
     }
-    let stale = format!("{path}/{id}/growth/hosts?search=&expected_local_fingerprint={}", "0".repeat(64));
+    let stale = format!(
+        "{path}/{id}/growth/hosts?search=&expected_local_fingerprint={}",
+        "0".repeat(64)
+    );
     assert_eq!(app.call("GET", &stale, None).await.0, StatusCode::CONFLICT);
     assert_eq!(lab.sends.load(Ordering::SeqCst), 0);
     proxy_task.abort();

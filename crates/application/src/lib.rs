@@ -13,8 +13,8 @@ pub use clone_comparison::CloneComparison;
 pub mod catalog_library;
 mod catalog_pin_lock;
 mod compatibility;
-mod copied_graph_rows;
 pub mod connections;
+mod copied_graph_rows;
 mod create_dashboard;
 mod generated_message_ids;
 pub mod library_index;
@@ -69,8 +69,9 @@ pub use clone_dashboard::{
 };
 pub use clone_preflight::{CloneKeptSource, CloneLocalPreview};
 pub use clone_setup::{
-    CloneGrowthEdit, CloneGrowthEditRequest, CloneGrowthHost, CloneGrowthHosts, CloneGrowthPreview, CloneLldRow, ClonePatternReview,
-    ClonePatternReviewRequest, CloneSeriesOption, CloneSetup, CloneSetupRequest, SavedCloneGrowth,
+    CloneGrowthEdit, CloneGrowthEditRequest, CloneGrowthHost, CloneGrowthHosts, CloneGrowthPreview,
+    CloneLldRow, ClonePatternReview, ClonePatternReviewRequest, CloneSeriesOption, CloneSetup,
+    CloneSetupRequest, SavedCloneGrowth,
 };
 pub use compatibility::{
     CompatibilityKnowledge, CompatibilityNotice, CompatibilityNoticeLevel,

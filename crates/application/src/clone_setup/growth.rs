@@ -316,15 +316,42 @@ impl WorkcopyService {
         }
         let found = self.clone_target_hosts(reader, search).await?;
         self.validate_saved_clone_current(branch)?;
-        let sources: std::collections::BTreeSet<_> = branch.draft().mapping().mappings.iter()
-            .map(|mapping| mapping.source_host.hostid.as_str()).collect();
-        let selected: std::collections::BTreeSet<_> = intent.target().hosts.iter().map(|host| host.hostid.as_str()).collect();
-        let hosts = found.objects.into_iter().map(|host| {
-            let unavailable_reason = if sources.contains(host.hostid.as_str()) { Some("source") }
-                else if selected.contains(host.hostid.as_str()) { Some("selected") } else { None };
-            CloneGrowthHost { hostid: host.hostid, name: host.name, unavailable_reason }
-        }).collect();
-        Ok(CloneGrowthHosts { local_fingerprint: expected_fingerprint.to_owned(), hosts, truncated: found.truncated })
+        let sources: std::collections::BTreeSet<_> = branch
+            .draft()
+            .mapping()
+            .mappings
+            .iter()
+            .map(|mapping| mapping.source_host.hostid.as_str())
+            .collect();
+        let selected: std::collections::BTreeSet<_> = intent
+            .target()
+            .hosts
+            .iter()
+            .map(|host| host.hostid.as_str())
+            .collect();
+        let hosts = found
+            .objects
+            .into_iter()
+            .map(|host| {
+                let unavailable_reason = if sources.contains(host.hostid.as_str()) {
+                    Some("source")
+                } else if selected.contains(host.hostid.as_str()) {
+                    Some("selected")
+                } else {
+                    None
+                };
+                CloneGrowthHost {
+                    hostid: host.hostid,
+                    name: host.name,
+                    unavailable_reason,
+                }
+            })
+            .collect();
+        Ok(CloneGrowthHosts {
+            local_fingerprint: expected_fingerprint.to_owned(),
+            hosts,
+            truncated: found.truncated,
+        })
     }
 
     async fn kept_growth_options(

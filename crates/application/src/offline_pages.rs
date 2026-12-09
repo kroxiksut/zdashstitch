@@ -266,9 +266,14 @@ impl OfflinePage {
             return Err(corrupt());
         };
         let static_appearances = self.preview.appearances(&self.local_id, root);
-        let copied_graph_rows = root.widgets.iter().filter_map(|widget| {
-            self.inspect_copied_graph(root, widget).map(|view| (widget.id().to_owned(), view))
-        }).collect();
+        let copied_graph_rows = root
+            .widgets
+            .iter()
+            .filter_map(|widget| {
+                self.inspect_copied_graph(root, widget)
+                    .map(|view| (widget.id().to_owned(), view))
+            })
+            .collect();
         Ok(OfflinePageView {
             recovery: RecoveryInfo {
                 may_have_unsaved_changes: false,
@@ -284,7 +289,9 @@ impl OfflinePage {
     }
 
     fn inspect_copied_graph(&self, page: &Page, widget: &Widget) -> Option<CopiedGraphRows> {
-        let source_hosts = self.preview.observed_graph_hosts(&self.local_id, &page.id, widget);
+        let source_hosts = self
+            .preview
+            .observed_graph_hosts(&self.local_id, &page.id, widget);
         copied_graph_rows::inspect(
             widget,
             &self.bundle.project.roles,
@@ -1199,7 +1206,10 @@ fn compose_with_removed(
                 }
             }
             WidgetChoice::Preserved {
-                layout, patterns, graph_rows, ..
+                layout,
+                patterns,
+                graph_rows,
+                ..
             } => {
                 let Some(widget @ Widget::Zabbix { .. }) = previous else {
                     return Err(invalid());
@@ -1211,14 +1221,21 @@ fn compose_with_removed(
                         return Err(corrupt());
                     };
                     let blocked = |reason| {
-                        WorkcopyError::new("offline_copied_graph_rows_blocked").with("reason", reason)
+                        WorkcopyError::new("offline_copied_graph_rows_blocked")
+                            .with("reason", reason)
                     };
                     if !patterns.is_empty() {
                         return Err(blocked("patterns"));
                     }
                     match existing.inspect_copied_graph(page, widget) {
                         Some(CopiedGraphRows::Editable { datasets, .. }) => {
-                            copied_graph_rows::apply(&mut retained, &datasets, patch, &request.roles, &catalogs)?;
+                            copied_graph_rows::apply(
+                                &mut retained,
+                                &datasets,
+                                patch,
+                                &request.roles,
+                                &catalogs,
+                            )?;
                         }
                         Some(CopiedGraphRows::Blocked { reason: "version" })
                             if matches!(copied_graph_rows::inspect(
