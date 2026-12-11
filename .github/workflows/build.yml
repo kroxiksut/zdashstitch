@@ -8,6 +8,11 @@ jobs:
   rust-and-ui:
     name: ${{ matrix.os }} required
     runs-on: ${{ matrix.os }}
+    env:
+      CARGO_INCREMENTAL: '0'
+      RUSTC_WRAPPER: sccache
+      SCCACHE_CACHE_SIZE: 2G
+      SCCACHE_GHA_ENABLED: 'false'
     strategy:
       fail-fast: false
       matrix:
@@ -24,6 +29,30 @@ jobs:
         with:
           toolchain: 1.94.1
           components: rustfmt, clippy
+      # Use the local backend: per-object GHA uploads can hit repository rate limits.
+      - name: Install sccache
+        id: sccache-install
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.21.0
+      - name: Configure compiler cache
+        id: sccache-config
+        shell: pwsh
+        run: |
+          $cachePath = Join-Path $env:RUNNER_TEMP 'zdashstitch-sccache'
+          "SCCACHE_DIR=$cachePath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          # Rotate immutable archives every seven days, using UTC epoch weeks.
+          $bucket = [math]::Floor([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() / 604800)
+          "bucket=$bucket" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+      - name: Restore compiler cache
+        id: sccache-restore
+        continue-on-error: true
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/zdashstitch-sccache
+          key: zdash-sccache-v1-${{ runner.os }}-${{ runner.arch }}-sccache-0.21.0-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ steps.sccache-config.outputs.bucket }}
+          restore-keys: |
+            zdash-sccache-v1-${{ runner.os }}-${{ runner.arch }}-sccache-0.21.0-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
       # Prebuilt, checksum-verified binary; configuration in .config/nextest.toml.
       - name: Install cargo-nextest
         uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe # v2
@@ -51,6 +80,14 @@ jobs:
       - run: cargo nextest run --workspace
       # nextest does not run doctests.
       - run: cargo test --workspace --doc
+      # Stop the local server before archiving; show stats even when a check fails.
+      - name: Show compiler cache statistics and stop server
+        id: sccache-stop
+        if: always() && steps.sccache-install.outcome == 'success'
+        continue-on-error: true
+        run: |
+          sccache --show-stats
+          sccache --stop-server
       - run: npm ci
         working-directory: ui
       - run: npm run check
@@ -62,3 +99,11 @@ jobs:
       - run: npm run build:demo
         working-directory: ui
       - run: python tools/check_architecture_boundaries.py
+      # Only a successful default-branch push may publish an archive for later PRs.
+      - name: Save compiler cache
+        if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.sccache-restore.outcome == 'success' && steps.sccache-restore.outputs.cache-hit != 'true' && steps.sccache-stop.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/zdashstitch-sccache
+          key: ${{ steps.sccache-restore.outputs.cache-primary-key }}

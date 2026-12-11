@@ -16,6 +16,20 @@ shell and its read-only health endpoint; they do not connect to Zabbix.
 Rust output on the owner Windows host is redirected by the ignored
 `.cargo/config.toml` to `C:\temp\zdashstitch\target`.
 
+## CI compiler cache
+
+The Windows and Linux application checks use sccache 0.21.0 with a local,
+2 GiB compiler cache. GitHub Actions restores and saves that directory as one
+archive; it does not use sccache's per-object GitHub Actions backend. Archives
+are isolated by OS, architecture, toolchain and lockfile, and rotate in
+seven-day UTC epoch buckets. An exact hit is immutable: new entries produced
+in that bucket are not saved until a later bucket is created. Only successful
+pushes to the default branch save archives; pull requests can restore them but
+do not publish one. Cache service failures do not replace the required checks.
+
+This setting is limited to CI. Ordinary local development keeps Cargo's
+incremental compilation; npm uses its existing separate package cache.
+
 ## Production-like local smoke run
 
 ```powershell
