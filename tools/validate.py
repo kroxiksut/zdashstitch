@@ -287,6 +287,8 @@ def project_schema_name(project):
         return 'project-v3.schema.json'
     if fmt == 'zdashstitch.project/v4':
         return 'project-v4.schema.json'
+    if fmt == 'zdashstitch.project/v5':
+        return 'project-v5.schema.json'
     raise ProjectValidationError('project_format', f'unsupported project format: {fmt!r}')
 
 
@@ -415,7 +417,7 @@ def validate_project_shape(project, expected_format=None):
     if root_kind != kind:
         raise ProjectValidationError('project_kind_root', 'project kind does not match root object')
     if kind == 'dashboard':
-        if fmt != 'zdashstitch.project/v4' and ('rotation' in root) != (fmt == 'zdashstitch.project/v3'):
+        if fmt not in {'zdashstitch.project/v4', 'zdashstitch.project/v5'} and ('rotation' in root) != (fmt == 'zdashstitch.project/v3'):
             raise ProjectValidationError('dashboard_rotation', 'rotation is required in project/v3 and forbidden in project/v2')
         if 'rotation' in root:
             rotation = root['rotation']
@@ -430,10 +432,10 @@ def validate_project_shape(project, expected_format=None):
             if not isinstance(page, dict) or 'display_period' not in page:
                 continue
             period = page['display_period']
-            if (fmt != 'zdashstitch.project/v4' or type(period) is not int
+            if (fmt not in {'zdashstitch.project/v4', 'zdashstitch.project/v5'} or type(period) is not int
                     or period not in {0, 10, 30, 60, 120, 600, 1800, 3600}):
                 raise ProjectValidationError(
-                    'page_display_period', 'page display period must be a supported interval in project/v4'
+                    'page_display_period', 'page display period must be a supported interval in project/v4 or later'
                 )
     if provenance_kind == 'migrated_v1':
         has_page = 'source_page_id' in provenance
@@ -797,7 +799,34 @@ def validate_package(path, expected_format=None):
     with zipfile.ZipFile(path, 'r') as archive:
         infos = archive.infolist()
         if len(infos) > MAX_ARCHIVE_ENTRIES:
-            raise ValueError('Too many archive entries')
+            # Expanded v5 packages must have a safe, bounded manifest whose
+            # catalog list exactly matches the archive before entries are read.
+            names = [info.filename for info in infos]
+            if len(set(names)) != len(names) or names.count(ARCHIVE_PROJECT) != 1:
+                raise ValueError('Too many archive entries')
+            if any(name != ARCHIVE_PROJECT and not CATALOG_PATH.fullmatch(name) for name in names):
+                raise ValueError('Unrecognized/unsafe archive entry')
+            total = 0
+            for info in infos:
+                mode = (info.external_attr >> 16) & 0o170000
+                if (info.is_dir() or mode not in (0, stat.S_IFREG) or info.flag_bits & 1
+                        or info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+                        or info.file_size > MAX_FILE):
+                    raise ValueError('Unsafe expanded archive entry')
+                total += info.file_size
+                if total > MAX_TOTAL or (info.file_size and info.file_size / max(info.compress_size, 1) > MAX_COMPRESSION_RATIO):
+                    raise ValueError('Unsafe expanded archive size')
+            manifest_info = infos[names.index(ARCHIVE_PROJECT)]
+            with archive.open(manifest_info, 'r') as manifest_file:
+                manifest_raw = manifest_file.read(MAX_FILE + 1)
+            if len(manifest_raw) != manifest_info.file_size:
+                raise ValueError('Inconsistent archive entry size')
+            manifest = load_bytes(manifest_raw)
+            validate_project_shape(manifest, expected_format)
+            assert_valid(manifest, schema(project_schema_name(manifest)))
+            needed = {entry['file'] for entry in manifest['catalogs']} | {ARCHIVE_PROJECT}
+            if manifest.get('format') != 'zdashstitch.project/v5' or set(names) != needed or len(names) != len(needed):
+                raise ValueError('Invalid expanded archive manifest')
         names, raw = set(), {}
         total = 0
         for info in infos:

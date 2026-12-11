@@ -547,6 +547,14 @@ fn conversion_order<'a>(
         })
         .collect::<Result<Vec<_>, _>>()?;
     if snapshot.has_implicit_page_order() {
+        let mut ids = BTreeSet::new();
+        if raw_pages.iter().any(|page| {
+            page["dashboard_pageid"]
+                .as_str()
+                .is_none_or(|id| !ids.insert(id))
+        }) {
+            return Err(WorkcopyError::new("portable_conversion_unsupported_data"));
+        }
         return Ok(ordered);
     }
     if raw_pages.len() > 1 && ordered.iter().any(|(sortorder, _)| sortorder.is_none()) {
@@ -637,7 +645,13 @@ pub(crate) fn convert_dashboard_bound(
     }
     let bundle = TypedPortableBundle {
         project: TypedProject {
-            format: TypedProjectFormat::for_dashboard(rotation, &pages),
+            format: TypedProjectFormat::for_dashboard(rotation, &pages).max(bindings.map_or(
+                TypedProjectFormat::V2,
+                |b| {
+                    TypedProjectFormat::for_roles(&b.roles)
+                        .max(TypedProjectFormat::for_catalogs(&b.references))
+                },
+            )),
             project_id: project_id.clone(),
             kind: ProjectKind::Dashboard,
             declared_compatibility: profile.widget_version_range(),
@@ -919,7 +933,13 @@ pub(crate) fn convert_page_bound(
         .map_err(|_| WorkcopyError::new("portable_conversion_reference_required"))?;
     let bundle = TypedPortableBundle {
         project: TypedProject {
-            format: TypedProjectFormat::for_page(&page),
+            format: TypedProjectFormat::for_page(&page).max(bindings.map_or(
+                TypedProjectFormat::V2,
+                |b| {
+                    TypedProjectFormat::for_roles(&b.roles)
+                        .max(TypedProjectFormat::for_catalogs(&b.references))
+                },
+            )),
             project_id,
             kind: ProjectKind::Page,
             declared_compatibility: profile.widget_version_range(),
@@ -1606,7 +1626,7 @@ mod tests {
     }
 
     #[test]
-    fn verified_eight_zero_two_and_three_page_conversion_keeps_implicit_api_order() {
+    fn verified_eight_zero_conversion_keeps_implicit_api_order() {
         let fixtures = json!([
             {"dashboard_pageid": "702", "name": "First", "widgets": []},
             {"dashboard_pageid": "701", "name": "Second", "widgets": []},
@@ -1627,7 +1647,7 @@ mod tests {
             .unwrap_or_else(|error| panic!("snapshot: {error}"));
             convert_dashboard_bound(&snapshot, "pr-synthetic".to_owned(), None, verified)
         };
-        for count in [2, 3] {
+        for count in [2, 3, 4] {
             let raw = json!({"dashboardid":"700","name":"Source","pages":&all_pages[..count]});
             let converted = convert("8.0.0", raw.clone(), true)
                 .unwrap_or_else(|error| panic!("convert: {error}"));
@@ -1639,10 +1659,14 @@ mod tests {
                 .iter()
                 .map(|page| page.name.as_str())
                 .collect::<Vec<_>>();
-            assert_eq!(names, ["First", "Second", "Third"][..count]);
+            assert_eq!(names, ["First", "Second", "Third", "Fourth"][..count]);
             assert!(convert("8.0.0", raw.clone(), false).is_err());
             assert!(convert("8.0.1", raw.clone(), true).is_err());
             assert!(convert("7.4.16", raw.clone(), true).is_err());
+            let mut duplicate_page = raw.clone();
+            duplicate_page["pages"][1]["dashboard_pageid"] =
+                raw["pages"][0]["dashboard_pageid"].clone();
+            assert!(convert("8.0.0", duplicate_page, true).is_err());
             for invalid in [Value::Null, json!("0")] {
                 let mut mixed = raw.clone();
                 mixed["pages"][count - 1]["sortorder"] = invalid;
@@ -1657,8 +1681,6 @@ mod tests {
             }
             assert!(convert("8.0.0", duplicate, true).is_err());
         }
-        let four_pages = json!({"dashboardid":"700","name":"Source","pages":fixtures});
-        assert!(convert("8.0.0", four_pages, true).is_err());
     }
 
     #[test]

@@ -133,6 +133,7 @@ fn large_portable_manifest_is_durable_before_a_send_and_survives_replay() {
         create_another: false,
         pages,
         mixed_title_bundle: None,
+        created_from_draft_name: Some("Draft name".into()),
     };
     let portable = OperationRecord {
         intent: "create_dashboard",
@@ -176,6 +177,7 @@ fn portable_create_blocks_parallel_and_finished_creates_of_the_same_draft() {
             create_another: false,
             pages: Vec::new(),
             mixed_title_bundle: None,
+            created_from_draft_name: None,
         }),
         ..create_record(name, Some(root))
     };

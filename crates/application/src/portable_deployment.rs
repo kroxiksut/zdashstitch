@@ -44,6 +44,8 @@ pub(crate) struct PlannedDeployment {
     pub pages: Vec<PlannedPage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mixed_title_bundle: Option<MixedTitleBundleFingerprint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_from_draft_name: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -73,6 +75,9 @@ impl PlannedDeployment {
             crate::portable_lld_review::portable_graph_and_repeated_item_count(bundle);
         let mut mapping =
             Self::from_documents(&bundle.project, create_another, [document], mixed_count)?;
+        if let ProjectRoot::Dashboard(root) = &bundle.project.root {
+            mapping.created_from_draft_name = Some(root.name.clone());
+        }
         if matches!(mixed_count, Some(2 | 3))
             && matches!(&bundle.project.root, ProjectRoot::Dashboard(root) if root.name == target_name)
         {
@@ -199,6 +204,7 @@ impl PlannedDeployment {
             create_another,
             pages,
             mixed_title_bundle: None,
+            created_from_draft_name: None,
         };
         mapping
             .valid_pages()
@@ -207,6 +213,9 @@ impl PlannedDeployment {
     }
 
     pub(crate) fn valid_pages(&self) -> bool {
+        if !valid_created_from_draft_name(self.created_from_draft_name.as_deref()) {
+            return false;
+        }
         if let Some(bundle) = &self.mixed_title_bundle
             && !bundle.is_exact_bundle()
         {
@@ -385,9 +394,18 @@ pub(crate) struct StoredDeployment {
     pub raw_snapshot: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mixed_title_baseline: Option<MixedTitleBaseline>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_from_draft_name: Option<String>,
 }
 
 impl StoredDeployment {
+    pub(crate) fn matches_linked_rows_draft_name(&self, draft_name: &str) -> bool {
+        self.created_from_draft_name
+            .as_deref()
+            .unwrap_or(&self.state.dashboard_name)
+            == draft_name
+    }
+
     pub(crate) fn covers_graph_composition(&self) -> bool {
         covers_graph_composition(&self.state.dashboard.pages, &self.raw_snapshot)
     }
@@ -435,6 +453,10 @@ impl StoredDeployment {
     }
 }
 
+fn valid_created_from_draft_name(name: Option<&str>) -> bool {
+    name.is_none_or(|name| (1..=200).contains(&name.chars().count()))
+}
+
 fn covers_graph_composition(mapped: &[DeployedPage], raw: &Value) -> bool {
     raw["pages"].as_array().is_some_and(|pages| {
         pages.len() == mapped.len()
@@ -474,6 +496,7 @@ pub(crate) fn load(store: &LocalStore) -> Result<Vec<StoredDeployment>, Workcopy
         if !ids.insert(&entry.state.deployment_id)
             || !is_operation_id(&entry.state.deployment_id)
             || !crate::workcopy::is_fingerprint(&entry.endpoint_fingerprint)
+            || !valid_created_from_draft_name(entry.created_from_draft_name.as_deref())
         {
             return Err(corrupt());
         }
@@ -699,6 +722,7 @@ impl WorkcopyService {
                 endpoint_fingerprint: entry.endpoint_fingerprint.clone(),
                 raw_snapshot: raw.clone(),
                 mixed_title_baseline,
+                created_from_draft_name: mapping.created_from_draft_name.clone(),
             },
         )
     }
@@ -899,6 +923,7 @@ mod tests {
                 ],
             }],
             mixed_title_bundle: None,
+            created_from_draft_name: None,
         };
         let mut raw = json!({"pages":[{"dashboard_pageid":"100","widgets":[
             {"widgetid":"102","type":"svggraph","x":18,"y":"0","width":"18","height":4},

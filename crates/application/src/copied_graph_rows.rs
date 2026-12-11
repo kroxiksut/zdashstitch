@@ -6,14 +6,19 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use zdashstitch_core::formats::{
-    HostSelection, MetricCatalog, MetricOrigin, MetricSelector, RegistryState, Role, Selection,
-    Widget, ZabbixWidgetField, ZabbixWidgetFieldValue as FieldValue,
+    HostSelection, MAX_PORTABLE_WIDGET_FIELDS, MetricCatalog, MetricOrigin, MetricSelector,
+    RegistryState, Role, Selection, Widget, ZabbixWidgetField,
+    ZabbixWidgetFieldValue as FieldValue,
 };
 use zdashstitch_zabbix::{AdapterProfile, WidgetFieldType};
 
 use crate::workcopy::WorkcopyError;
 
-const MAX_ROWS: usize = 6;
+// This is the current independently verified publication shape, not an
+// editing limit or a claim about Zabbix's limits.
+const VERIFIED_PUBLISH_ROWS: usize = 6;
+pub(crate) const ITEM_REFERENCE: &str = "ds.0.itemids.0._reference";
+const ITEM_CHANNEL: &str = "._itemid";
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -40,12 +45,23 @@ pub struct GraphHostLabel {
 }
 
 #[derive(Clone, Debug, Serialize)]
+pub struct GraphItemSource {
+    pub(crate) widget_id: String,
+    title: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum CopiedGraphRows {
     Editable {
         datasets: Vec<GraphDatasetRows>,
         basic_publish_shape: bool,
+        max_total_rows: usize,
         source_hosts: Vec<GraphHostLabel>,
+    },
+    LinkedItem {
+        source_widget_id: String,
+        sources: Vec<GraphItemSource>,
     },
     Blocked {
         reason: &'static str,
@@ -61,6 +77,149 @@ pub(crate) fn graph_fields(widget: &Widget) -> Option<&[ZabbixWidgetField]> {
         } if widget_type == "svggraph" => Some(fields),
         _ => None,
     }
+}
+
+fn valid_code(code: &str) -> bool {
+    code.len() == 5 && code.bytes().all(|byte| byte.is_ascii_alphanumeric())
+}
+
+fn reference_value(field: &ZabbixWidgetField) -> Option<&str> {
+    if field.field_type == 1
+        && field.registry_state == RegistryState::Known
+        && let FieldValue::String { value } = &field.value
+    {
+        return Some(value);
+    }
+    None
+}
+
+fn linked_item_code(widget: &Widget) -> Option<&str> {
+    let Widget::Zabbix {
+        registry_state: RegistryState::Known,
+        ..
+    } = widget
+    else {
+        return None;
+    };
+    let mut names = BTreeSet::new();
+    let mut code = None;
+    for field in graph_fields(widget)? {
+        if field.registry_state != RegistryState::Known || !names.insert(field.name.as_str()) {
+            return None;
+        }
+        match (field.name.as_str(), &field.value) {
+            (ITEM_REFERENCE, _) => code = Some(reference_value(field)?.strip_suffix(ITEM_CHANNEL)?),
+            ("ds.0.dataset_type", FieldValue::Integer { value: 0 }) if field.field_type == 0 => {}
+            ("ds.0.color.0", _) if valid_color(reference_value(field)?) => {}
+            ("reference", _) if valid_code(reference_value(field)?) => {}
+            ("time_period._reference", _)
+                if valid_code(reference_value(field)?.strip_suffix("._timeperiod")?) => {}
+            _ => return None,
+        }
+    }
+    let code = code.filter(|code| valid_code(code))?;
+    (names.contains("ds.0.dataset_type") && names.contains("ds.0.color.0")).then_some(code)
+}
+
+struct ItemProvider<'a> {
+    id: &'a str,
+    title: &'a str,
+    code: &'a str,
+}
+
+fn item_sources<'a>(
+    widget: &Widget,
+    siblings: &'a [Widget],
+    roles: &BTreeMap<String, Role>,
+    catalogs: &BTreeMap<String, MetricCatalog>,
+) -> Option<(Vec<ItemProvider<'a>>, &'a str)> {
+    let selected = linked_item_code(widget)?;
+    let mut codes = BTreeSet::new();
+    let mut choices = Vec::new();
+    for sibling in siblings {
+        let Widget::Zabbix {
+            id, name, fields, ..
+        } = sibling
+        else {
+            continue;
+        };
+        for field in fields.iter().filter(|field| field.name == "reference") {
+            let code = reference_value(field).filter(|code| valid_code(code))?;
+            if !codes.insert(code) {
+                return None;
+            }
+            if id != widget.id()
+                && graph_fields(sibling).is_some()
+                && fields.iter().all(|field| {
+                    field.name == "reference"
+                        || field.name.ends_with(".dataset_type")
+                        || is_row_field(&field.name)
+                })
+                && inspect_fields(sibling, fields)
+                    .is_ok_and(|rows| validate(&rows, roles, catalogs).is_ok())
+            {
+                choices.push(ItemProvider {
+                    id,
+                    title: name,
+                    code,
+                });
+            }
+        }
+    }
+    let selected_id = choices.iter().find(|choice| choice.code == selected)?.id;
+    Some((choices, selected_id))
+}
+
+pub(crate) fn inspect_linked_item(
+    widget: &Widget,
+    siblings: &[Widget],
+    roles: &BTreeMap<String, Role>,
+    catalogs: &BTreeMap<String, MetricCatalog>,
+    observed: bool,
+) -> Option<CopiedGraphRows> {
+    if !graph_fields(widget)?
+        .iter()
+        .any(|field| field.name == ITEM_REFERENCE)
+    {
+        return None;
+    }
+    if !observed {
+        return Some(CopiedGraphRows::Blocked { reason: "version" });
+    }
+    Some(match item_sources(widget, siblings, roles, catalogs) {
+        Some((choices, selected)) => CopiedGraphRows::LinkedItem {
+            source_widget_id: selected.to_owned(),
+            sources: choices
+                .into_iter()
+                .map(|choice| GraphItemSource {
+                    widget_id: choice.id.to_owned(),
+                    title: choice.title.to_owned(),
+                })
+                .collect(),
+        },
+        None => CopiedGraphRows::Blocked { reason: "links" },
+    })
+}
+
+pub(crate) fn rebind_linked_item(
+    widgets: &mut [Widget],
+    consumer: &str,
+    provider: &str,
+    roles: &BTreeMap<String, Role>,
+    catalogs: &BTreeMap<String, MetricCatalog>,
+) -> Option<()> {
+    let index = widgets.iter().position(|widget| widget.id() == consumer)?;
+    let (choices, _) = item_sources(&widgets[index], widgets, roles, catalogs)?;
+    let code = choices.iter().find(|choice| choice.id == provider)?.code;
+    let value = format!("{code}{ITEM_CHANNEL}");
+    let Widget::Zabbix { fields, .. } = &mut widgets[index] else {
+        return None;
+    };
+    fields
+        .iter_mut()
+        .find(|field| field.name == ITEM_REFERENCE)?
+        .value = FieldValue::String { value };
+    Some(())
 }
 
 pub(crate) fn inspect(
@@ -80,19 +239,26 @@ pub(crate) fn inspect(
                 .iter()
                 .map(|dataset| 1 + 2 * dataset.rows.len())
                 .sum();
-            let basic_publish_shape = fields.len() == row_field_count
-                || ((fields.len() == row_field_count + 1 || fields.len() == row_field_count + 2)
-                    && fields.iter().any(|field| {
-                        field.field_type == 0
-                            && matches!(
-                                (field.name.as_str(), &field.value),
-                                ("show_hostnames", FieldValue::Integer { value: 0..=2 })
-                                    | ("legend", FieldValue::Integer { value: 0 })
-                            )
-                    })
-                    && fields
-                        .iter()
-                        .filter(|field| {
+            let verified_rows = if datasets.len() == 1 {
+                VERIFIED_PUBLISH_ROWS
+            } else {
+                VERIFIED_PUBLISH_ROWS / 2
+            };
+            let within_verified_rows = datasets
+                .iter()
+                .all(|dataset| dataset.rows.len() <= verified_rows);
+            let non_row_fields = fields.len().saturating_sub(
+                datasets
+                    .iter()
+                    .map(|dataset| dataset.rows.len() * 2)
+                    .sum::<usize>(),
+            );
+            let max_total_rows = MAX_PORTABLE_WIDGET_FIELDS.saturating_sub(non_row_fields) / 2;
+            let basic_publish_shape = within_verified_rows
+                && (fields.len() == row_field_count
+                    || ((fields.len() == row_field_count + 1
+                        || fields.len() == row_field_count + 2)
+                        && fields.iter().any(|field| {
                             field.field_type == 0
                                 && matches!(
                                     (field.name.as_str(), &field.value),
@@ -100,11 +266,22 @@ pub(crate) fn inspect(
                                         | ("legend", FieldValue::Integer { value: 0 })
                                 )
                         })
-                        .count()
-                        == fields.len() - row_field_count);
+                        && fields
+                            .iter()
+                            .filter(|field| {
+                                field.field_type == 0
+                                    && matches!(
+                                        (field.name.as_str(), &field.value),
+                                        ("show_hostnames", FieldValue::Integer { value: 0..=2 })
+                                            | ("legend", FieldValue::Integer { value: 0 })
+                                    )
+                            })
+                            .count()
+                            == fields.len() - row_field_count));
             CopiedGraphRows::Editable {
                 datasets,
                 basic_publish_shape,
+                max_total_rows,
                 source_hosts: source_hosts.to_vec(),
             }
         }
@@ -137,7 +314,20 @@ fn inspect_fields(
         {
             return Err("unknown");
         }
-        if field.name == "reference" || field.name.ends_with("._reference") {
+        if matches!(field.name.as_str(), "reference" | "time_period._reference") {
+            if let FieldValue::String { value } = &field.value
+                && let Some(code) = if field.name == "reference" {
+                    Some(value.as_str())
+                } else {
+                    value.strip_suffix("._timeperiod")
+                }
+                && valid_code(code)
+            {
+                continue;
+            }
+            return Err("links");
+        }
+        if field.name.ends_with("._reference") {
             return Err("links");
         }
         if matches!(field.value, FieldValue::DynamicPattern { .. })
@@ -185,16 +375,11 @@ fn inspect_fields(
     {
         return Err("ambiguous");
     }
-    let max = if datasets.len() == 1 {
-        MAX_ROWS
-    } else {
-        MAX_ROWS / 2
-    };
     datasets
         .into_iter()
         .map(|(dataset, source)| {
             if !source.explicit
-                || !(1..=max).contains(&source.items.len())
+                || source.items.is_empty()
                 || !source.items.keys().copied().eq(0..source.items.len())
                 || !source.colors.keys().eq(source.items.keys())
             {
@@ -316,14 +501,21 @@ pub(crate) fn apply(
     {
         return Err(reject("ambiguous"));
     }
-    let max = if patch.len() == 1 {
-        MAX_ROWS
-    } else {
-        MAX_ROWS / 2
+    let Widget::Zabbix { fields, .. } = &*widget else {
+        return Err(reject("unknown"));
     };
-    if patch
+    let non_row_fields = fields
         .iter()
-        .any(|dataset| !(1..=max).contains(&dataset.rows.len()))
+        .filter(|field| !is_row_field(&field.name))
+        .count();
+    let total_rows = patch.iter().try_fold(0usize, |total, dataset| {
+        total.checked_add(dataset.rows.len())
+    });
+    if patch.iter().any(|dataset| dataset.rows.is_empty())
+        || total_rows
+            .and_then(|total| total.checked_mul(2))
+            .and_then(|total| total.checked_add(non_row_fields))
+            .is_none_or(|total| total > MAX_PORTABLE_WIDGET_FIELDS)
     {
         return Err(reject("ambiguous"));
     }

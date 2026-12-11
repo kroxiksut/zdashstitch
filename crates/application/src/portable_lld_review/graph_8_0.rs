@@ -44,6 +44,7 @@ enum Materialization<'a> {
     SharedMixed,
     SharedGraphGrowth,
     LinkedUpdate,
+    OrdinaryLinked,
     HostExpansion,
     LinkedMixedAppend,
     LinkedMixedItemAppend,
@@ -101,6 +102,15 @@ impl WorkcopyService {
         evidence: &VerifiedPortableLldEvidence,
     ) -> Result<MaterializedPortableDashboard, WorkcopyError> {
         merge_dashboard(self.materialize_graph_groups(evidence, Materialization::LinkedUpdate)?)
+    }
+
+    /// Materialize a linked composition candidate. The adapter verifies its
+    /// complete Create shape or the single mutation allowed on Update.
+    pub(crate) fn materialize_portable_ordinary_linked_8_0(
+        &self,
+        evidence: &VerifiedPortableLldEvidence,
+    ) -> Result<MaterializedPortableDashboard, WorkcopyError> {
+        merge_dashboard(self.materialize_graph_groups(evidence, Materialization::OrdinaryLinked)?)
     }
 
     pub(crate) fn materialize_portable_host_expansion_8_0(
@@ -204,6 +214,8 @@ impl WorkcopyService {
                         .ok_or_else(unsupported)?
             }
             (Materialization::LinkedUpdate, Some(_)) => return Err(unsupported()),
+            (Materialization::OrdinaryLinked, None) if evidence.patterns.is_empty() => true,
+            (Materialization::OrdinaryLinked, _) => return Err(unsupported()),
             (Materialization::HostExpansion, None) if supports_host_expansion(&bundle) => true,
             (Materialization::HostExpansion, _) => return Err(unsupported()),
             (Materialization::LinkedMixedAppend, None)
@@ -279,6 +291,13 @@ impl WorkcopyService {
             for widget_index in widgets {
                 let widget = page.widgets.get(widget_index).ok_or_else(unsupported)?;
                 let address = (page_index, widget_index);
+                if mode == Materialization::OrdinaryLinked
+                    && matches!(widget, Widget::Zabbix { registry_state, fields, .. }
+                        if *registry_state != RegistryState::Known
+                            || fields.iter().any(|field| field.registry_state != RegistryState::Known))
+                {
+                    return Err(unsupported());
+                }
                 if with_item
                     && let Widget::ItemValue {
                         expansion: ItemExpansion::WidgetPerHost,
@@ -367,16 +386,15 @@ impl WorkcopyService {
                     } if widget_type == "svggraph" => (
                         "svggraph",
                         name.as_str(),
-                        portable_fields(
-                            fields,
-                            evidence,
-                            address,
-                            mode == Materialization::Create && evidence.dynamic_group.is_some(),
-                        )?,
+                        portable_fields(fields, evidence, address, mode)?,
                     ),
                     Widget::Zabbix {
                         name, widget_type, ..
-                    } if mode == Materialization::Create && widget_type == "clock" => {
+                    } if matches!(
+                        mode,
+                        Materialization::Create | Materialization::OrdinaryLinked
+                    ) && widget_type == "clock" =>
+                    {
                         let fields = copied_clock_fields(widget)
                             .ok_or_else(unsupported)?
                             .iter()
@@ -446,6 +464,31 @@ fn merge_dashboard(
     }
     result["pages"] = json!(pages);
     Ok(MaterializedPortableDashboard { document: result })
+}
+
+pub(crate) fn ordinary_linked_create(bundle: &TypedPortableBundle) -> bool {
+    let Some(pages) = default_dashboard_pages(bundle) else {
+        return false;
+    };
+    let mut has_consumer = false;
+    pages.iter().flat_map(|page| &page.widgets).all(|widget| {
+        if !matches!(widget.layout(), Layout::Fixed { .. }) {
+            return false;
+        }
+        if let Widget::Zabbix {
+            fields,
+            widget_type,
+            ..
+        } = widget
+            && widget_type == "svggraph"
+            && fields
+                .iter()
+                .any(|field| field.name == "ds.0.itemids.0._reference")
+        {
+            has_consumer = true;
+        }
+        known_graph(widget) || portable_numeric_item(bundle, widget)
+    }) && has_consumer
 }
 
 pub(crate) fn check_portable_item_create(
@@ -1360,7 +1403,7 @@ fn explicit_fields(
     graph: &Widget,
     evidence: &VerifiedPortableLldEvidence,
     address: (usize, usize),
-    max_hosts: usize,
+    max_discovered_graph_hosts: usize,
 ) -> Result<Vec<Value>, WorkcopyError> {
     let sources = widget_sources(&bundle.project.roles, graph)?;
     const COLORS: [&str; 6] = ["FF0000", "0040FF", "00B85C", "BF00FF", "FF8000", "A94614"];
@@ -1369,11 +1412,12 @@ fn explicit_fields(
         .iter()
         .filter(|selection| (selection.page_index, selection.widget_index) == address)
         .collect();
-    if !(2..=COLORS.len()).contains(&sources.len()) || selections.len() != sources.len() {
+    if sources.is_empty() || selections.len() != sources.len() {
         return Err(unsupported());
     }
     let mut hosts = BTreeSet::new();
     let mut items = BTreeSet::new();
+    let mut has_discovered = false;
     let mut fields = vec![json!({"type":"0","name":"ds.0.dataset_type","value":"0"})];
     for (slot, (source, selection)) in sources.into_iter().zip(selections).enumerate() {
         if selection.field_index != source.field_index {
@@ -1393,6 +1437,10 @@ fn explicit_fields(
         if !metric.value_type.is_numeric() {
             return Err(unsupported());
         }
+        has_discovered |= matches!(
+            metric.origin,
+            MetricOrigin::LldPrototype | MetricOrigin::DiscoveredItem
+        );
         let id = selection.itemid.as_deref().ok_or_else(unsupported)?;
         hosts.insert(&selection.hostid);
         if !items.insert(id) {
@@ -1401,11 +1449,13 @@ fn explicit_fields(
         let color = source
             .color
             .and_then(|color| color.strip_prefix('#'))
-            .unwrap_or(COLORS[slot]);
+            .unwrap_or(COLORS[slot % COLORS.len()]);
         fields.push(json!({"type":"4","name":format!("ds.0.itemids.{slot}"),"value":id}));
         fields.push(json!({"type":"1","name":format!("ds.0.color.{slot}"),"value":color.to_ascii_uppercase()}));
     }
-    if !(2..=max_hosts).contains(&hosts.len()) {
+    if has_discovered
+        && (!(2..=max_discovered_graph_hosts).contains(&hosts.len()) || items.len() > COLORS.len())
+    {
         return Err(unsupported());
     }
     Ok(fields)
@@ -1512,8 +1562,10 @@ pub(crate) fn linked_period_fields(
         (2 | 3, 6, 3) | (2, 10, 3) | (2, 11, 6)
     ) && (lld == 0 || (lld == 1 && masks == 3));
     let overlaid = clock_period == 60
-        && (consumer.len(), masks) == (12, 6)
-        && matches!((rows, lld), (2, 1 | 2) | (3, 2))
+        && matches!(
+            (rows, lld, consumer.len(), masks),
+            (2, 1 | 2, 12, 6) | (3, 2, 12, 6) | (3, 2, 13, 7)
+        )
         && linked_period_overlay_problem_selector(consumer).is_some();
     if !standard && !overlaid {
         return None;
@@ -1725,8 +1777,9 @@ fn portable_fields(
     fields: &[ZabbixWidgetField],
     evidence: &VerifiedPortableLldEvidence,
     address: (usize, usize),
-    dynamic_group: bool,
+    mode: Materialization<'_>,
 ) -> Result<Vec<Value>, WorkcopyError> {
+    let dynamic_group = mode == Materialization::Create && evidence.dynamic_group.is_some();
     let pattern_count = evidence
         .patterns
         .iter()
@@ -1738,7 +1791,14 @@ fn portable_fields(
         .filter(|selection| (selection.page_index, selection.widget_index) == address)
         .count();
     if (pattern_count != 0 && evidence.visibility_role.is_none())
-        || (selection_count == 0 && pattern_count == 0)
+        || (selection_count == 0
+            && pattern_count == 0
+            && !(mode == Materialization::OrdinaryLinked
+                && fields.iter().any(|field| {
+                    field.name == "ds.0.itemids.0._reference"
+                        && field.field_type == 1
+                        && matches!(field.value, ZabbixWidgetFieldValue::String { .. })
+                })))
     {
         return Err(unsupported());
     }
@@ -1923,6 +1983,60 @@ pub(crate) mod repeated_item_tests {
             linked_period_lld_rows: Vec::new(),
             scope: None,
         })
+    }
+
+    #[test]
+    fn ordinary_linked_materializes_graph_card_and_clock_without_opening_create()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let storage = tempfile::tempdir()?;
+        let store = OfflineDashboardStore::new(storage.path().into());
+        let service = WorkcopyService::new(storage.path().into());
+        let mut input = mixed_draft(&["first", "second"]);
+        let widgets = &mut input["project"]["root"]["pages"][0]["widgets"];
+        widgets[0]["layout"] = json!({"mode":"fixed","x":0,"y":0,"w":18,"h":4});
+        widgets[1]["expansion"] = json!("single");
+        widgets[1]["hosts"] = json!({"role":"hosts","selection":"slot","slot_id":"first"});
+        widgets[1]["layout"] = json!({"mode":"fixed","x":18,"y":0,"w":12,"h":4});
+        input["project"]["root"]["pages"]
+            .as_array_mut()
+            .ok_or("pages")?
+            .push(json!({
+                "id":"clock-page","name":"Clock","widgets":[{
+                    "id":"clock","type":"zabbix","widget_type":"clock","name":"Time",
+                    "registry_state":"known","fields":[],
+                    "layout":{"mode":"fixed","x":0,"y":0,"w":12,"h":4}
+                }]
+            }));
+        let mut unknown_input = input.clone();
+        unknown_input["project"]["root"]["pages"][1]["widgets"][0]["registry_state"] =
+            json!("unknown");
+        let bundle: TypedPortableBundle = serde_json::from_value(input)?;
+        let draft = store.save_imported(bundle)?;
+        let sources = service.portable_source_entries(&draft.local_id, draft.revision)?;
+        let mut proof = mixed_proof(&draft, &sources)?;
+        let document = service
+            .materialize_portable_ordinary_linked_8_0(&proof)?
+            .document;
+        assert_eq!(document["pages"][0]["widgets"][0]["type"], "svggraph");
+        assert_eq!(document["pages"][0]["widgets"][1]["type"], "item");
+        assert_eq!(document["pages"][1]["widgets"][0]["type"], "clock");
+        assert!(service.materialize_portable_create_8_0(&proof).is_err());
+        proof.version = "7.4.16".parse()?;
+        assert!(
+            service
+                .materialize_portable_ordinary_linked_8_0(&proof)
+                .is_err()
+        );
+        let unknown: TypedPortableBundle = serde_json::from_value(unknown_input)?;
+        let unknown = store.save_imported(unknown)?;
+        let sources = service.portable_source_entries(&unknown.local_id, unknown.revision)?;
+        let proof = mixed_proof(&unknown, &sources)?;
+        assert!(
+            service
+                .materialize_portable_ordinary_linked_8_0(&proof)
+                .is_err()
+        );
+        Ok(())
     }
 
     #[test]

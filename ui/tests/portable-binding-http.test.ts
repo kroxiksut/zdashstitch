@@ -1,6 +1,7 @@
 import { writeFile } from 'node:fs/promises';
 import { env } from 'node:process';
 import { expect, it } from 'vitest';
+import { ApiFailure } from '../src/lib/api';
 import { createHttpPublicationClient, type PortableUpdateIntent } from '../src/lib/publication/client';
 import type { ConfirmRequest } from '../src/lib/publication/model';
 import { createCatalogClient } from '../src/lib/library/client';
@@ -13,7 +14,8 @@ import { ReviewSourceList } from '../src/lib/library/review-source-list';
 type PlanInput = { connection_id: string; revision: number };
 type Action =
   | { kind: 'review'; provider: string[]; items: string[]; targets: string[];
-      create?: PlanInput & { name: string }; otherConnection?: string }
+      create?: PlanInput & { name: string }; otherConnection?: string;
+      addedHost?: { id: string; name: string } }
   | { kind: 'reject_foreign'; binding: BindingReview; itemid: string }
   | { kind: 'create'; input: PlanInput & { name: string; create_another: boolean } }
   | { kind: 'update'; input: PlanInput & { intent: PortableUpdateIntent } }
@@ -43,7 +45,10 @@ it.skipIf(!env.ZDS_GROUPED_CLIENT)('runs the grouped UI clients against the loca
   if (action.kind !== 'review') {
     const result = await (action.kind === 'confirm' ? publication.confirm(id, action.input)
       : action.kind === 'create' ? publication.planPortable(id, action.input)
-      : publication.planPortableUpdate(id, action.input));
+      : publication.planPortableUpdate(id, action.input)).catch((error: unknown) => {
+      if (error instanceof ApiFailure) throw new Error(`${action.kind}: HTTP ${error.status} ${error.response?.code}`);
+      throw error;
+    });
     await writeFile(resultPath, JSON.stringify(result));
     return;
   }
@@ -81,6 +86,18 @@ it.skipIf(!env.ZDS_GROUPED_CLIENT)('runs the grouped UI clients against the loca
     reviewed.push(outcome.result);
   });
   expect(new Set(reviewed.map(binding => binding.review.fingerprint)).size).toBe(rows.length);
+  if (action.addedHost) {
+    const added = action.addedHost;
+    const addedRows = rows.map((row, index) => ({ row, proof: reviewed[index] }));
+    const selector = addedRows.find(({ row }) => row.kind === 'mask' && row.field === 'ds.0.hosts.2');
+    expect(selector?.proof).toMatchObject({ kind: 'mask', review: { visible_matches: [{
+      hostid: added.id, host_name: added.name, itemid: null, selected: true
+    }] } });
+    const itemMask = addedRows.find(({ row }) => row.kind === 'mask' && row.field === 'ds.0.items.0');
+    expect(itemMask?.proof).toMatchObject({ kind: 'mask', review: { visible_matches: expect.arrayContaining([
+      expect.objectContaining({ hostid: added.id, itemid: expect.any(String), selected: true })
+    ]) } });
+  }
 
   const lldIndex = provider.rows.findIndex(row => row.kind === 'lld');
   const lld = reviewed[lldIndex];

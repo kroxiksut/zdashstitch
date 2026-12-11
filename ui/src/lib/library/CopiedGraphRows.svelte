@@ -3,7 +3,7 @@
   import type { CatalogMetric, CopiedGraphDataset, CopiedGraphHost, CopiedGraphRow, PageHostSelection, PageRole } from './client';
   import { moveGraphSource } from './editor-composition';
 
-  let { i18n, datasets, roles, catalogs, catalogNames, sourceHosts, publishShape, disabled, onchange }: {
+  let { i18n, datasets, roles, catalogs, catalogNames, sourceHosts, publishShape, maxTotalRows, disabled, onchange }: {
     i18n: I18n;
     datasets: CopiedGraphDataset[];
     roles: Record<string, PageRole>;
@@ -11,6 +11,7 @@
     catalogNames: Record<string, string>;
     sourceHosts: CopiedGraphHost[];
     publishShape: boolean;
+    maxTotalRows?: number;
     disabled: boolean;
     onchange: (datasets: CopiedGraphDataset[]) => void;
   } = $props();
@@ -33,7 +34,9 @@
   const metricIndices = $derived(new Map(metrics.map(({ catalog, metric }, index) => [`${catalog}/${metric.id}`, index])));
   const placeIndices = $derived(new Map(places.map(({ role, slot }, index) => [`${role}/${slot}`, index])));
   const allRows = $derived(datasets.flatMap((dataset) => dataset.rows));
-  const limit = $derived(datasets.length === 1 ? 6 : 3);
+  // Older local servers do not report the portable format's field budget.
+  const limit = $derived(maxTotalRows ?? 6);
+  const currentPublishShape = $derived(publishShape && datasets.every((dataset) => dataset.rows.length <= (datasets.length === 1 ? 6 : 3)));
 
   function metricIndex(row: CopiedGraphRow): number {
     return metricIndices.get(`${row.catalog_id}/${row.metric_id}`) ?? -1;
@@ -71,13 +74,16 @@
 <section aria-label={i18n.t('copied_graph.title')}>
   <h3>{i18n.t('copied_graph.title')}</h3>
   <p>{i18n.t('copied_graph.help')}</p>
-  {#if !publishShape || allRows.length < 2}
+  {#if !currentPublishShape || allRows.length < 2}
     <p role="status">{i18n.t('copied_graph.publication_shape')}</p>
   {/if}
   <label class="metric-search">{i18n.t('copied_graph.metric_search')}
     <input type="search" bind:value={query} />
   </label>
   {#if filtered.length > 80}<p>{i18n.t('copied_graph.metric_search_more')}</p>{/if}
+  {#if maxTotalRows !== undefined && allRows.length >= limit}
+    <p role="status">{i18n.t('copied_graph.format_capacity')}</p>
+  {/if}
   {#each datasets as dataset (dataset.dataset)}
     <fieldset {disabled}>
       <legend>{i18n.t('copied_graph.dataset', { number: dataset.dataset + 1 })}</legend>
@@ -127,7 +133,7 @@
           </li>
         {/each}
       </ol>
-      <button type="button" disabled={!nextRow || dataset.rows.length >= limit}
+      <button type="button" disabled={!nextRow || allRows.length >= limit || (maxTotalRows === undefined && datasets.length > 1 && dataset.rows.length >= 3)}
         onclick={() => { if (nextRow) setRows(dataset.dataset, [...dataset.rows, nextRow]); }}>{i18n.t('copied_graph.add')}</button>
     </fieldset>
   {/each}

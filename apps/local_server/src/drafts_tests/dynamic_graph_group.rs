@@ -29,6 +29,7 @@ const LLD_SECOND_INSTANCE_LOST: u8 = 15;
 const UPDATE_TARGET_CHANGED: u8 = 16;
 const UPDATE_EDIT_DENIED: u8 = 17;
 const UPDATE_LOST: u8 = 18;
+const GROWTH_UPDATE_LOST: u8 = 19;
 
 struct Wire {
     upstream: reqwest::Url,
@@ -74,7 +75,7 @@ async fn forward(
             .take()
             .expect("one explicit update");
         assert_eq!(*params, expected);
-        assert!(matches!(fault, CLEAN | UPDATE_LOST));
+        assert!(matches!(fault, CLEAN | UPDATE_LOST | GROWTH_UPDATE_LOST));
         wire.updates.fetch_add(1, SeqCst);
     } else {
         assert!(zdashstitch_zabbix::read_only_allowlist().contains(&method));
@@ -82,7 +83,8 @@ async fn forward(
     if method == "dashboard.get"
         && (wire.hide_source.load(SeqCst) != 0 && params["dashboardids"] == json!([wire.source])
             || fault == LOST && wire.sent.load(SeqCst) != 0
-            || fault == UPDATE_LOST && wire.updates.load(SeqCst) != 0)
+            || fault == UPDATE_LOST && wire.updates.load(SeqCst) != 0
+            || fault == GROWTH_UPDATE_LOST && wire.updates.load(SeqCst) > 1)
     {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
@@ -227,7 +229,7 @@ async fn forward(
                 role["rules"]["api.access"] = json!("0");
             }
         }
-        (LOST, "dashboard.create") | (UPDATE_LOST, "dashboard.update") => {
+        (LOST, "dashboard.create") | (UPDATE_LOST | GROWTH_UPDATE_LOST, "dashboard.update") => {
             assert_eq!(
                 reply["result"]["dashboardids"].as_array().map(Vec::len),
                 Some(1)
@@ -1500,7 +1502,7 @@ async fn update_linked_period_panel(
         }
     }
     assert_eq!(observed, expected);
-    if fixture["grow_linked"] == true {
+    if fixture["grow_linked"] == true || fixture["grow_linked"] == "both" {
         grow_linked_period_panel(app, wire, connection, fixture, &edited, updated, observed).await;
     }
 }
@@ -1531,7 +1533,26 @@ async fn grow_linked_period_panel(
     .await;
     let token = lease["token"].as_str().expect("growth edit lease");
     let path = format!("{page}/role-growth");
+    let both = fixture["grow_linked"] == "both";
     let mut grow = json!({"expected_revision":draft.revision,"role_id":"provider","operation":{"kind":"shared"}});
+    if both {
+        for invalid in [
+            "*",
+            "",
+            fixture["replacement_host_name"]
+                .as_str()
+                .expect("existing host"),
+        ] {
+            let mut request = grow.clone();
+            request["operation"] = json!({"kind":"linked_period","consumer_host":invalid});
+            assert_eq!(
+                app.editor_call(&path, token, request).await.0,
+                StatusCode::CONFLICT
+            );
+        }
+        grow["operation"] =
+            json!({"kind":"linked_period","consumer_host":fixture["added_host_name"]});
+    }
     let (status, preview) = app.editor_call(&path, token, grow.clone()).await;
     assert_eq!(status, StatusCode::OK, "{preview}");
     assert_eq!(
@@ -1542,8 +1563,14 @@ async fn grow_linked_period_panel(
         preview["preview"]["pages"][0]["widgets"]
             .as_array()
             .map(Vec::len),
-        Some(1)
+        Some(1 + usize::from(both))
     );
+    if both {
+        assert_eq!(
+            preview["preview"]["pages"][0]["widgets"][1]["added_host_pattern"],
+            fixture["added_host_name"]
+        );
+    }
     grow["confirmation"] = json!("invalid");
     assert_eq!(
         app.editor_call(&path, token, grow.clone()).await.0,
@@ -1570,11 +1597,23 @@ async fn grow_linked_period_panel(
         "intent":{"kind":"update_created","deployment_id":deployment["deployment_id"]}});
     let path = format!("{local}/portable-publication/update-plan");
     post_api(app, &path, input.clone(), StatusCode::CONFLICT).await;
-    run_grouped_client(app, &draft.local_id, json!({
+    let mut targets = vec![
+        fixture["replacement_hostid"].clone(),
+        fixture["hostids"][1].clone(),
+    ];
+    if both {
+        targets.push(fixture["provider_hostids"][0].clone());
+    }
+    let mut review = json!({
         "kind":"review","provider":[fixture["replacement_hostid"],fixture["provider_hostids"][1],fixture["provider_hostids"][0]],
         "items":[fixture["replacement_itemid"],fixture["target_explicit_itemids"][1],fixture["lld_target_itemid"]],
-        "targets":[fixture["replacement_hostid"],fixture["hostids"][1]]
-    })).await;
+        "targets":targets
+    });
+    if both {
+        review["addedHost"] =
+            json!({"id":fixture["provider_hostids"][0], "name":fixture["added_host_name"]});
+    }
+    run_grouped_client(app, &draft.local_id, review).await;
     post_api(app, &format!("{local}/portable-publication/plan"), json!({
         "connection_id":connection,"revision":revision,"name":fixture["target"],"create_another":true
     }), StatusCode::CONFLICT).await;
@@ -1584,7 +1623,7 @@ async fn grow_linked_period_panel(
     let changes = plan["plan"]["changes"]
         .as_array()
         .expect("additions in preview");
-    assert_eq!(changes.len(), 2);
+    assert_eq!(changes.len(), 2 + usize::from(both));
     assert!(
         changes
             .iter()
@@ -1595,6 +1634,10 @@ async fn grow_linked_period_panel(
             .iter()
             .any(|change| change["name"] == "ds.0.itemids.2")
     );
+    if both {
+        assert!(changes.iter().any(|change| change["name"] == "ds.0.hosts.2"
+            && change["after"] == fixture["added_host_name"]));
+    }
     let confirm_path = format!("{local}/publication/confirm");
     wire.lld_fault_hits.store(0, SeqCst);
     wire.fault.store(LLD_INSTANCE_LOST, SeqCst);
@@ -1603,6 +1646,21 @@ async fn grow_linked_period_panel(
     assert_ne!(blocked["state"], "verified");
     assert!(wire.lld_fault_hits.load(SeqCst) > 0);
     assert_eq!(wire.updates.load(SeqCst), 1);
+    if both {
+        for fault in [
+            UPDATE_TARGET_CHANGED,
+            UPDATE_EDIT_DENIED,
+            VERSION_CHANGED,
+            ITEM_ADDED,
+        ] {
+            let plan = post_api(app, &path, input.clone(), StatusCode::OK).await;
+            wire.fault.store(fault, SeqCst);
+            let (_, result) = app.call("POST", &confirm_path, Some(request(&plan))).await;
+            wire.fault.store(CLEAN, SeqCst);
+            assert_ne!(result["state"], "verified", "fault {fault}");
+            assert_eq!(wire.updates.load(SeqCst), 1, "fault {fault}");
+        }
+    }
 
     let dashboard_id = baseline["dashboardid"].as_str().expect("linked dashboard");
     let mut expected = baseline.clone();
@@ -1625,6 +1683,20 @@ async fn grow_linked_period_panel(
         .expect("wire fields")
         .clone();
     wire_fields.extend(fields[fields.len() - 2..].iter().cloned());
+    let mut consumer_patch = json!({"widgetid":baseline["pages"][0]["widgets"][1]["widgetid"]});
+    if both {
+        let host = json!({"type":"1","name":"ds.0.hosts.2","value":fixture["added_host_name"]});
+        expected["pages"][0]["widgets"][1]["fields"]
+            .as_array_mut()
+            .expect("consumer fields")
+            .push(host.clone());
+        let mut fields = latest["pages"][0]["widgets"][1]["fields"]
+            .as_array()
+            .expect("consumer wire fields")
+            .clone();
+        fields.push(host);
+        consumer_patch["fields"] = json!(fields);
+    }
     *wire
         .expected_update
         .lock()
@@ -1633,7 +1705,7 @@ async fn grow_linked_period_panel(
         "pages":[
             {"dashboard_pageid":baseline["pages"][0]["dashboard_pageid"],"widgets":[
                 {"widgetid":baseline["pages"][0]["widgets"][0]["widgetid"],"fields":wire_fields},
-                {"widgetid":baseline["pages"][0]["widgets"][1]["widgetid"]}
+                consumer_patch
             ]},
             {"dashboard_pageid":baseline["pages"][1]["dashboard_pageid"]}
         ]
@@ -1641,17 +1713,39 @@ async fn grow_linked_period_panel(
     let plan =
         run_grouped_client(app, &draft.local_id, json!({"kind":"update","input":input})).await;
     let confirm = request(&plan);
+    if both {
+        wire.fault.store(GROWTH_UPDATE_LOST, SeqCst);
+    }
     let report = run_grouped_client(
         app,
         &draft.local_id,
         json!({"kind":"confirm","input":confirm}),
     )
     .await;
-    assert_eq!(report["state"], "verified", "{report}");
+    assert_eq!(
+        report["state"],
+        if both { "unknown_outcome" } else { "verified" },
+        "{report}"
+    );
     let journal = PublishJournal::new(app.storage.path().to_path_buf());
     let operation = plan["plan"]["plan_id"].as_str().expect("growth operation");
     assert_eq!(journal.entry(operation).expect("growth journal").sends, 1);
     let _ = app.call("POST", &confirm_path, Some(confirm)).await;
+    if both {
+        wire.fault.store(CLEAN, SeqCst);
+        let reconciled = post_api(
+            app,
+            &format!("/api/publication/journal/{operation}/reconcile"),
+            json!({}),
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(reconciled["state"], "reconciled_verified");
+        assert_eq!(
+            journal.entry(operation).expect("reconciled growth").sends,
+            1
+        );
+    }
     assert_eq!(wire.updates.load(SeqCst), 2);
     let mut observed = audit(wire, dashboard_id).await;
     for snapshot in [&mut observed, &mut expected] {

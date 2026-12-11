@@ -100,6 +100,25 @@ project_v4['properties']['format']['const']='zdashstitch.project/v4'
 project_v4['properties']['root']['oneOf']=[dash_v4,page_v4]
 project_v4['allOf'][0]['then']['properties']['root']=dash_v4
 project_v4['allOf'][1]['then']['properties']['root']=page_v4
+# v5 removes the portable-format row-count cap; archive/document byte and
+# depth budgets remain independent safeguards. Server capabilities are
+# validated by the target adapter, never inferred from this schema.
+graph_v5=copy.deepcopy(graph)
+del graph_v5['properties']['series']['maxItems']
+page_v5=copy.deepcopy(page_v4)
+page_v5['properties']['widgets']['items']['oneOf'][0]=graph_v5
+dash_v5=copy.deepcopy(dash_v4)
+dash_v5['properties']['pages']['items']=page_v5
+project_v5=copy.deepcopy(project_v4)
+project_v5['$id']='https://zdashstitch.example/schemas/project-v5.schema.json'
+project_v5['title']='ZDashstitch typed portable project v5'
+project_v5['properties']['format']['const']='zdashstitch.project/v5'
+del project_v5['properties']['catalogs']['maxItems']
+del project_v5['properties']['roles']['maxProperties']
+del project_v5['properties']['roles']['patternProperties']['^[a-z][a-z0-9_-]{1,63}$']['properties']['slots']['maxItems']
+project_v5['properties']['root']['oneOf']=[dash_v5,page_v5]
+project_v5['allOf'][0]['then']['properties']['root']=dash_v5
+project_v5['allOf'][1]['then']['properties']['root']=page_v5
 selector={'oneOf':[
  {'type':'object','required':['kind','value'],'properties':{'kind':{'const':'key'},'value':{'type':'string','minLength':1,'maxLength':512}},'additionalProperties':False},
  {'type':'object','required':['kind','value'],'properties':{'kind':{'const':'alias'},'value':slug},'additionalProperties':False}
@@ -175,6 +194,6 @@ deployment_v2['properties'].update({'root_id':slug,'source_revision':{'type':'in
     'adapter_id':{'type':'string','pattern':'^[a-z][a-z0-9._-]{1,63}$'},
  'dashboard_name':{'type':'string','minLength':1,'maxLength':255}})
 
-for filename,obj in [('project-v1.schema.json',project),('project-v2.schema.json',project_v2),('project-v3.schema.json',project_v3),('project-v4.schema.json',project_v4),('metrics-v1.schema.json',metric_schema),('metrics-v2.schema.json',metric_schema_v2),('local-bindings-v1.schema.json',local),('deployment-state-v1.schema.json',deployment),('deployment-state-v2.schema.json',deployment_v2),*reusable_schemas(root)]:
+for filename,obj in [('project-v1.schema.json',project),('project-v2.schema.json',project_v2),('project-v3.schema.json',project_v3),('project-v4.schema.json',project_v4),('project-v5.schema.json',project_v5),('metrics-v1.schema.json',metric_schema),('metrics-v2.schema.json',metric_schema_v2),('local-bindings-v1.schema.json',local),('deployment-state-v1.schema.json',deployment),('deployment-state-v2.schema.json',deployment_v2),*reusable_schemas(root)]:
  (root/'schemas'/filename).write_bytes((json.dumps(obj,ensure_ascii=False,indent=2)+'\n').encode('utf-8'))
  print(filename)

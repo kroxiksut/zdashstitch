@@ -23,6 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 mod composition;
 mod linked_period;
 mod mixed_repeated_title;
+mod ordinary_linked;
 pub(super) mod reference_page;
 mod repeated_growth;
 mod shared_growth;
@@ -134,6 +135,7 @@ pub enum PortableUpdateReadback {
         widget: usize,
     },
     UpdatedGraph,
+    UpdatedOrdinaryLinkedGraph,
     UpdatedGraphAndItemReferences,
     UpdatedGraphAndItemGeometry,
     UpdatedLldItem,
@@ -283,6 +285,9 @@ impl PortableUpdateReadback {
         }
         if *self == Self::UpdatedLinkedPeriod {
             return super::linked_period_observation(snapshot, None);
+        }
+        if *self == Self::UpdatedOrdinaryLinkedGraph {
+            return ordinary_linked::fingerprint(snapshot);
         }
         if *self == Self::ExpandedRepeatedRole {
             return repeated_growth::observation_fingerprint(snapshot);
@@ -482,6 +487,7 @@ impl PortableUpdateReadback {
         let added = *self != Self::UpdatedGraph;
         let (page, first_widget, count) = match *self {
             Self::Exact
+            | Self::UpdatedOrdinaryLinkedGraph
             | Self::UpdatedGraphAndItemReferences
             | Self::UpdatedGraphAndItemGeometry
             | Self::UpdatedLldItem
@@ -1503,7 +1509,8 @@ fn field_differences(
     page: &str,
 ) -> Option<()> {
     let before = old["fields"].as_array()?;
-    for field in new["fields"].as_array()? {
+    let after = new["fields"].as_array()?;
+    for field in after {
         let name = field["name"].as_str()?;
         let old = before.iter().find(|row| row["name"] == name);
         if old.is_none_or(|old| old["value"] != field["value"]) {
@@ -1513,6 +1520,18 @@ fn field_differences(
                 name: name.to_owned(),
                 before: old.and_then(|old| text(old.get("value"))),
                 after: text(field.get("value"))?,
+            });
+        }
+    }
+    for field in before {
+        let name = field["name"].as_str()?;
+        if after.iter().all(|row| row["name"] != name) {
+            differences.push(PortableUpdateDifference::Field {
+                page: page.to_owned(),
+                widget: new["name"].as_str()?.to_owned(),
+                name: name.to_owned(),
+                before: Some(text(field.get("value"))?),
+                after: String::new(),
             });
         }
     }
@@ -1759,7 +1778,9 @@ fn make_change(
             let [page] = pages.as_mut_slice() else {
                 return None;
             };
-            if page["dashboard_pageid"] != pageid {
+            if page["dashboard_pageid"] != pageid
+                || page["display_period"] != new_page["display_period"]
+            {
                 return None;
             }
             let [widget] = page["widgets"].as_array_mut()?.as_mut_slice() else {
@@ -1777,14 +1798,7 @@ fn make_change(
             let sources = sources?;
             let geometry_changed = geometry(&existing)? != geometry(&attributes)?;
             if geometry_changed {
-                if !matches!(sources, PortableUpdateSources::Ordinary)
-                    || allowed_graph_fields(
-                        &before,
-                        &after,
-                        PortableUpdateSources::PatternColor("ds.0.color.0"),
-                    )
-                    .is_none()
-                {
+                if !matches!(sources, PortableUpdateSources::Ordinary) {
                     return None;
                 }
                 for key in GEOMETRY {
@@ -2008,10 +2022,19 @@ fn allowed_graph_fields(
     after: &Value,
     sources: PortableUpdateSources,
 ) -> Option<bool> {
-    let mut before: Vec<_> = before.as_array()?.iter().collect();
-    let mut after: Vec<_> = after.as_array()?.iter().collect();
+    let before = before.as_array()?;
+    let after = after.as_array()?;
+    if matches!(sources, PortableUpdateSources::Ordinary) {
+        graph_8_0::ordinary_explicit_item_ids(before)?;
+        graph_8_0::ordinary_explicit_item_ids(after)?;
+    }
+    let mut before: Vec<_> = before.iter().collect();
+    let mut after: Vec<_> = after.iter().collect();
     before.sort_by_key(|field| field["name"].as_str());
     after.sort_by_key(|field| field["name"].as_str());
+    if matches!(sources, PortableUpdateSources::Ordinary) {
+        return Some(before != after);
+    }
     if matches!(sources, PortableUpdateSources::ThreeOrdinary)
         && before.len() == 5
         && after.len() == 7
@@ -2041,10 +2064,7 @@ fn allowed_graph_fields(
         return Some(false);
     }
     let verified = match sources {
-        PortableUpdateSources::Ordinary => {
-            changed == ["ds.0.itemids.0"] || changed == ["ds.0.color.0"]
-        }
-        PortableUpdateSources::ThreeOrdinary => false,
+        PortableUpdateSources::Ordinary | PortableUpdateSources::ThreeOrdinary => false,
         PortableUpdateSources::Discovered => changed == ["ds.0.itemids.0", "ds.0.itemids.1"],
         PortableUpdateSources::PatternColor(field) => changed == [field],
     };
@@ -2060,6 +2080,7 @@ fn differences(
     match *readback {
         PortableUpdateReadback::AppendedBlueprint
         | PortableUpdateReadback::AppendedBlueprintAt { .. }
+        | PortableUpdateReadback::UpdatedOrdinaryLinkedGraph
         | PortableUpdateReadback::UpdatedLinkedPeriod => None,
         PortableUpdateReadback::LinkedComposition { .. }
         | PortableUpdateReadback::ExpandedMixedHosts
@@ -2751,6 +2772,16 @@ impl ReadWriteGateway {
                         .ok_or_else(unverified)?,
                 )
             }
+            LinkedWidgetChange::Labels
+                if readback == PortableUpdateReadback::UpdatedGraph
+                    && matches!(scope, Some(PortableUpdateSources::Ordinary)) =>
+            {
+                Some(
+                    graph_8_0::GraphEvidence::ordinary_update_base(self, target.raw_api_document())
+                        .await
+                        .ok_or_else(unverified)?,
+                )
+            }
             LinkedWidgetChange::Labels => None,
             LinkedWidgetChange::PatternExpression
             | LinkedWidgetChange::PatternCardExpressions
@@ -2829,10 +2860,14 @@ impl ReadWriteGateway {
         {
             return FailedBeforeSend;
         }
-        if update.readback == PortableUpdateReadback::UpdatedLinkedPeriod
-            && !self
-                .portable_target_is_editable(target.dashboard_id())
-                .await
+        if matches!(
+            update.readback,
+            PortableUpdateReadback::UpdatedLinkedPeriod
+                | PortableUpdateReadback::UpdatedGraph
+                | PortableUpdateReadback::UpdatedOrdinaryLinkedGraph
+        ) && !self
+            .portable_target_is_editable(target.dashboard_id())
+            .await
         {
             return FailedBeforeSend;
         }
@@ -2841,8 +2876,16 @@ impl ReadWriteGateway {
                 .dashboard_snapshot(target.connection_id(), target.dashboard_id())
                 .await
         };
+        let matches_target = |current: &VersionedDashboardSnapshot| {
+            if update.readback == PortableUpdateReadback::UpdatedOrdinaryLinkedGraph {
+                return update.readback.fingerprint(target).is_some_and(|expected| {
+                    update.readback.matches_fingerprint(current, &expected)
+                });
+            }
+            current.fingerprint() == target.fingerprint()
+        };
         match read().await {
-            Ok(Some(current)) if current.fingerprint() == target.fingerprint() => {}
+            Ok(Some(current)) if matches_target(&current) => {}
             Ok(_) => return Conflict,
             Err(_) => return FailedBeforeSend,
         }

@@ -18,14 +18,26 @@
   } = $props();
 
   const roles = $derived(Object.entries(page.bundle.project.roles).filter(([, role]) =>
-    role.cardinality === 'many' && (role.slots?.length ?? 0) > 0 && (role.slots?.length ?? 0) < 256));
+    role.cardinality === 'many' && (role.slots?.length ?? 0) > 0));
   let open = $state(false);
   let busy = $state(false);
   let role = $state('');
-  let scope = $state<'shared' | 'separate'>('shared');
+  let scope = $state<'shared' | 'separate' | 'linked_period'>('shared');
   let graph = $state('');
+  let consumerHost = $state('');
   const graphs = $derived(page.bundle.project.root.widgets.filter((widget) =>
     widget.type === 'graph' && widget.series.some(({ hosts }) => hosts.role === role && hosts.selection === 'all')));
+  const canGrowLinkedPeriod = $derived.by(() => {
+    const [provider, consumer, ...other] = page.bundle.project.root.widgets;
+    if (provider?.type !== 'zabbix' || consumer?.type !== 'zabbix' || other.length ||
+        page.bundle.project.roles[role]?.slots?.length !== 2 || provider.fields.length !== 6 ||
+        consumer.fields.length !== 12) return false;
+    const providerFields = provider.fields as { name: string; value: { kind?: string; hosts?: { role: string } } }[];
+    const consumerFields = consumer.fields as { name: string }[];
+    return providerFields.some(field => field.name === 'reference') && providerFields.some(field =>
+      field.value.kind === 'lld_instance' && field.value.hosts?.role === role) &&
+      consumerFields.some(field => field.name === 'time_period._reference');
+  });
   let reviewed = $state<{ request: RoleGrowthRequest; preview: RoleGrowthPreview } | null>(null);
   let error = $state<MessageId | null>(null);
   let trigger = $state<HTMLButtonElement>();
@@ -34,6 +46,7 @@
     role = next;
     scope = 'shared';
     graph = '';
+    consumerHost = '';
     resetReview();
   }
 
@@ -66,11 +79,15 @@
   }
 
   async function review(): Promise<void> {
-    if (disabled || busy || !role || (scope === 'separate' && !graphs.some(({ id }) => id === graph))) return;
+    if (disabled || busy || !role || (scope === 'separate' && !graphs.some(({ id }) => id === graph)) ||
+        (scope === 'linked_period' && (!canGrowLinkedPeriod || !consumerHost.trim()))) return;
+    const operation: RoleGrowthRequest['operation'] = scope === 'linked_period'
+      ? { kind: 'linked_period', consumer_host: consumerHost.trim() }
+      : scope === 'separate' ? { kind: 'separate', widget_id: graph } : { kind: 'shared' };
     const request: RoleGrowthRequest = {
       expected_revision: page.revision,
       role_id: role,
-      operation: scope === 'shared' ? { kind: 'shared' } : { kind: 'separate', widget_id: graph }
+      operation
     };
     resetReview();
     busy = true;
@@ -137,12 +154,16 @@
       </select>
       <label for="role-growth-scope">{i18n.t('offline_dashboard.role_growth_scope')}</label>
       <select id="role-growth-scope" value={scope} onchange={(event) => {
-        scope = event.currentTarget.value === 'separate' ? 'separate' : 'shared';
+        const next = event.currentTarget.value;
+        scope = next === 'linked_period' || next === 'separate' ? next : 'shared';
         graph = graphs.find(({ id }) => selectedWidgetIds.includes(id))?.id ?? graphs[0]?.id ?? '';
         resetReview();
       }}>
         <option value="shared">{i18n.t('offline_dashboard.role_growth_shared')}</option>
         <option value="separate" disabled={!graphs.length}>{i18n.t('offline_dashboard.role_growth_separate')}</option>
+        {#if canGrowLinkedPeriod}
+          <option value="linked_period">{i18n.t('offline_dashboard.role_growth_linked_period')}</option>
+        {/if}
       </select>
       {#if scope === 'separate'}
         <label for="role-growth-graph">{i18n.t('offline_dashboard.role_growth_graph')}</label>
@@ -150,6 +171,11 @@
           onchange={(event) => { graph = event.currentTarget.value; resetReview(); }}>
           {#each graphs as widget (widget.id)}<option value={widget.id}>{portableWidgetTitle(widget)} · {widget.id}</option>{/each}
         </select>
+      {/if}
+      {#if scope === 'linked_period'}
+        <label for="role-growth-host">{i18n.t('offline_dashboard.role_growth_host_name')}</label>
+        <input id="role-growth-host" type="text" maxlength="255" value={consumerHost}
+          oninput={(event) => { consumerHost = event.currentTarget.value; resetReview(); }} />
       {/if}
     </fieldset>
     {#if error}<p role="alert">{i18n.t(error)}</p>{/if}
@@ -165,6 +191,7 @@
           <ul>{#each changedPage.widgets as widget (widget.id)}
             <li><bdi>{widget.name || widget.id}</bdi> <small><bdi>{widget.id}</bdi></small>
               {#if widget.added_rows} · {i18n.t('offline_dashboard.role_growth_rows', { count: widget.added_rows })}{/if}
+              {#if widget.added_host_pattern} · {i18n.t('offline_dashboard.role_growth_added_host', { name: widget.added_host_pattern })}{/if}
               {#if widget.added_cards} · {i18n.t('offline_dashboard.role_growth_cards', { count: widget.added_cards })}{/if}
               {#if widget.placement_changes} · {i18n.t('offline_dashboard.role_growth_moves')}{/if}
             </li>
@@ -177,7 +204,8 @@
       {#if reviewed}
         <button type="button" class="primary" disabled={busy || disabled} onclick={() => void apply()}>{i18n.t('offline_dashboard.role_growth_apply')}</button>
       {:else}
-        <button type="button" class="primary" disabled={busy || disabled || !role || (scope === 'separate' && !graph)}
+        <button type="button" class="primary" disabled={busy || disabled || !role || (scope === 'separate' && !graph) ||
+          (scope === 'linked_period' && !consumerHost.trim())}
           onclick={() => void review()}>{i18n.t('offline_dashboard.role_growth_review')}</button>
       {/if}
     {/snippet}

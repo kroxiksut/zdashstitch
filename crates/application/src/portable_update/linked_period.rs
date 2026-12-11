@@ -107,7 +107,8 @@ pub(super) async fn plan(
     })?;
     // A replacement confirmed without editing the draft cannot rename a
     // deployment whose name was chosen separately at Create.
-    let provider_grew = linked_period_fields(bundle).is_some_and(|(_, _, masks)| masks.len() == 12)
+    let provider_grew = linked_period_fields(bundle)
+        .is_some_and(|(_, _, masks)| matches!(masks.len(), 12 | 13))
         && document["pages"][0]["widgets"][0]["fields"]
             .as_array()
             .is_some_and(|fields| fields.len() == 8);

@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use zdashstitch_core::formats::{GraphSeries, ItemExpansion, Layout};
+use zdashstitch_core::formats::{GraphSeries, ItemExpansion, Layout, TypedProjectFormat};
 
 use super::{
     BTreeMap, BTreeSet, Cardinality, HostSelection, OfflineDashboard, OfflineDashboardStore,
@@ -25,6 +25,7 @@ pub struct RoleGrowthRequest {
 enum RoleGrowthOperation {
     Shared,
     Separate { widget_id: String },
+    LinkedPeriod { consumer_host: String },
 }
 
 #[derive(Serialize)]
@@ -63,6 +64,14 @@ struct AffectedWidget {
     added_rows: usize,
     added_cards: usize,
     placement_changes: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    added_host_pattern: Option<String>,
+}
+
+struct LinkedPeriodGrowth<'a> {
+    page_id: &'a str,
+    provider_id: String,
+    consumer: Option<(String, &'a str)>,
 }
 
 impl OfflineDashboardStore {
@@ -151,7 +160,7 @@ fn prepare(
     let slots = role
         .slots
         .as_deref()
-        .filter(|slots| (1..256).contains(&slots.len()))
+        .filter(|slots| !slots.is_empty())
         .ok_or_else(sources_conflict)?;
     let roles = &mut after.project.roles;
     let mut used_slots = roles
@@ -166,7 +175,9 @@ fn prepare(
             .ok_or_else(corrupt)
     };
     let (grown_role, copied_slots) = match &request.operation {
-        RoleGrowthOperation::Shared => (role_id.to_owned(), Vec::new()),
+        RoleGrowthOperation::Shared | RoleGrowthOperation::LinkedPeriod { .. } => {
+            (role_id.to_owned(), Vec::new())
+        }
         RoleGrowthOperation::Separate { widget_id } => {
             let Some(Widget::Graph { series, .. }) = page
                 .widgets
@@ -175,7 +186,7 @@ fn prepare(
             else {
                 return Err(sources_conflict());
             };
-            if count_all_series(series, role_id) == 0 || roles.len() >= 64 {
+            if count_all_series(series, role_id) == 0 {
                 return Err(sources_conflict());
             }
             let new_role = (1..=roles.len() + 1)
@@ -214,10 +225,29 @@ fn prepare(
     };
     let added_slot = next_slot()?;
     new_slots.push(added_slot.clone());
-    let linked_widget = if matches!(request.operation, RoleGrowthOperation::Shared) {
-        grow_linked_period_provider(before, page, role_id, slots, &added_slot)
-    } else {
-        None
+    let linked_growth = match &request.operation {
+        RoleGrowthOperation::Shared => {
+            grow_linked_period_provider(before, page, role_id, slots, &added_slot).map(
+                |provider_id| LinkedPeriodGrowth {
+                    page_id,
+                    provider_id,
+                    consumer: None,
+                },
+            )
+        }
+        RoleGrowthOperation::LinkedPeriod { consumer_host } => {
+            let provider_id =
+                grow_linked_period_provider(before, page, role_id, slots, &added_slot)
+                    .ok_or_else(sources_conflict)?;
+            let consumer_id = grow_linked_period_consumer(before, page, consumer_host)
+                .ok_or_else(sources_conflict)?;
+            Some(LinkedPeriodGrowth {
+                page_id,
+                provider_id,
+                consumer: Some((consumer_id, consumer_host)),
+            })
+        }
+        RoleGrowthOperation::Separate { .. } => None,
     };
     roles.insert(
         grown_role.clone(),
@@ -232,12 +262,16 @@ fn prepare(
         &before.project.roles,
         roles,
         &grown_role,
-        matches!(request.operation, RoleGrowthOperation::Shared),
-        linked_widget.as_deref().map(|id| (page_id, id)),
+        !matches!(request.operation, RoleGrowthOperation::Separate { .. }),
+        linked_growth.as_ref(),
     )?;
     if pages.is_empty() {
         return Err(sources_conflict());
     }
+    after.project.format = after
+        .project
+        .format
+        .max(TypedProjectFormat::for_roles(&after.project.roles));
     after.validate().map_err(|_| sources_conflict())?;
     let fingerprint_input = serde_json::to_vec(&(
         "offline-role-growth-v1",
@@ -261,6 +295,54 @@ fn prepare(
             pages,
         },
     ))
+}
+
+fn grow_linked_period_consumer(
+    before: &TypedPortableBundle,
+    page: &mut Page,
+    exact_host: &str,
+) -> Option<String> {
+    if exact_host.is_empty()
+        || exact_host.len() > 255
+        || exact_host.trim() != exact_host
+        || exact_host.contains('*')
+        || exact_host.chars().any(char::is_control)
+    {
+        return None;
+    }
+    let [_, Widget::Zabbix { id, fields, .. }] = page.widgets.as_mut_slice() else {
+        return None;
+    };
+    let host_field = |index| {
+        fields
+            .iter()
+            .find(|field| field.name == format!("ds.0.hosts.{index}") && field.field_type == 1)
+    };
+    let mut added = host_field(0)?.clone();
+    let ZabbixWidgetFieldValue::DynamicPattern { value, role } = &mut added.value else {
+        return None;
+    };
+    let ZabbixWidgetFieldValue::DynamicPattern {
+        value: second,
+        role: second_role,
+    } = &host_field(1)?.value
+    else {
+        return None;
+    };
+    let mask_role = before.project.roles.get(role)?;
+    if role != second_role
+        || mask_role.cardinality != Cardinality::Many
+        || mask_role.slots.is_some()
+        || [value.as_str(), second.as_str()]
+            .into_iter()
+            .any(|old| old.contains('*') || old.eq_ignore_ascii_case(exact_host))
+    {
+        return None;
+    }
+    added.name = "ds.0.hosts.2".into();
+    *value = exact_host.to_owned();
+    fields.push(added);
+    Some(id.clone())
 }
 
 fn grow_linked_period_provider(
@@ -341,7 +423,7 @@ fn affected_pages(
     after_roles: &BTreeMap<String, Role>,
     grown_role: &str,
     shared: bool,
-    linked_widget: Option<(&str, &str)>,
+    linked_growth: Option<&LinkedPeriodGrowth<'_>>,
 ) -> Result<Vec<AffectedPage>, WorkcopyError> {
     let mut pages = Vec::new();
     for (before_page, page) in before.iter().zip(after) {
@@ -349,6 +431,7 @@ fn affected_pages(
             .widgets
             .iter()
             .map(|widget| {
+                let linked_growth = linked_growth.filter(|growth| growth.page_id == page.id);
                 let (name, added_rows, added_cards) = match widget {
                     Widget::Graph { title, series, .. } => {
                         (title, count_all_series(series, grown_role), 0)
@@ -385,7 +468,10 @@ fn affected_pages(
                         }
                         (
                             name,
-                            usize::from(linked_widget == Some((&page.id, widget.id()))),
+                            usize::from(
+                                linked_growth
+                                    .is_some_and(|growth| growth.provider_id == widget.id()),
+                            ),
                             0,
                         )
                     }
@@ -396,6 +482,10 @@ fn affected_pages(
                     added_rows,
                     added_cards,
                     placement_changes: false,
+                    added_host_pattern: linked_growth
+                        .and_then(|growth| growth.consumer.as_ref())
+                        .filter(|(id, _)| id == widget.id())
+                        .map(|(_, mask)| (*mask).to_owned()),
                 })
             })
             .collect::<Result<Vec<_>, WorkcopyError>>()?;
@@ -409,7 +499,10 @@ fn affected_pages(
             }
         }
         changes.retain(|change| {
-            change.added_rows != 0 || change.added_cards != 0 || change.placement_changes
+            change.added_rows != 0
+                || change.added_cards != 0
+                || change.placement_changes
+                || change.added_host_pattern.is_some()
         });
         if !changes.is_empty() {
             pages.push(AffectedPage {

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 #![allow(clippy::expect_used)]
 
-use super::copied_graph_pair_three_pages::lab_copied_composition_http_verified_create;
+use super::copied_graph_pair_three_pages::{
+    lab_copied_composition_http, lab_copied_composition_http_verified_create,
+};
 use super::copied_graph_pair_two_pages::{
     convert_composition, page_items, reverse_draft_pages, synthetic_hosts, target_pages,
 };
@@ -256,4 +258,371 @@ async fn lab_copied_clocks_http_verified_create() {
         CONTRACT,
     )
     .await;
+}
+
+pub(super) async fn rename_local(app: &App, converted: &Converted, name: &str) -> Value {
+    let path = format!("/api/library/offline-dashboards/{}", converted.id);
+    let draft = request(app, "GET", &path, None, StatusCode::OK).await;
+    let root = &draft["bundle"]["project"]["root"];
+    let order = root["pages"]
+        .as_array()
+        .expect("pages")
+        .iter()
+        .map(|page| &page["id"])
+        .collect::<Vec<_>>();
+    request(
+        app,
+        "POST",
+        &path,
+        Some(json!({
+            "expected_revision":draft["revision"],"name":name,
+            "page_order":order,"append_page_ids":[]
+        })),
+        StatusCode::OK,
+    )
+    .await
+}
+
+async fn prepare_update<'a>(
+    app: &App,
+    connection: &str,
+    converted: &Converted,
+    items: &[&str],
+    host_for: impl Fn(&str) -> &'a str,
+) -> Value {
+    let path = converted.editor_path();
+    let before = request(app, "GET", &path, None, StatusCode::OK).await;
+    let lease = request(
+        app,
+        "POST",
+        &format!("{path}/edit-session"),
+        Some(json!({"take_over":true})),
+        StatusCode::OK,
+    )
+    .await;
+    let rows = datasets(&before)[0]["rows"].as_array().expect("graph rows");
+    assert_eq!(rows.len(), 3);
+    let after = save_dataset(
+        app,
+        &path,
+        string(&lease["token"]),
+        &before,
+        0,
+        &json!(&rows[..2]),
+    )
+    .await;
+    let [first, second, _, card] = items else {
+        panic!("three graph items and a card");
+    };
+    let items = [*first, *second, *card];
+    let hosts = items.map(host_for);
+    prepare_publication(app, connection, converted, &after, &hosts, &items).await;
+    let deployments = request(
+        app,
+        "GET",
+        &format!("{}/deployments", converted.draft_path()),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    json!({
+        "connection_id":connection,
+        "revision":after["revision"],
+        "intent":{"kind":"update_created","deployment_id":deployments["deployments"][0]["deployment_id"]}
+    })
+}
+
+async fn update_plan(app: &App, converted: &Converted, input: &Value) -> Value {
+    let plan = request(
+        app,
+        "POST",
+        &format!(
+            "{}/portable-publication/update-plan",
+            converted.draft_path()
+        ),
+        Some(input.clone()),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(plan["plan"]["api_method"], "dashboard.update");
+    assert_eq!(plan["plan"]["write_requests"], 1);
+    for field in ["ds.0.itemids.2", "ds.0.color.2"] {
+        assert!(
+            plan["plan"]["changes"]
+                .as_array()
+                .expect("changes")
+                .iter()
+                .any(|change| change["name"] == field
+                    && change["before"].is_string()
+                    && change["after"] == "")
+        );
+    }
+    plan
+}
+
+async fn send_update(app: &App, converted: &Converted, plan: &Value) -> Value {
+    request(
+        app,
+        "POST",
+        &format!("{}/publication/confirm", converted.draft_path()),
+        Some(confirm(plan)),
+        StatusCode::OK,
+    )
+    .await
+}
+
+fn shortened_graph(mut baseline: Value) -> Value {
+    let graph = baseline["pages"][0]["widgets"]
+        .as_array_mut()
+        .expect("main page")
+        .iter_mut()
+        .find(|widget| widget["type"] == "svggraph")
+        .expect("stored graph");
+    let fields = graph["fields"].as_array_mut().expect("stored fields");
+    assert_eq!(fields.len(), 7);
+    fields.retain(|field| !matches!(string(&field["name"]), "ds.0.itemids.2" | "ds.0.color.2"));
+    zdashstitch_zabbix::canonical_document(&baseline)
+}
+
+#[tokio::test]
+async fn copied_clocks_linked_update_preserves_card_and_clocks() {
+    let source = source();
+    let (app, connection) = mock_pair(source.clone()).await;
+    let lookup = synthetic_hosts();
+    let converted = convert_composition(&app, &connection, &source, SYNTHETIC_TEMPLATE, |id| {
+        lookup[id]
+    })
+    .await;
+    rename_local(&app, &converted, TITLE).await;
+    let page = edit_first_graph(&app, &converted).await;
+    let expected = target_pages(&source, &TARGET_ITEMS[..3]);
+    let items = page_items(&expected).collect::<Vec<_>>();
+    let hosts = items.iter().map(|id| HOSTS[lookup[id]]).collect::<Vec<_>>();
+    prepare_publication(&app, &connection, &converted, &page, &hosts, &items).await;
+    let create = plan(&app, &connection, &converted, &page, TITLE).await;
+    let created = send(&app, &converted, &create, TITLE).await;
+    assert_eq!(created["state"], "verified");
+    let audit = || app.script.lock().expect("fixture").list["created"].clone();
+    let baseline = audit();
+    assert_ne!(baseline["name"], source["name"]);
+    assert_eq!(baseline["name"], TITLE);
+    assert_eq!(baseline["pages"][0]["widgets"][1]["type"], "clock");
+    assert_eq!(baseline["pages"][0]["widgets"][2]["type"], "item");
+    assert_eq!(
+        baseline["pages"][1]["widgets"][0]["fields"][0]["value"],
+        "1"
+    );
+    let mut input = prepare_update(&app, &connection, &converted, &items, |id| {
+        HOSTS[lookup[id]]
+    })
+    .await;
+    set(&app, "copied_clocks_linked_update", json!(true));
+
+    let retained = [items[0], items[1], items[3]];
+    let hosts = retained.map(|id| HOSTS[lookup[id]]);
+    let renamed = rename_local(&app, &converted, "Attempted dashboard rename").await;
+    prepare_publication(&app, &connection, &converted, &renamed, &hosts, &retained).await;
+    input["revision"] = renamed["revision"].clone();
+    let (status, refused) = app
+        .call(
+            "POST",
+            &format!(
+                "{}/portable-publication/update-plan",
+                converted.draft_path()
+            ),
+            Some(input.clone()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert!(refused.get("handle").is_none());
+    assert_eq!(audit(), baseline);
+    assert_one_create(&app);
+    let restored = rename_local(&app, &converted, TITLE).await;
+    prepare_publication(&app, &connection, &converted, &restored, &hosts, &retained).await;
+    input["revision"] = restored["revision"].clone();
+
+    let verified = update_plan(&app, &converted, &input).await;
+    set(
+        &app,
+        "copied_pair_readback_patch",
+        json!(["/pages/1/widgets/0/fields", []]),
+    );
+    let conflict = send_update(&app, &converted, &verified).await;
+    assert_eq!(conflict["state"], "conflict", "{conflict}");
+    assert_eq!(conflict["entry"]["sends"], 0);
+    set(&app, "copied_pair_readback_patch", Value::Null);
+
+    let verified = update_plan(&app, &converted, &input).await;
+    set(&app, "memory_missing_item", json!(items[2]));
+    let refused = send_update(&app, &converted, &verified).await;
+    assert_eq!(refused["state"], "failed_before_send", "{refused}");
+    assert_eq!(refused["entry"]["sends"], 0);
+    set(&app, "memory_missing_item", Value::Null);
+    assert_eq!(audit(), baseline);
+    assert_one_create(&app);
+
+    let updated = send_update(
+        &app,
+        &converted,
+        &update_plan(&app, &converted, &input).await,
+    )
+    .await;
+    assert_eq!(updated["state"], "verified", "{updated}");
+    assert_eq!(updated["entry"]["sends"], 1);
+    assert!(updated["record_error"].is_null(), "{updated}");
+    let deployments = request(
+        &app,
+        "GET",
+        &format!("{}/deployments", converted.draft_path()),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    let [link] = deployments["deployments"]
+        .as_array()
+        .expect("deployment list")
+        .as_slice()
+    else {
+        panic!("one linked deployment");
+    };
+    assert_eq!(link["deployment_id"], input["intent"]["deployment_id"]);
+    assert_eq!(link["last_operation_id"], updated["operation_id"]);
+    assert_eq!(link["source_revision"], input["revision"]);
+    assert_eq!(
+        zdashstitch_zabbix::canonical_document(&audit()),
+        shortened_graph(baseline)
+    );
+
+    assert_eq!(audit()["name"], TITLE);
+    assert_eq!(
+        app.methods()
+            .iter()
+            .filter(|method| *method == "dashboard.update")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires isolated Zabbix 8.0.0 source with clocks, dedicated Admin token and independent auditor"]
+async fn lab_copied_clocks_http_verified_linked_update() {
+    lab_copied_composition_http(
+        "private-copied-graph-item-and-clocks-update",
+        CONTRACT,
+        true,
+    )
+    .await;
+}
+
+pub(super) async fn lab_update<'a>(
+    app: &App,
+    connection: &str,
+    converted: &Converted,
+    wire: &Wire,
+    baseline: &Value,
+    items: &[&str],
+    host_for: impl Fn(&str) -> &'a str,
+) {
+    let input = prepare_update(app, connection, converted, items, host_for).await;
+    let dashboard_id = string(&baseline["dashboardid"]);
+    let expected = shortened_graph(baseline.clone());
+    let mut pages = baseline["pages"]
+        .as_array()
+        .expect("pages")
+        .iter()
+        .map(|page| json!({"dashboard_pageid":page["dashboard_pageid"]}))
+        .collect::<Vec<_>>();
+    let mut widgets = baseline["pages"][0]["widgets"]
+        .as_array()
+        .expect("widgets")
+        .iter()
+        .map(|widget| json!({"widgetid":widget["widgetid"]}))
+        .collect::<Vec<_>>();
+    let graph = expected["pages"][0]["widgets"]
+        .as_array()
+        .expect("expected widgets")
+        .iter()
+        .find(|widget| widget["type"] == "svggraph")
+        .expect("expected graph");
+    let patch = widgets
+        .iter_mut()
+        .find(|widget| widget["widgetid"] == graph["widgetid"])
+        .expect("matching ID");
+    patch["fields"] = graph["fields"].clone();
+    pages[0]["widgets"] = json!(widgets);
+    *wire.update_pages.lock().expect("expected update") = Some(json!(pages));
+    let verified = update_plan(app, converted, &input).await;
+
+    let clock_id = &baseline["pages"][1]["widgets"][0]["widgetid"];
+    let change_clock = async |name: &Value| {
+        let response: Value = wire
+            .client
+            .post(wire.upstream.clone())
+            .bearer_auth(env("ZDS_COPY_GRAPH_TOKEN"))
+            .json(
+                &json!({"jsonrpc":"2.0","id":1,"method":"dashboard.update","params":{
+                    "dashboardid":dashboard_id,"pages":[
+                        {"dashboard_pageid":baseline["pages"][0]["dashboard_pageid"]},
+                        {"dashboard_pageid":baseline["pages"][1]["dashboard_pageid"],
+                            "widgets":[{"widgetid":clock_id,"name":name}]}
+                    ]
+                }}),
+            )
+            .send()
+            .await
+            .expect("clock drift transport")
+            .json()
+            .await
+            .expect("clock drift RPC");
+        assert_eq!(response["result"]["dashboardids"][0], dashboard_id);
+    };
+    let changed_name = json!("Lab clock edited independently");
+    change_clock(&changed_name).await;
+    let observed_drift = wire.audit(dashboard_id).await;
+    let conflict = send_update(app, converted, &verified).await;
+    change_clock(&baseline["pages"][1]["widgets"][0]["name"]).await;
+    assert_eq!(
+        observed_drift["pages"][1]["widgets"][0]["name"],
+        changed_name
+    );
+    assert_eq!(conflict["state"], "conflict", "{conflict}");
+    assert_eq!(conflict["entry"]["sends"], 0);
+    assert_eq!(wire.updates.load(SeqCst), 0);
+
+    let verified = update_plan(app, converted, &input).await;
+    let removed_item = &items[2];
+    assert_eq!(env("ZDS_COPY_GRAPH_DRIFT_ITEM"), *removed_item);
+    let set_obsolete_item_status = async |status| {
+        let response: Value = wire
+            .client
+            .post(wire.upstream.clone())
+            .bearer_auth(env("ZDS_COPY_GRAPH_FIXTURE_ADMIN"))
+            .json(
+                &json!({"jsonrpc":"2.0","id":1,"method":"item.update","params":{
+                    "itemid":removed_item,"status":status
+                }}),
+            )
+            .send()
+            .await
+            .expect("item drift transport")
+            .json()
+            .await
+            .expect("item drift RPC");
+        assert_eq!(response["result"]["itemids"][0], *removed_item);
+    };
+    set_obsolete_item_status(1).await;
+    let refused = send_update(app, converted, &verified).await;
+    set_obsolete_item_status(0).await;
+    assert_eq!(refused["state"], "failed_before_send", "{refused}");
+    assert_eq!(refused["entry"]["sends"], 0);
+    assert_eq!(wire.updates.load(SeqCst), 0);
+
+    let updated = send_update(app, converted, &update_plan(app, converted, &input).await).await;
+    assert_eq!(updated["state"], "verified", "{updated}");
+    assert_eq!(updated["entry"]["sends"], 1);
+    assert_eq!(wire.updates.load(SeqCst), 1);
+    assert_eq!(
+        zdashstitch_zabbix::canonical_document(&wire.audit(dashboard_id).await),
+        expected
+    );
 }

@@ -1339,6 +1339,7 @@ pub fn check_created_dashboard(
                 .or_else(|| graph_8_0::copied_graphs_readback_fingerprint(raw))
                 .or_else(|| graph_8_0::dynamic_group::readback_fingerprint(raw))
                 .or_else(|| graph_8_0::linked_period::readback_fingerprint(raw))
+                .or_else(|| graph_8_0::ordinary_linked::readback_fingerprint(raw))
         })
         .flatten();
     let fingerprint = if scoped_fingerprint.as_ref() == Some(&expectation.content_fingerprint) {
@@ -1527,6 +1528,15 @@ fn created_dashboard_observation_fingerprint(
     expectation: &CreateExpectation,
 ) -> String {
     let expected = Some(expectation.content_fingerprint.as_str());
+    if graph_8_0::exact_version(snapshot.server_version())
+        && graph_8_0::ordinary_linked::readback_fingerprint(snapshot.raw_api_document()).as_deref()
+            == expected
+        && let Ok(fingerprint) = snapshot.fingerprint_with_canonical_order(
+            b"zdashstitch-created-ordinary-linked-observation-v1\0",
+        )
+    {
+        return fingerprint;
+    }
     if graph_8_0::exact_version(snapshot.server_version())
         && graph_8_0::dynamic_group::readback_fingerprint(snapshot.raw_api_document()).as_deref()
             == expected
@@ -1770,6 +1780,7 @@ impl ReadWriteGateway {
             || scoped.is_dynamic_group_create()
             || scoped.is_appearance_create()
             || scoped.is_copied_graph_create()
+            || scoped.is_ordinary_linked_create()
             || scoped.is_special_mixed_pair()
             || scoped.is_independent_role_pairs()
             || scoped.is_graph_and_items_composition()
@@ -2018,6 +2029,13 @@ impl ReadWriteGateway {
             }
         }
         if let Some(scoped) = &create.scoped_graph {
+            if scoped.is_ordinary_linked_create()
+                && graph_8_0::ordinary_linked::validate_links(&create.create_params).is_none()
+            {
+                return DashboardCreateOutcome::FailedBeforeSend(
+                    CreateSendRefusal::BindingsChanged,
+                );
+            }
             if !scoped.recheck(self).await {
                 return DashboardCreateOutcome::FailedBeforeSend(
                     CreateSendRefusal::CreatePermissionUnverified,

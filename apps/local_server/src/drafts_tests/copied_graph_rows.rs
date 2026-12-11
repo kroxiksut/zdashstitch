@@ -647,6 +647,66 @@ fn verify_dataset_readback(
 }
 
 #[tokio::test]
+async fn copied_graph_can_save_seven_rows_without_claiming_publication_support() {
+    let (mut app, connection) = mock(None, false).await;
+    let converted = convert(
+        &app,
+        &connection,
+        "90110",
+        &["30001", "30002", "30003"],
+        SYNTHETIC_TEMPLATE,
+    )
+    .await;
+    let path = converted.editor_path();
+    let before = request(&app, "GET", &path, None, StatusCode::OK).await;
+    let lease = request(
+        &app,
+        "POST",
+        &format!("{path}/edit-session"),
+        Some(json!({"take_over":false})),
+        StatusCode::OK,
+    )
+    .await;
+    let token = string(&lease["token"]);
+    let mut desired = datasets(&before).clone();
+    let metric_ids: Vec<_> = before["bundle"]["catalogs"][&converted.catalog]["metrics"]
+        .as_array()
+        .unwrap_or_else(|| panic!("catalog metrics"))
+        .iter()
+        .filter(|metric| metric["name"] == "Test memory free" || metric["name"] == "Test CPU load")
+        .map(|metric| string(&metric["id"]).to_owned())
+        .collect();
+    assert_eq!(metric_ids.len(), 2);
+    let rows = desired[0]["rows"]
+        .as_array_mut()
+        .unwrap_or_else(|| panic!("rows"));
+    let sample = rows[0].clone();
+    for metric_id in &metric_ids {
+        for slot in ["first", "second"] {
+            let mut row = sample.clone();
+            row["metric_id"] = json!(metric_id);
+            row["hosts"]["slot_id"] = json!(slot);
+            rows.push(row);
+        }
+    }
+    let input = rows_edit(&before, &desired);
+    let (status, updated) = app.editor_call(&path, token, input).await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(datasets(&updated), &desired);
+    assert_eq!(
+        updated["copied_graph_rows"]["widget-1"]["basic_publish_shape"],
+        false
+    );
+    app.reopen().await;
+    let reopened = request(&app, "GET", &path, None, StatusCode::OK).await;
+    assert_eq!(datasets(&reopened), &desired);
+    assert_eq!(
+        reopened["copied_graph_rows"]["widget-1"]["basic_publish_shape"],
+        false
+    );
+}
+
+#[tokio::test]
 async fn copied_graph_rows_http_saves_and_reopens_under_lease_and_revision() {
     let (mut app, connection) = mock(
         Some(json!({"type":"0","name":"show_hostnames","value":"1"})),
@@ -682,11 +742,33 @@ async fn copied_graph_rows_http_saves_and_reopens_under_lease_and_revision() {
 }
 
 #[tokio::test]
-async fn copied_graph_rows_http_blocks_an_unproven_version_or_widget_reference() {
+async fn copied_graph_rows_preserve_reference_provider_locally() {
+    let field = json!({"type":"1","name":"reference","value":"ABCDE"});
+    let (app, connection) = mock(Some(field), false).await;
+    let converted = convert(
+        &app,
+        &connection,
+        "90110",
+        &["30001", "30002", "30003"],
+        SYNTHETIC_TEMPLATE,
+    )
+    .await;
+    let updated = edit(&app, &converted, false).await;
+    assert!(graph(&updated)["fields"].as_array().is_some_and(|fields| {
+        fields.iter().any(|field| {
+            field["name"] == "reference"
+                && field["value"] == json!({"kind":"string","value":"ABCDE"})
+        })
+    }));
+    assert_reads_only(&app.methods());
+}
+
+#[tokio::test]
+async fn copied_graph_rows_http_blocks_an_unproven_version_or_empty_period_link() {
     for (extra, short_version, reason) in [
         (None, true, "version"),
         (
-            Some(json!({"type":"1","name":"reference","value":"ABCDE"})),
+            Some(json!({"type":"1","name":"time_period._reference","value":""})),
             false,
             "links",
         ),

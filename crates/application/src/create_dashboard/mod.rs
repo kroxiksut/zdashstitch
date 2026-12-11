@@ -445,7 +445,9 @@ async fn plan_portable_create(
         .filter(|shape| shape.slots.len() == 2);
     let linked_period = exact_eight_zero
         && crate::portable_lld_review::linked_period_fields(&draft.bundle).is_some();
-    if exact_eight_zero && shared_mixed.is_none() {
+    let ordinary_linked =
+        exact_eight_zero && crate::portable_lld_review::ordinary_linked_create(&draft.bundle);
+    if exact_eight_zero && shared_mixed.is_none() && !ordinary_linked {
         crate::portable_lld_review::check_portable_item_create(&draft.bundle)
             .map_err(CreatePlanError::Workcopy)?;
     }
@@ -456,7 +458,8 @@ async fn plan_portable_create(
     if (graph_and_repeated_items
         || copied_graphs.is_some()
         || shared_mixed.is_some()
-        || linked_period)
+        || linked_period
+        || ordinary_linked)
         && crate::portable_lld_review::bundle_fingerprint(&draft.bundle)
             .map_err(CreatePlanError::Workcopy)?
             != proof.draft_fingerprint()
@@ -468,6 +471,8 @@ async fn plan_portable_create(
     let scoped_graph = reader.capabilities().version.major == 8;
     let materialized = if shared_mixed.is_some() {
         service.materialize_portable_shared_mixed_8_0(&proof)
+    } else if ordinary_linked {
+        service.materialize_portable_ordinary_linked_8_0(&proof)
     } else if scoped_graph {
         service.materialize_portable_create_8_0(&proof)
     } else {
@@ -587,6 +592,15 @@ async fn plan_portable_create(
     } else if matches!(copied_graphs, Some(CopiedGraphComposition::Pair)) {
         client
             .verify_eight_zero_copied_graph_pair_create(
+                materialized.as_document(),
+                &request.connection_id,
+                proof.draft_fingerprint(),
+                &request.target_name,
+            )
+            .await
+    } else if ordinary_linked {
+        client
+            .verify_eight_zero_ordinary_linked_create(
                 materialized.as_document(),
                 &request.connection_id,
                 proof.draft_fingerprint(),

@@ -74,7 +74,7 @@ pub enum WidgetChoice {
         hosts: HostSelection,
         expansion: ItemExpansion,
     },
-    /// Retain the saved fields, with optional edits to existing Graph expressions.
+    /// Retain the saved fields, with optional edits to supported Graph sources and rows.
     Preserved {
         widget_id: String,
         #[serde(default)]
@@ -83,6 +83,8 @@ pub enum WidgetChoice {
         patterns: BTreeMap<String, String>,
         #[serde(default)]
         graph_rows: Option<Vec<GraphDatasetRows>>,
+        #[serde(default)]
+        graph_item_source_widget_id: Option<String>,
     },
 }
 
@@ -292,6 +294,15 @@ impl OfflinePage {
         let source_hosts = self
             .preview
             .observed_graph_hosts(&self.local_id, &page.id, widget);
+        if let Some(view) = copied_graph_rows::inspect_linked_item(
+            widget,
+            &page.widgets,
+            &self.bundle.project.roles,
+            &self.bundle.catalogs,
+            source_hosts.is_some(),
+        ) {
+            return Some(view);
+        }
         copied_graph_rows::inspect(
             widget,
             &self.bundle.project.roles,
@@ -1061,7 +1072,6 @@ fn compose_with_removed(
 ) -> Result<TypedPortableBundle, WorkcopyError> {
     if request.name.trim().is_empty()
         || (existing.is_none() && request.catalogs.is_empty())
-        || request.catalogs.len() > 32
         || (existing.is_none() && request.widgets.is_empty())
         || request.widgets.len() > MAX_WIDGETS_PER_PAGE
     {
@@ -1111,6 +1121,9 @@ fn compose_with_removed(
     }
     let mut widgets = Vec::new();
     let mut widget_ids = BTreeSet::new();
+    let mut linked_item_edits = Vec::new();
+    let blocked_graph =
+        |reason| WorkcopyError::new("offline_copied_graph_rows_blocked").with("reason", reason);
     for (index, choice) in request.widgets.into_iter().enumerate() {
         let requested_id = match &choice {
             WidgetChoice::Graph { widget_id, .. } | WidgetChoice::ItemValue { widget_id, .. } => {
@@ -1150,7 +1163,7 @@ fn compose_with_removed(
                 if matches!(previous, Some(Widget::Zabbix { .. })) {
                     return Err(invalid());
                 }
-                if title.trim().is_empty() || metrics.is_empty() || metrics.len() > 32 {
+                if title.trim().is_empty() || metrics.is_empty() {
                     return Err(invalid());
                 }
                 Widget::Graph {
@@ -1209,23 +1222,43 @@ fn compose_with_removed(
                 layout,
                 patterns,
                 graph_rows,
+                graph_item_source_widget_id,
                 ..
             } => {
                 let Some(widget @ Widget::Zabbix { .. }) = previous else {
                     return Err(invalid());
                 };
                 let mut retained = widget.clone();
+                if let Some(provider) = graph_item_source_widget_id {
+                    if !patterns.is_empty() {
+                        return Err(blocked_graph("patterns"));
+                    }
+                    if graph_rows.is_some() {
+                        return Err(blocked_graph("links"));
+                    }
+                    let existing = existing.ok_or_else(invalid)?;
+                    let ProjectRoot::Page(page) = &existing.bundle.project.root else {
+                        return Err(corrupt());
+                    };
+                    match existing.inspect_copied_graph(page, widget) {
+                        Some(CopiedGraphRows::LinkedItem { sources, .. })
+                            if sources.iter().any(|source| source.widget_id == provider) =>
+                        {
+                            linked_item_edits.push((widget_id, provider));
+                        }
+                        Some(CopiedGraphRows::Blocked { reason }) => {
+                            return Err(blocked_graph(reason));
+                        }
+                        _ => return Err(blocked_graph("links")),
+                    }
+                }
                 if let Some(patch) = graph_rows {
                     let existing = existing.ok_or_else(invalid)?;
                     let ProjectRoot::Page(page) = &existing.bundle.project.root else {
                         return Err(corrupt());
                     };
-                    let blocked = |reason| {
-                        WorkcopyError::new("offline_copied_graph_rows_blocked")
-                            .with("reason", reason)
-                    };
                     if !patterns.is_empty() {
-                        return Err(blocked("patterns"));
+                        return Err(blocked_graph("patterns"));
                     }
                     match existing.inspect_copied_graph(page, widget) {
                         Some(CopiedGraphRows::Editable { datasets, .. }) => {
@@ -1245,8 +1278,13 @@ fn compose_with_removed(
                             // An editor can restore an unchanged archived widget whose local
                             // preview provenance was removed along with the active widget.
                         }
-                        Some(CopiedGraphRows::Blocked { reason }) => return Err(blocked(reason)),
-                        None => return Err(blocked("unknown")),
+                        Some(CopiedGraphRows::Blocked { reason }) => {
+                            return Err(blocked_graph(reason));
+                        }
+                        Some(CopiedGraphRows::LinkedItem { .. }) => {
+                            return Err(blocked_graph("links"));
+                        }
+                        None => return Err(blocked_graph("unknown")),
                     }
                 }
                 if !patterns.is_empty() {
@@ -1262,6 +1300,16 @@ fn compose_with_removed(
             }
         };
         widgets.push(widget);
+    }
+    for (consumer, provider) in linked_item_edits {
+        copied_graph_rows::rebind_linked_item(
+            &mut widgets,
+            &consumer,
+            &provider,
+            &request.roles,
+            &catalogs,
+        )
+        .ok_or_else(|| blocked_graph("links"))?;
     }
     let mut project = TypedProject {
         format: TypedProjectFormat::V2,
@@ -1296,11 +1344,15 @@ fn compose_with_removed(
         new_root.display_period = new_root.display_period.or(old_root.display_period);
         project.format = existing.bundle.project.format;
     }
-    if let ProjectRoot::Page(root) = &project.root
-        && root.display_period.is_some()
-    {
-        project.format = TypedProjectFormat::V4;
+    if let ProjectRoot::Page(root) = &project.root {
+        project.format = project.format.max(TypedProjectFormat::for_page(root));
     }
+    project.format = project
+        .format
+        .max(TypedProjectFormat::for_roles(&project.roles));
+    project.format = project
+        .format
+        .max(TypedProjectFormat::for_catalogs(&project.catalogs));
     validate_typed_project(&project, &catalogs).map_err(|_| invalid())?;
     Ok(TypedPortableBundle { project, catalogs })
 }
@@ -1362,14 +1414,13 @@ fn new_widget_id() -> Result<String, WorkcopyError> {
 }
 
 fn validate_explicit_roles(roles: &BTreeMap<String, Role>) -> Result<(), WorkcopyError> {
-    if roles.is_empty() || roles.len() > 64 {
+    if roles.is_empty() {
         return Err(invalid());
     }
     let mut ids = BTreeSet::new();
     for role in roles.values() {
         let slots = role.slots.as_ref().ok_or_else(invalid)?;
         if slots.is_empty()
-            || slots.len() > 256
             || (role.cardinality == Cardinality::One && slots.len() != 1)
             || slots.iter().any(|slot| !ids.insert(slot))
         {
@@ -1906,7 +1957,7 @@ mod tests {
         }
         let mut request = base.clone();
         if let WidgetChoice::Graph { metrics, .. } = &mut request.widgets[0] {
-            *metrics = vec![metrics[0].clone(); 33];
+            metrics.clear();
         }
         reject(request);
         let mut request = base;
@@ -2045,10 +2096,164 @@ mod tests {
                         layout: Some(layout.clone()),
                         patterns: BTreeMap::new(),
                         graph_rows: None,
+                        graph_item_source_widget_id: None,
                     },
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn linked_item_source_selection_is_scoped_to_retained_graphs_and_reopens() {
+        use crate::offline_preview::{ConvertedDraft, ObservedVersion, PreviewEvidence};
+        use serde_json::json;
+
+        let (root, mut request) = fixture();
+        with_many(&mut request);
+        request.evaluation_profile = Some(AdapterProfile::V8_0);
+        let store = OfflinePageStore::new(root.path().to_owned());
+        let saved = store
+            .create(request)
+            .unwrap_or_else(|error| panic!("{error}"));
+        let mut bundle = saved.bundle;
+        bundle.project.provenance = ProjectProvenance::ServerSnapshot;
+        let ProjectRoot::Page(page) = &mut bundle.project.root else {
+            panic!("page")
+        };
+        let Widget::Graph { series, .. } = &page.widgets[0] else {
+            panic!("graph")
+        };
+        let metric = &series[0].metric;
+        let field = |name, field_type, value| {
+            json!({
+                "name": name, "field_type": field_type, "registry_state": "known", "value": value
+            })
+        };
+        let dataset = field("ds.0.dataset_type", 0, json!({"kind":"integer","value":0}));
+        let color = field("ds.0.color.0", 1, json!({"kind":"string","value":"123456"}));
+        let text = |name, value| field(name, 1, json!({"kind":"string","value":value}));
+        let item = field(
+            "ds.0.itemids.0",
+            4,
+            json!({"kind":"metric", "catalog":metric.catalog,
+            "metric":metric.metric, "hosts":{"role":"workers","selection":"slot","slot_id":"worker-a"}}),
+        );
+        let graph = |id, x, fields: Vec<_>| {
+            serde_json::from_value::<Widget>(json!({
+                "type":"zabbix","widget_type":"svggraph","registry_state":"known","id":id,"name":id,
+                "layout":{"mode":"fixed","x":x,"y":0,"w":10,"h":4},"fields":fields
+            }))
+            .unwrap_or_else(|error| panic!("{error}"))
+        };
+        page.widgets = vec![
+            graph(
+                "from",
+                0,
+                vec![
+                    dataset.clone(),
+                    color.clone(),
+                    item.clone(),
+                    text("reference", "FIRST"),
+                ],
+            ),
+            graph(
+                "consumer",
+                10,
+                vec![
+                    dataset.clone(),
+                    color.clone(),
+                    text(copied_graph_rows::ITEM_REFERENCE, "FIRST._itemid"),
+                    text("time_period._reference", "FIRST._timeperiod"),
+                ],
+            ),
+            graph(
+                "to",
+                20,
+                vec![dataset, color, item, text("reference", "OTHER")],
+            ),
+        ];
+        let mut preview = PreviewEvidence::default();
+        for widget in &page.widgets {
+            preview.insert_observed(
+                &bundle.project.project_id,
+                &page.id,
+                widget,
+                &json!({"type":"svggraph"}),
+                ObservedVersion::V8_0_0,
+            );
+        }
+        let page = store
+            .save_converted(ConvertedDraft { bundle, preview })
+            .unwrap_or_else(|error| panic!("{error}"));
+        let view = page
+            .clone()
+            .view()
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(
+            json!(view.copied_graph_rows["consumer"]),
+            json!({
+                "state":"linked_item", "source_widget_id":"from",
+                "sources": [{"widget_id":"from","title":"from"},{"widget_id":"to","title":"to"}]
+            })
+        );
+        let edit = |source: &str| {
+            let mut request = request_for(&page);
+            if let WidgetChoice::Preserved {
+                graph_item_source_widget_id,
+                ..
+            } = &mut request.widgets[1]
+            {
+                *graph_item_source_widget_id = Some(source.to_owned());
+            } else {
+                panic!("consumer");
+            }
+            UpdatePage {
+                expected_revision: page.revision,
+                page: request,
+                confirmed_widget_removals: vec![],
+            }
+        };
+        for source in ["does-not-exist", "consumer", "OTHER._itemid"] {
+            let error = store
+                .update(&page.local_id, edit(source))
+                .err()
+                .unwrap_or_else(|| panic!("accepted {source}"));
+            assert_eq!(error.code(), "offline_copied_graph_rows_blocked");
+        }
+        let mut removing_source = edit("to");
+        removing_source
+            .confirmed_widget_removals
+            .push("to".to_owned());
+        removing_source.page.widgets.pop();
+        assert_eq!(
+            store
+                .update(&page.local_id, removing_source)
+                .err()
+                .map(|error| error.code()),
+            Some("offline_copied_graph_rows_blocked")
+        );
+        store
+            .update(&page.local_id, edit("to"))
+            .unwrap_or_else(|error| panic!("{error}"));
+        let reopened = store
+            .get(&page.local_id)
+            .unwrap_or_else(|error| panic!("{error}"))
+            .unwrap_or_else(|| panic!("page absent"))
+            .view()
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(
+            json!(reopened.copied_graph_rows["consumer"])["source_widget_id"],
+            "to"
+        );
+        let ProjectRoot::Page(page) = &reopened.page.bundle.project.root else {
+            panic!("page")
+        };
+        let fields =
+            copied_graph_rows::graph_fields(&page.widgets[1]).unwrap_or_else(|| panic!("consumer"));
+        assert_eq!(
+            json!(fields[3].value),
+            json!({"kind":"string","value":"FIRST._timeperiod"})
+        );
     }
 
     #[test]

@@ -406,14 +406,14 @@ describe('offline page source choices', () => {
     expect(validNewRole('Bad ID', { cardinality: 'one', slots: ['new-slot'] }, roles)).toBe(false);
   });
 
-  it('suggests a unique slot without changing existing roles or exceeding limits', () => {
+  it('suggests a unique slot without changing existing roles, including after 256 slots', () => {
     const used: Record<string, PageRole> = { first: { cardinality: 'many', slots: ['node-1', 'node-3'] }, second: { cardinality: 'one', slots: ['node-2'] } };
     const role: PageRole = { cardinality: 'many', slots: ['node-4'] };
     expect(nextSlotId(role, used)).toBe('node-5');
     expect(used.first.slots).toEqual(['node-1', 'node-3']);
     expect(role.slots).toEqual(['node-4']);
     expect(nextSlotId({ cardinality: 'one', slots: ['one'] }, used)).toBeNull();
-    expect(nextSlotId({ cardinality: 'many', slots: Array.from({length: 256}, (_, index) => `slot-${index}`) }, used)).toBeNull();
+    expect(nextSlotId({ cardinality: 'many', slots: Array.from({length: 256}, (_, index) => `slot-${index}`) }, used)).toBe('node-4');
     const original: PageRole = { cardinality: 'many', slots: ['node-1', 'node-3'] };
     const suggested = nextSlotId(original, used);
     expect(suggested).not.toBeNull();
@@ -470,7 +470,8 @@ describe('offline page source choices', () => {
     if (!newRow) throw new Error('expected the chosen place');
     expect(graphRowForFreeSlot([row, newRow], 0, groups, 'worker-c')).toBeUndefined();
     expect(graphRowForFreeSlot([row], 0, groups, 'worker-removed')).toBeUndefined();
-    expect(graphRowForFreeSlot(Array.from({ length: 32 }, () => row), 0, groups, 'worker-a')).toBeUndefined();
+    const many = [row, ...Array.from({ length: 31 }, (_, index) => ({ ...row, metric_id: `metric-${index}` }))];
+    expect(graphRowForFreeSlot(many, 0, groups, 'worker-a')).toEqual({ ...row, hosts: { ...row.hosts, slot_id: 'worker-a' } });
     expect(row.hosts.slot_id).toBe('worker-b');
   });
 
@@ -672,6 +673,45 @@ describe('offline page source choices', () => {
     expect(await saveKnownPage(createCatalogClient(fetcher), savedPage, content)).toEqual(latest);
     expect(calls.filter((call) => call.startsWith('POST'))).toHaveLength(1);
     expect(calls.at(-1)).toBe('GET /api/library/offline-pages/pg-synthetic');
+  });
+
+  it('sends a linked data item source only when changed and reconciles lost saves', async () => {
+    const page = structuredClone(savedPage);
+    page.bundle.project.root.widgets.push({
+      id: 'consumer', type: 'zabbix', name: 'Linked graph', widget_type: 'svggraph',
+      registry_state: 'known', fields: [], layout: { mode: 'fixed', x: 0, y: 0, w: 6, h: 4 }
+    });
+    page.copied_graph_rows = { consumer: {
+      state: 'linked_item', source_widget_id: 'provider-a',
+      sources: [{ widget_id: 'provider-a', title: 'Graph' }, { widget_id: 'provider-b', title: 'Graph' }]
+    } };
+    const content = pageRequestFromSaved(page);
+    const widget = content.widgets.at(-1);
+    if (widget?.kind !== 'preserved') throw new Error('expected linked graph');
+    expect(widget.graph_item_source_widget_id).toBe('provider-a');
+    await saveKnownPage({
+      updatePage: async (_id, _revision, patch) => {
+        expect(patch.widgets.at(-1)).not.toHaveProperty('graph_item_source_widget_id');
+        return page;
+      },
+      page: async () => page
+    }, page, content);
+
+    widget.graph_item_source_widget_id = 'provider-b';
+    const latest = structuredClone(page);
+    latest.revision++;
+    const latestGraph = latest.copied_graph_rows?.consumer;
+    if (latestGraph?.state !== 'linked_item') throw new Error('expected saved link');
+    latestGraph.source_widget_id = 'provider-b';
+    expect(await saveKnownPage({
+      updatePage: async (_id, _revision, patch) => {
+        expect(patch.widgets.at(-1)).toMatchObject({ graph_item_source_widget_id: 'provider-b' });
+        expect(patch.widgets.at(-1)).not.toHaveProperty('graph_rows');
+        throw new TypeError('response lost after commit');
+      },
+      page: async () => latest
+    }, page, content)).toEqual(latest);
+    expect(pageRequestFromSaved(latest).widgets.at(-1)).toMatchObject({ graph_item_source_widget_id: 'provider-b' });
   });
 
   it('turns a different read-back into a conflict instead of blindly retrying', async () => {

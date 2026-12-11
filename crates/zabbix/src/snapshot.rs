@@ -108,8 +108,8 @@ impl VersionedDashboardSnapshot {
         &self.raw_api_document
     }
 
-    /// The tested two- and three-page Zabbix 8.0.0 responses omit every
-    /// sortorder field and return pages in dashboard display order.
+    /// Zabbix 8.0.0 returns pages in dashboard display order with every
+    /// sortorder field omitted. Mixed responses require explicit order.
     pub fn has_implicit_page_order(&self) -> bool {
         (
             self.server_version.major,
@@ -119,7 +119,7 @@ impl VersionedDashboardSnapshot {
             && self.raw_api_document["pages"]
                 .as_array()
                 .is_some_and(|pages| {
-                    matches!(pages.len(), 2 | 3)
+                    (2..=crate::MAX_PORTABLE_GRAPH_PAGES).contains(&pages.len())
                         && pages.iter().all(|page| {
                             page.as_object()
                                 .is_some_and(|page| !page.contains_key("sortorder"))

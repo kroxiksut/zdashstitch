@@ -12,8 +12,6 @@ export interface EditorFinding {
   message: LocalizedText;
 }
 
-export const MAX_GRAPH_SERIES = 32;
-
 /** Counts logical graph rows without resolving slots to Zabbix hosts or items. */
 export function graphRowCount(sources: Array<{ hosts: { role: string; selection: string } }>, roles: NewOfflinePage['roles']): number {
   return sources.reduce((count, source) => count + (source.hosts.selection === 'all'
@@ -35,7 +33,7 @@ export function moveGraphSource<T extends PageSeriesChoice>(sources: readonly T[
 
 export function freeGraphPlaces(sources: readonly PageSeriesChoice[], index: number, roles: NewOfflinePage['roles']): string[] {
   const source = sources[index];
-  if (!source || sources.length >= MAX_GRAPH_SERIES || source.hosts.selection !== 'slot' || !validSource(source.hosts, roles)) return [];
+  if (!source || source.hosts.selection !== 'slot' || !validSource(source.hosts, roles)) return [];
   const role = source.hosts.role;
   if (roles[role]?.cardinality !== 'many') return [];
   const peers = sources.filter((other) => sameMetric(source, other) && other.hosts.role === role);

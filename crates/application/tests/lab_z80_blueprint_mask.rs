@@ -32,6 +32,16 @@ async fn complete_pattern_inventory_at_five_thousand_hosts() {
     pattern_drift_blocks_write(2, 5_000).await;
 }
 
+#[tokio::test]
+async fn complete_pattern_inventory_beyond_five_thousand_hosts() {
+    pattern_drift_blocks_write(2, 5_001).await;
+}
+
+#[tokio::test]
+async fn complete_pattern_inventory_beyond_five_hundred_items() {
+    pattern_drift_blocks_write(2, 501).await;
+}
+
 async fn pattern_drift_blocks_write(host_count: usize, visible_count: usize) {
     use axum::{Json, Router, extract::State, routing::post};
     use std::sync::{Arc, Mutex};
@@ -102,7 +112,7 @@ async fn pattern_drift_blocks_write(host_count: usize, visible_count: usize) {
                 if params["countOutput"] == true {
                     json!(rows.len().to_string())
                 } else {
-                    if all_hosts && limit == 5_001 && state.fault == 6 {
+                    if all_hosts && params.get("limit").is_none() && state.fault == 6 {
                         rows.pop();
                     }
                     json!(rows)
@@ -116,7 +126,7 @@ async fn pattern_drift_blocks_write(host_count: usize, visible_count: usize) {
                 {
                     state.read_outside_batch = true;
                 }
-                let rows: Vec<_> = (0..state.host_count).chain([outside]).map(|index| json!({
+                let mut rows: Vec<_> = (0..state.host_count).chain([outside]).map(|index| json!({
                     "itemid":if index == outside && state.fault == 7 { "201".into() } else { (201+index).to_string() },
                     "hostid":(101+index).to_string(),
                     "name_resolved":if index == outside && state.fault == 1 { "Synthetic changed" } else { "Synthetic metric" },
@@ -125,6 +135,19 @@ async fn pattern_drift_blocks_write(host_count: usize, visible_count: usize) {
                     params["hostids"].as_array().is_none_or(|ids| ids.contains(&item["hostid"]))
                         && params["itemids"].as_array().is_none_or(|ids| ids.contains(&item["itemid"]))
                 }).collect();
+                if state.visible_count == 501
+                    && params["hostids"]
+                        .as_array()
+                        .is_some_and(|ids| ids.contains(&json!((101 + outside).to_string())))
+                    && params["itemids"].is_null()
+                {
+                    rows.extend((0..500).map(|index| json!({
+                        "itemid": (100_000 + index).to_string(),
+                        "hostid": (101 + outside).to_string(),
+                        "name_resolved": if state.fault == 9 && index == 499 { "Synthetic changed" } else { "Synthetic metric" },
+                        "value_type": "3", "status": "0", "flags": "0"
+                    })));
+                }
                 if params["countOutput"] == true {
                     json!((rows.len() + usize::from(state.fault == 2)).to_string())
                 } else {
@@ -340,8 +363,10 @@ async fn pattern_drift_blocks_write(host_count: usize, visible_count: usize) {
         assert_eq!(state.lock().expect("state").sends, 0);
     }
     let session = LocalSession::new();
-    let faults: &[u8] = if visible_count == 5_000 {
+    let faults: &[u8] = if visible_count >= 5_000 {
         &[1, 2, 3, 4, 5, 6, 7, 8]
+    } else if visible_count == 501 {
+        &[1, 2, 9]
     } else {
         &[1, 2]
     };
@@ -659,4 +684,5 @@ async fn dynamic_pattern_lab(host_count: usize, exact_visible_hosts: Option<usiz
             "Visible hosts: {exact}; preview: {preview_elapsed:?}; verified plan: {plan_elapsed:?}; publish and read-back: {publish_elapsed:?}; journal sends: 1"
         );
     }
+    gateway.logout().await.expect("lab logout");
 }

@@ -449,6 +449,10 @@ async fn lab_copied_graph_pair_three_pages_http_verified_create() {
 }
 
 pub(super) async fn lab_copied_composition_http_verified_create(ack: &str, contract: &str) {
+    lab_copied_composition_http(ack, contract, false).await;
+}
+
+pub(super) async fn lab_copied_composition_http(ack: &str, contract: &str, linked_update: bool) {
     assert_eq!(env("ZDS_COPY_GRAPH_ACK"), ack);
     let upstream = reqwest::Url::parse(&env("ZDS_COPY_GRAPH_URL")).expect("lab URL");
     assert_eq!(upstream.host_str(), Some("127.0.0.1"));
@@ -547,6 +551,9 @@ pub(super) async fn lab_copied_composition_http_verified_create(ack: &str, contr
     )
     .await;
     let original_items = page_items(&source["pages"]).collect::<Vec<_>>();
+    if linked_update {
+        super::copied_graph_item_and_clocks::rename_local(&app, &converted, &title).await;
+    }
     if transfer {
         let before = request(&app, "GET", &converted.editor_path(), None, StatusCode::OK).await;
         let original_hosts = original_items
@@ -661,6 +668,18 @@ pub(super) async fn lab_copied_composition_http_verified_create(ack: &str, contr
     let (observed_pages, observed_widgets) = assigned_ids(&observed);
     assert!(original_pages.is_disjoint(&observed_pages));
     assert!(original_widgets.is_disjoint(&observed_widgets));
+    if linked_update {
+        super::copied_graph_item_and_clocks::lab_update(
+            &app,
+            connection,
+            &converted,
+            &wire,
+            &observed,
+            &items,
+            |id| hosts[item_hosts[id]],
+        )
+        .await;
+    }
     assert_eq!(wire.audit(&source_id).await, original);
     server.abort();
 }

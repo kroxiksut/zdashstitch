@@ -101,6 +101,152 @@ fn growth(dashboard: &Value, separate: bool) -> Value {
 }
 
 #[tokio::test]
+async fn offline_linked_period_growth_preserves_both_graphs_and_requires_exact_name()
+-> Result<(), Box<dyn std::error::Error>> {
+    let app = App::start(default_script()).await;
+    let (dashboard, _) = draft(&app, TEMPLATE, false, false).await;
+    let mut bundle = dashboard["bundle"].clone();
+    let catalog = bundle["project"]["catalogs"][0]["id"]
+        .as_str()
+        .ok_or("catalog")?
+        .to_owned();
+    let entries = bundle["catalogs"][&catalog]["metrics"]
+        .as_array_mut()
+        .ok_or("catalog metrics")?;
+    let ordinary = entries[0]["id"].clone();
+    let mut discovered = entries[0].clone();
+    discovered["id"] = json!("discovered");
+    discovered["uuid"] = json!("a8519fbe00374b14a56e2a2a3e791ebc");
+    discovered["origin"] = json!("lld_prototype");
+    discovered["selector"]["value"] = json!("synthetic.rate[{#INSTANCE}]");
+    entries.push(discovered);
+    bundle["project"]["format"] = json!("zdashstitch.project/v4");
+    bundle["project"]["roles"]["patterns"] = json!({"cardinality":"many"});
+    let field = |name, kind, value| json!({"name":name,"field_type":kind,"registry_state":"known","value":value});
+    let integer = |name, value| field(name, 0, json!({"kind":"integer","value":value}));
+    let string = |name, value| field(name, 1, json!({"kind":"string","value":value}));
+    let mask = |name, value| {
+        field(
+            name,
+            1,
+            json!({"kind":"dynamic_pattern","value":value,"role":"patterns"}),
+        )
+    };
+    let widget = |id, name, kind, x, fields| {
+        json!({"id":id,"name":name,"type":"zabbix",
+        "widget_type":kind,"registry_state":"known","layout":{"mode":"fixed","x":x,"y":0,"w":24,"h":6},"fields":fields})
+    };
+    let pages = &mut bundle["project"]["root"]["pages"];
+    pages[0]["widgets"] = json!([
+        widget(
+            "provider",
+            "Period provider",
+            "svggraph",
+            0,
+            vec![
+                string("reference", "PERIO"),
+                integer("ds.0.dataset_type", 0),
+                field(
+                    "ds.0.itemids.0",
+                    4,
+                    json!({"kind":"lld_instance","catalog":catalog,"metric":"discovered",
+                "source_key":"synthetic.rate[a]","hosts":{"role":"shared","selection":"slot","slot_id":"first"}})
+                ),
+                string("ds.0.color.0", "2196F3"),
+                field(
+                    "ds.0.itemids.1",
+                    4,
+                    json!({"kind":"metric","catalog":catalog,"metric":ordinary,
+                "hosts":{"role":"shared","selection":"slot","slot_id":"second"}})
+                ),
+                string("ds.0.color.1", "8BC34A")
+            ]
+        ),
+        widget(
+            "consumer",
+            "Period consumer",
+            "svggraph",
+            24,
+            vec![
+                string("time_period._reference", "PERIO._timeperiod"),
+                integer("ds.0.dataset_type", 1),
+                mask("ds.0.hosts.0", "App One"),
+                mask("ds.0.hosts.1", "App Two"),
+                mask("ds.0.items.0", "Rate *"),
+                string("ds.0.color", "FF465C"),
+                mask("or.0.hosts.0", "*"),
+                mask("or.0.items.0", "Rate *"),
+                integer("or.0.invert_values", 1),
+                integer("graph_item_problems", 1),
+                mask("problemhosts.0", "App One"),
+                integer("show_problems", 1)
+            ]
+        )
+    ]);
+    pages[1]["display_period"] = json!(60);
+    pages[1]["widgets"] = json!([widget(
+        "clock",
+        "Clock",
+        "clock",
+        0,
+        vec![integer("clock_type", 1)]
+    )]);
+    let store = OfflineDashboardStore::new(app.storage.path().to_path_buf());
+    let draft = store.save_imported(serde_json::from_value(bundle)?)?;
+    let before = serde_json::to_value(&draft)?;
+    let page = page_path(&before);
+    let path = format!("{page}/role-growth");
+    let lease = lease(&app, &page).await;
+    let token = lease["token"].as_str().ok_or("edit lease")?;
+    let mut input = json!({"expected_revision":draft.revision,"role_id":"shared",
+        "operation":{"kind":"linked_period","consumer_host":"APP ONE"}});
+    assert_eq!(
+        app.editor_call(&path, token, input.clone()).await.0,
+        StatusCode::CONFLICT
+    );
+    input["operation"]["consumer_host"] = json!("App Three");
+    let (status, review) = app.editor_call(&path, token, input.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{review}");
+    let affected = &review["preview"]["pages"][0]["widgets"];
+    assert_eq!(affected[0]["id"], "provider");
+    assert_eq!(affected[0]["added_rows"], 1);
+    assert_eq!(affected[1]["id"], "consumer");
+    assert_eq!(affected[1]["added_host_pattern"], "App Three");
+    input["confirmation"] = review["preview"]["fingerprint"].clone();
+    input["operation"]["consumer_host"] = json!("App Four");
+    assert_eq!(
+        app.editor_call(&path, token, input.clone()).await.0,
+        StatusCode::CONFLICT
+    );
+    input["operation"]["consumer_host"] = json!("App Three");
+    let (status, written) = app.editor_call(&path, token, input.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{written}");
+    assert_eq!(
+        app.editor_call(&path, token, input).await.0,
+        StatusCode::CONFLICT
+    );
+    let saved = store.get(&draft.local_id)?.ok_or("saved dashboard")?;
+    let after = serde_json::to_value(&saved)?;
+    let before_pages = &before["bundle"]["project"]["root"]["pages"];
+    let after_pages = &after["bundle"]["project"]["root"]["pages"];
+    assert_eq!(before_pages[1], after_pages[1]);
+    for (index, added_count) in [2, 1].into_iter().enumerate() {
+        let prior = &before_pages[0]["widgets"][index];
+        let mut current = after_pages[0]["widgets"][index].clone();
+        let fields = current["fields"].as_array_mut().ok_or("saved fields")?;
+        let old_count = prior["fields"].as_array().ok_or("prior fields")?.len();
+        assert_eq!(fields.len(), old_count + added_count);
+        fields.truncate(old_count);
+        assert_eq!(&current, prior);
+    }
+    assert_eq!(
+        after_pages[0]["widgets"][1]["fields"][12],
+        mask("ds.0.hosts.2", "App Three")
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn offline_shared_role_growth_has_revision_bound_preview_and_preserves_sources() {
     for separate in [false, true] {
         let mut app = App::start(default_script()).await;

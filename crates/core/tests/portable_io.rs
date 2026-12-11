@@ -9,11 +9,12 @@ use std::{
 use serde::Deserialize;
 use tempfile::tempdir;
 use zdashstitch_core::formats::{
-    DashboardRotation, LegacyRootSelection, MAX_ARCHIVE_ENTRIES, MAX_FILE_BYTES, MetricCatalog,
-    ProjectRoot, TypedProject, TypedProjectFormat, build_package_bytes, build_typed_package_bytes,
-    build_typed_yaml_bytes, from_yaml_str, load_project_file, load_typed_project_file,
-    package_entry_hashes, read_package, read_package_bytes, read_typed_package,
-    read_typed_package_bytes, write_package, write_typed_package,
+    CatalogReference, DashboardRotation, LegacyRootSelection, MAX_ARCHIVE_ENTRIES, MAX_FILE_BYTES,
+    MetricCatalog, ProjectRoot, TypedProject, TypedProjectFormat, build_package_bytes,
+    build_typed_package_bytes, build_typed_yaml_bytes, from_yaml_str, load_project_file,
+    load_typed_project_file, package_entry_hashes, read_package, read_package_bytes,
+    read_typed_package, read_typed_package_bytes, to_yaml_string, write_package,
+    write_typed_package,
 };
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
@@ -23,6 +24,159 @@ fn root() -> PathBuf {
         .nth(2)
         .unwrap_or_else(|| panic!("core crate must be nested under the workspace root"))
         .to_path_buf()
+}
+
+#[test]
+fn expanded_graph_series_require_v5_and_round_trip_without_changing_v4() {
+    let fixture = root().join("examples/page-v2.yaml");
+    let mut bundle =
+        load_typed_project_file(&fixture).unwrap_or_else(|error| panic!("page: {error}"));
+    let ProjectRoot::Page(page) = &mut bundle.project.root else {
+        panic!("page root")
+    };
+    let zdashstitch_core::formats::Widget::Graph { series, .. } = &mut page.widgets[0] else {
+        panic!("graph")
+    };
+    let row = series[0].clone();
+    series.resize(33, row);
+    for old in [
+        TypedProjectFormat::V2,
+        TypedProjectFormat::V3,
+        TypedProjectFormat::V4,
+    ] {
+        bundle.project.format = old;
+        assert!(to_yaml_string(&bundle.project).is_err());
+    }
+    bundle.project.format = TypedProjectFormat::V5;
+    let yaml = to_yaml_string(&bundle.project).unwrap_or_else(|error| panic!("YAML: {error}"));
+    assert_eq!(
+        from_yaml_str::<TypedProject>(&yaml).ok(),
+        Some(bundle.project.clone())
+    );
+    let zip = build_typed_package_bytes(&bundle).unwrap_or_else(|error| panic!("ZIP: {error}"));
+    assert_eq!(read_typed_package_bytes(&zip).ok(), Some(bundle));
+}
+
+#[test]
+fn expanded_role_slots_require_v5_and_round_trip() {
+    let fixture = root().join("examples/page-v2.yaml");
+    let mut bundle =
+        load_typed_project_file(&fixture).unwrap_or_else(|error| panic!("page: {error}"));
+    let role = bundle
+        .project
+        .roles
+        .get_mut("system_nodes")
+        .unwrap_or_else(|| panic!("role"));
+    role.slots = Some((0..257).map(|i| format!("node-{i}")).collect());
+    bundle.project.format = TypedProjectFormat::V4;
+    assert!(to_yaml_string(&bundle.project).is_err());
+    assert_eq!(
+        TypedProjectFormat::for_roles(&bundle.project.roles),
+        TypedProjectFormat::V5
+    );
+    bundle.project.format = TypedProjectFormat::V5;
+    let zip = build_typed_package_bytes(&bundle).unwrap_or_else(|error| panic!("ZIP: {error}"));
+    assert_eq!(read_typed_package_bytes(&zip).ok(), Some(bundle));
+}
+
+#[test]
+fn expanded_role_count_requires_v5() {
+    let fixture = root().join("examples/page-v2.yaml");
+    let mut bundle =
+        load_typed_project_file(&fixture).unwrap_or_else(|error| panic!("page: {error}"));
+    let sample = bundle
+        .project
+        .roles
+        .get("system_nodes")
+        .cloned()
+        .unwrap_or_else(|| panic!("role"));
+    for i in 0..64 {
+        bundle
+            .project
+            .roles
+            .insert(format!("role-{i}"), sample.clone());
+    }
+    bundle.project.format = TypedProjectFormat::V4;
+    assert!(to_yaml_string(&bundle.project).is_err());
+    assert_eq!(
+        TypedProjectFormat::for_roles(&bundle.project.roles),
+        TypedProjectFormat::V5
+    );
+    bundle.project.format = TypedProjectFormat::V5;
+    let zip = build_typed_package_bytes(&bundle).unwrap_or_else(|error| panic!("ZIP: {error}"));
+    assert_eq!(read_typed_package_bytes(&zip).ok(), Some(bundle));
+}
+
+#[test]
+fn expanded_catalog_package_requires_v5_and_exact_manifest() {
+    let fixture = root().join("examples/page-v2.yaml");
+    let mut bundle =
+        load_typed_project_file(&fixture).unwrap_or_else(|error| panic!("page: {error}"));
+    let sample = bundle
+        .catalogs
+        .values()
+        .next()
+        .cloned()
+        .unwrap_or_else(|| panic!("catalog"));
+    for i in 0..32 {
+        let id = format!("catalog-{i}");
+        let mut catalog = sample.clone();
+        catalog.catalog_id.clone_from(&id);
+        bundle.project.catalogs.push(CatalogReference {
+            id: id.clone(),
+            file: format!("metrics/{id}.yaml"),
+        });
+        bundle.catalogs.insert(id, catalog);
+    }
+    bundle.project.format = TypedProjectFormat::V4;
+    assert!(build_typed_package_bytes(&bundle).is_err());
+    assert_eq!(
+        TypedProjectFormat::for_catalogs(&bundle.project.catalogs),
+        TypedProjectFormat::V5
+    );
+    bundle.project.format = TypedProjectFormat::V5;
+    let zip = build_typed_package_bytes(&bundle).unwrap_or_else(|error| panic!("ZIP: {error}"));
+    assert_eq!(read_typed_package_bytes(&zip).ok(), Some(bundle.clone()));
+    assert_eq!(
+        package_entry_hashes(&zip)
+            .unwrap_or_else(|error| panic!("hashes: {error}"))
+            .len(),
+        34
+    );
+
+    let mut source =
+        zip::ZipArchive::new(Cursor::new(zip)).unwrap_or_else(|error| panic!("archive: {error}"));
+    let mut contents = Vec::new();
+    for index in 0..source.len() {
+        let mut entry = source
+            .by_index(index)
+            .unwrap_or_else(|error| panic!("entry: {error}"));
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut entry, &mut bytes)
+            .unwrap_or_else(|error| panic!("read: {error}"));
+        let name =
+            std::str::from_utf8(entry.name_raw()).unwrap_or_else(|error| panic!("name: {error}"));
+        contents.push((name.to_owned(), bytes));
+    }
+    contents.push(("metrics/extra.yaml".to_owned(), b"unlisted".to_vec()));
+    let entries: Vec<_> = contents
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+        .collect();
+    let extra = make_zip(&entries, CompressionMethod::Stored);
+    assert_eq!(
+        read_typed_package_bytes(&extra)
+            .err()
+            .map(|error| error.code()),
+        Some("archive_entries")
+    );
+    contents.pop();
+    contents.push(("metrics/../escape.yaml".to_owned(), b"unsafe".to_vec()));
+    let entries: Vec<_> = contents
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+        .collect();
+    assert!(read_typed_package_bytes(&make_zip(&entries, CompressionMethod::Stored)).is_err());
 }
 
 #[test]

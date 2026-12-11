@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{Value, json};
@@ -11,7 +11,7 @@ use super::{
     VerifiedDashboardCreate, WIDGET_KEYS, ZabbixVersion, content_fingerprint,
     content_fingerprint_with_domain, is_valid_dashboard_name, shape, text,
 };
-use crate::{ReadMethod, ReadOnlyGateway, is_zabbix_id};
+use crate::{LOOKUP_BATCH, ReadMethod, ReadOnlyGateway, is_zabbix_id};
 
 mod copied_pair;
 pub(super) mod dynamic_group;
@@ -19,6 +19,7 @@ pub use dynamic_group::{ConfirmedGraphOverlays, ConfirmedPatternDataset};
 mod graph_and_repeated_items;
 pub(super) mod linked_period;
 pub use linked_period::ConfirmedGraphLldRow;
+pub(super) mod ordinary_linked;
 mod pattern_cards;
 pub(crate) mod patterns;
 mod repeated_item;
@@ -145,19 +146,14 @@ impl ScopedGraphCreate {
         }
         let evidence = self.evidence.first()?;
         match (&evidence.sources, &evidence.inputs) {
-            (GraphSources::Explicit(items), GraphInputs::Explicit(inputs))
-                if field_count == 7
-                    && items.len() == 3
-                    && inputs.hosts.len() == 3
-                    && inputs.discovered_origins.is_empty() =>
-            {
-                Some(PortableUpdateSources::ThreeOrdinary)
-            }
+            (
+                GraphSources::Explicit(_) | GraphSources::OrdinaryExplicit(_),
+                GraphInputs::Explicit(inputs),
+            ) if inputs.discovered_origins.is_empty() => Some(PortableUpdateSources::Ordinary),
             (GraphSources::Explicit(items), GraphInputs::Explicit(inputs))
                 if field_count == 5 && items.len() == 2 =>
             {
                 match inputs.discovered_origins.len() {
-                    0 => Some(PortableUpdateSources::Ordinary),
                     2 => Some(PortableUpdateSources::Discovered),
                     _ => None,
                 }
@@ -205,6 +201,7 @@ impl ScopedGraphCreate {
         } else if self.pattern_cards_have_lld_item() {
             pattern_cards::CREATE_LLD_CONTRACT
         } else if self.widget_count == 1
+            || self.is_ordinary_linked_create()
             || self.is_copied_graph_create()
             || self.is_graph_and_item()
             || self.is_pattern_graph_and_item()
@@ -236,6 +233,11 @@ impl ScopedGraphCreate {
     pub(super) fn is_copied_graph_create(&self) -> bool {
         matches!(self.evidence.as_slice(), [proof] if matches!(
             proof.sources, GraphSources::CopiedGraphs(_) | GraphSources::LinkedPeriod(_)))
+    }
+
+    pub(super) fn is_ordinary_linked_create(&self) -> bool {
+        matches!(self.evidence.as_slice(), [proof]
+            if matches!(proof.sources, GraphSources::OrdinaryLinked(_)))
     }
 
     pub(super) fn is_dynamic_group_create(&self) -> bool {
@@ -698,6 +700,30 @@ impl ScopedGraphCreate {
 }
 
 impl GraphEvidence {
+    pub(super) async fn ordinary_update_base(
+        client: &ReadWriteGateway,
+        document: &Value,
+    ) -> Option<Self> {
+        let fields = widget_fields(document, true, "svggraph")?;
+        Self::ordinary_update_fields(client, fields).await
+    }
+
+    pub(super) async fn ordinary_update_fields(
+        client: &ReadWriteGateway,
+        fields: &[Value],
+    ) -> Option<Self> {
+        Self::ordinary_update_items(client, ordinary_explicit_item_ids(fields)?).await
+    }
+
+    pub(super) async fn ordinary_update_items(
+        client: &ReadWriteGateway,
+        ids: Vec<String>,
+    ) -> Option<Self> {
+        let sources = GraphSources::OrdinaryExplicit(ids);
+        let inputs = sources.read_inputs(client).await.ok()??;
+        Some(Self { sources, inputs })
+    }
+
     pub(super) async fn recheck(&self, client: &ReadWriteGateway) -> bool {
         matches!(self.sources.read_inputs(client).await, Ok(Some(inputs)) if inputs == self.inputs)
     }
@@ -772,6 +798,8 @@ enum GraphSources {
     DynamicGroup(dynamic_group::Sources),
     LinkedPeriod(linked_period::Sources),
     Explicit(Vec<String>),
+    OrdinaryExplicit(Vec<String>),
+    OrdinaryLinked(Vec<String>),
     ExplicitAppearance(Vec<String>, GraphAppearance),
     CopiedGraphs(copied_pair::Sources),
     DirectItemAppend(String),
@@ -860,14 +888,16 @@ impl GraphSources {
             let ids = graph_item_ids(fields)?;
             return (fields.len() == 5 && ids.len() == 2).then_some(Self::Explicit(ids));
         }
-        let fields = graph_fields(document, readback)?;
+        let fields = widget_fields(document, readback, "svggraph")?;
         let first = uint(field_value(fields, "ds.0.dataset_type", 0)?)?;
         let second = field_value(fields, "ds.1.dataset_type", 0).and_then(uint);
         match (first, second) {
             (0, Some(1)) => Self::mixed(fields, 1, 0),
             (1, Some(0)) => Self::mixed(fields, 0, 1),
             (1, Some(1)) => Self::paired_patterns(fields),
-            (0, _) => graph_item_ids(fields).map(Self::Explicit),
+            (0, _) => graph_item_ids(fields)
+                .map(Self::Explicit)
+                .or_else(|| ordinary_explicit_item_ids(fields).map(Self::OrdinaryExplicit)),
             (1, None) => patterns::PatternSpec::from_fields(fields, 0).map(Self::Patterns),
             _ => None,
         }
@@ -903,7 +933,8 @@ impl GraphSources {
         match self {
             Self::DynamicGroup(_) => dynamic_group::CONTRACT,
             Self::LinkedPeriod(_) => linked_period::CONTRACT,
-            Self::Explicit(_) => CONTRACT,
+            Self::Explicit(_) | Self::OrdinaryExplicit(_) => CONTRACT,
+            Self::OrdinaryLinked(_) => ordinary_linked::CONTRACT,
             Self::ExplicitAppearance(_, appearance) => appearance.contract(),
             Self::CopiedGraphs(sources) => sources.composition.contract(),
             Self::DirectItemAppend(_) => DIRECT_ITEM_APPEND_CONTRACT,
@@ -944,7 +975,20 @@ impl GraphSources {
                 .await?
                 .map(|(items, masks)| GraphInputs::LinkedPeriod(items, masks)),
             Self::Explicit(ids) => client
-                .graph_create_inputs(ids, GraphCreateRole::Admin)
+                .graph_create_inputs_for_hosts(ids, GraphCreateRole::Admin, 1..=ids.len(), None)
+                .await?
+                .filter(|inputs| {
+                    inputs.discovered_origins.is_empty() || (2..=3).contains(&inputs.hosts.len())
+                })
+                .map(GraphInputs::Explicit),
+            Self::OrdinaryExplicit(ids) | Self::OrdinaryLinked(ids) => client
+                .graph_create_inputs_with_discovery_limit(
+                    ids,
+                    GraphCreateRole::Admin,
+                    1..=ids.len(),
+                    None,
+                    0,
+                )
                 .await?
                 .map(GraphInputs::Explicit),
             Self::ExplicitAppearance(ids, _) => client
@@ -1893,6 +1937,80 @@ fn graph_item_ids(fields: &[Value]) -> Option<Vec<String>> {
     .then_some(ids)
 }
 
+#[derive(Default)]
+struct OrdinaryDataset<'a> {
+    item_list: bool,
+    rows: BTreeMap<usize, OrdinaryRow<'a>>,
+}
+
+#[derive(Default)]
+struct OrdinaryRow<'a> {
+    item: Option<String>,
+    color: Option<&'a str>,
+}
+
+fn field_index(part: &str) -> Option<usize> {
+    let index = part.parse::<usize>().ok()?;
+    (part == index.to_string()).then_some(index)
+}
+
+/// Validate the indexed Item list fields in one pass before reading inventory.
+/// Bound allocation by the fields received, even when an index is enormous.
+pub(super) fn ordinary_explicit_item_ids(fields: &[Value]) -> Option<Vec<String>> {
+    let mut datasets = BTreeMap::<usize, OrdinaryDataset<'_>>::new();
+    for field in fields {
+        if !allowed_keys(field, &["name", "type", "value"], &[]) {
+            return None;
+        }
+        let mut path = field["name"].as_str()?.split('.');
+        if path.next()? != "ds" {
+            return None;
+        }
+        let dataset = datasets.entry(field_index(path.next()?)?).or_default();
+        let kind = uint(&field["type"])?;
+        let value = &field["value"];
+        match (path.next()?, path.next(), kind) {
+            ("dataset_type", None, 0) if uint(value) == Some(0) && !dataset.item_list => {
+                dataset.item_list = true;
+            }
+            ("itemids", Some(index), 4) => {
+                let id = text(Some(value)).filter(|id| is_zabbix_id(id))?;
+                let row = dataset.rows.entry(field_index(index)?).or_default();
+                if row.item.replace(id).is_some() {
+                    return None;
+                }
+            }
+            ("color", Some(index), 1) => {
+                let color = value.as_str().filter(|color| {
+                    color.len() == 6 && color.bytes().all(|byte| byte.is_ascii_hexdigit())
+                })?;
+                let row = dataset.rows.entry(field_index(index)?).or_default();
+                if row.color.replace(color).is_some() {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+        if path.next().is_some() {
+            return None;
+        }
+    }
+
+    let mut ids = Vec::new();
+    for (index, (dataset_index, dataset)) in datasets.into_iter().enumerate() {
+        if index != dataset_index || !dataset.item_list || dataset.rows.is_empty() {
+            return None;
+        }
+        for (index, (row_index, row)) in dataset.rows.into_iter().enumerate() {
+            if index != row_index || row.color.is_none() {
+                return None;
+            }
+            ids.push(row.item?);
+        }
+    }
+    (!ids.is_empty() && ids.iter().collect::<BTreeSet<_>>().len() == ids.len()).then_some(ids)
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum GraphAppearance {
     HostLabels,
@@ -1986,23 +2104,27 @@ async fn monitored_hosts_except(
     if hostids.windows(2).any(|window| window[0] == window[1]) {
         return Ok(None);
     }
-    let mut hosts = reader
-        .read_inventory_rows(
-            ReadMethod::HostGet,
-            json!({"hostids":hostids,"output":["hostid","status"]}),
-        )
-        .await?;
-    hosts.sort_by(|a, b| a["hostid"].as_str().cmp(&b["hostid"].as_str()));
-    if hosts.len() != hostids.len()
-        || hosts.iter().zip(hostids).any(|(host, id)| {
-            host["hostid"] != id
-                || !matches!(
-                    (uint(&host["status"]), replaced_host == Some(id)),
-                    (Some(0), _) | (Some(1), true)
-                )
-        })
-    {
-        return Ok(None);
+    let mut hosts = Vec::with_capacity(hostids.len());
+    for batch in hostids.chunks(LOOKUP_BATCH) {
+        let mut rows = reader
+            .read_inventory_rows(
+                ReadMethod::HostGet,
+                json!({"hostids":batch,"output":["hostid","status"]}),
+            )
+            .await?;
+        rows.sort_by(|a, b| a["hostid"].as_str().cmp(&b["hostid"].as_str()));
+        if rows.len() != batch.len()
+            || rows.iter().zip(batch).any(|(host, &id)| {
+                host["hostid"] != id
+                    || !matches!(
+                        (uint(&host["status"]), replaced_host == Some(id)),
+                        (Some(0), _) | (Some(1), true)
+                    )
+            })
+        {
+            return Ok(None);
+        }
+        hosts.extend(rows);
     }
     Ok(Some(hosts))
 }
@@ -2038,6 +2160,7 @@ pub(crate) async fn current_lld_origin(
 #[derive(Clone, Copy)]
 enum GraphVerification<'a> {
     Standard,
+    OrdinaryLinked,
     DynamicGroup(&'a [ConfirmedPatternDataset]),
     LinkedPeriod {
         masks: &'a [ConfirmedPatternDataset],
@@ -2061,6 +2184,23 @@ enum GraphVerification<'a> {
 }
 
 impl ReadWriteGateway {
+    pub async fn verify_eight_zero_ordinary_linked_create(
+        &self,
+        document: &Value,
+        connection_id: &str,
+        local_fingerprint: &str,
+        name: &str,
+    ) -> std::result::Result<VerifiedDashboardCreate, CreateRejection> {
+        self.verify_eight_zero_portable_graphs(
+            document,
+            connection_id,
+            local_fingerprint,
+            name,
+            GraphVerification::OrdinaryLinked,
+        )
+        .await
+    }
+
     pub async fn verify_eight_zero_linked_period_create(
         &self,
         document: &Value,
@@ -2160,21 +2300,25 @@ impl ReadWriteGateway {
         };
         let mut expected = itemids.to_vec();
         expected.sort();
-        let mut items = reader.read_inventory_rows(ReadMethod::ItemGet, json!({
-            "itemids":itemids,"output":["itemid","hostid","key_","value_type","units","status","flags"],
-            "selectDiscoveryData":["parent_itemid","key_","status"],
-        })).await?;
-        items.sort_by(|a, b| a["itemid"].as_str().cmp(&b["itemid"].as_str()));
-        if items.len() != itemids.len()
-            || items.iter().zip(&expected).any(|(item, id)| {
-                item["itemid"] != id.as_str()
-                    || item["key_"].as_str().is_none_or(str::is_empty)
-                    || !matches!(uint(&item["value_type"]), Some(0 | 3))
-                    || uint(&item["status"]) != Some(0)
-                    || !matches!(uint(&item["flags"]), Some(0 | 4))
-            })
-        {
-            return Ok(None);
+        let mut items = Vec::with_capacity(expected.len());
+        for batch in expected.chunks(LOOKUP_BATCH) {
+            let mut rows = reader.read_inventory_rows(ReadMethod::ItemGet, json!({
+                "itemids":batch,"output":["itemid","hostid","key_","value_type","units","status","flags"],
+                "selectDiscoveryData":["parent_itemid","key_","status"],
+            })).await?;
+            rows.sort_by(|a, b| a["itemid"].as_str().cmp(&b["itemid"].as_str()));
+            if rows.len() != batch.len()
+                || rows.iter().zip(batch).any(|(item, id)| {
+                    item["itemid"] != id.as_str()
+                        || item["key_"].as_str().is_none_or(str::is_empty)
+                        || !matches!(uint(&item["value_type"]), Some(0 | 3))
+                        || uint(&item["status"]) != Some(0)
+                        || !matches!(uint(&item["flags"]), Some(0 | 4))
+                })
+            {
+                return Ok(None);
+            }
+            items.extend(rows);
         }
         let mut discovered_origins = Vec::new();
         for item in items.iter().filter(|item| uint(&item["flags"]) == Some(4)) {
@@ -2649,6 +2793,7 @@ impl ReadWriteGateway {
                 "contract",
                 match scope {
                     GraphVerification::Standard => CONTRACT,
+                    GraphVerification::OrdinaryLinked => ordinary_linked::CONTRACT,
                     GraphVerification::DynamicGroup(_) => dynamic_group::CONTRACT,
                     GraphVerification::LinkedPeriod { .. } => linked_period::CONTRACT,
                     GraphVerification::Appearance(appearance) => appearance.contract(),
@@ -2717,6 +2862,10 @@ impl ReadWriteGateway {
                 linked_period::Sources::from_document(document, &widgets, false)
                     .filter(|sources| for_update || !sources.is_growth_proposal())
                     .and_then(|sources| sources.with_lld_rows(lld_rows))
+                    .ok_or_else(|| shape("widget"))?,
+            )),
+            GraphVerification::OrdinaryLinked => Some(GraphSources::OrdinaryLinked(
+                ordinary_linked::item_ids(document, &widgets, false)
                     .ok_or_else(|| shape("widget"))?,
             )),
             GraphVerification::Appearance(expected) => {
@@ -2857,6 +3006,7 @@ impl ReadWriteGateway {
         let fingerprint = match scope {
             GraphVerification::DynamicGroup(_) => dynamic_group::fingerprint(&params),
             GraphVerification::LinkedPeriod { .. } => linked_period::fingerprint(&params),
+            GraphVerification::OrdinaryLinked => ordinary_linked::fingerprint(&params),
             GraphVerification::Appearance(appearance) => appearance.fingerprint(&params),
             GraphVerification::CopiedGraphs(composition) => composition.fingerprint(&params),
             GraphVerification::RepeatedItem => repeated_item::fingerprint(&params),
@@ -2871,6 +3021,11 @@ impl ReadWriteGateway {
             .as_array()
             .ok_or_else(|| shape("dashboard"))?
             .len();
+        let links = if matches!(scope, GraphVerification::OrdinaryLinked) {
+            ordinary_linked::validate_links(&params).ok_or_else(unverified)?
+        } else {
+            ordinary_linked::LinkCounts::default()
+        };
         Ok(VerifiedDashboardCreate {
             portable: true,
             access: None,
@@ -2895,8 +3050,8 @@ impl ReadWriteGateway {
                 unknown_widgets: Vec::new(),
                 page_count,
                 widget_count,
-                reference_definitions: 0,
-                reference_consumers: 0,
+                reference_definitions: links.definitions,
+                reference_consumers: links.edges,
                 links_outside_page: Vec::new(),
             },
         })
@@ -3441,6 +3596,69 @@ mod tests {
         let mut mixed = fields.clone();
         mixed[3]["value"] = json!("1");
         assert!(graph_item_ids(&mixed).is_none());
+    }
+
+    #[test]
+    fn ordinary_item_lists_accept_one_row_and_contiguous_datasets_of_any_size() {
+        let fields_for = |sizes: &[usize]| {
+            let mut fields = Vec::new();
+            let mut item = 11;
+            for (dataset, rows) in sizes.iter().copied().enumerate() {
+                fields.push(
+                    json!({"type":"0","name":format!("ds.{dataset}.dataset_type"),"value":"0"}),
+                );
+                for row in 0..rows {
+                    fields.push(
+                        json!({"type":"4","name":format!("ds.{dataset}.itemids.{row}"),
+                        "value":item.to_string()}),
+                    );
+                    fields.push(json!({"type":"1","name":format!("ds.{dataset}.color.{row}"),"value":"00B85C"}));
+                    item += 1;
+                }
+            }
+            fields.reverse();
+            fields
+        };
+        for sizes in [
+            &[1][..],
+            &[8][..],
+            &[2, 1, 21][..],
+            &[49, 1][..],
+            &[50][..],
+            &[51][..],
+            &[49, 2][..],
+        ] {
+            let fields = fields_for(sizes);
+            assert_eq!(
+                ordinary_explicit_item_ids(&fields),
+                Some(
+                    (11..11 + sizes.iter().sum::<usize>())
+                        .map(|id| id.to_string())
+                        .collect()
+                )
+            );
+        }
+        assert!(ordinary_explicit_item_ids(&[]).is_none());
+        assert!(ordinary_explicit_item_ids(&fields_for(&[0])).is_none());
+        let fields = fields_for(&[6, 8, 3]);
+        for (name, value) in [
+            ("ds.2.color.2", json!("oops")),
+            ("ds.2.itemids.2", json!("11")),
+            ("ds.1.dataset_type", json!("1")),
+        ] {
+            let mut malformed = fields.clone();
+            malformed
+                .iter_mut()
+                .find(|field| field["name"] == name)
+                .unwrap_or_else(|| panic!("fixture field"))["value"] = value;
+            assert!(ordinary_explicit_item_ids(&malformed).is_none());
+        }
+        let mut sparse = fields.clone();
+        sparse[0]["name"] = json!("ds.2.color.400000000");
+        assert!(ordinary_explicit_item_ids(&sparse).is_none());
+        let mut duplicate = fields;
+        duplicate.push(duplicate[0].clone());
+        assert!(ordinary_explicit_item_ids(&duplicate).is_none());
     }
 
     #[test]

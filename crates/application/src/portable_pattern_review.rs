@@ -354,7 +354,7 @@ impl WorkcopyService {
                 && crate::portable_lld_review::linked_period_fields(&bundle).is_some_and(
                     |(page, widget, fields)| {
                         (page, widget) == (request.page_index, request.widget_index)
-                            && fields.len() == 12
+                            && matches!(fields.len(), 12 | 13)
                     },
                 ))
             .then(|| {
@@ -485,8 +485,7 @@ impl ClonePatternLookup for PortablePatternLookup<'_> {
             });
         }
         let visible = self.reader.portable_svggraph_host_matches(pattern).await?;
-        if pattern == "*"
-            && visible.truncated
+        if visible.truncated
             && self
                 .reader
                 .portable_pattern_inventory_role()
@@ -510,9 +509,23 @@ impl ClonePatternLookup for PortablePatternLookup<'_> {
                 .clone_svggraph_item_matches(hostids, pattern, filter)
                 .await;
         }
-        self.reader
+        let visible = self
+            .reader
             .portable_svggraph_item_matches(hostids, pattern, filter)
-            .await
+            .await?;
+        if visible.truncated
+            && self
+                .reader
+                .portable_pattern_inventory_role()
+                .await?
+                .is_some()
+        {
+            return self
+                .reader
+                .clone_svggraph_item_matches(hostids, pattern, filter)
+                .await;
+        }
+        Ok(visible)
     }
 }
 

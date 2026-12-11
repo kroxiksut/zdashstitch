@@ -10,6 +10,8 @@ use zdashstitch_zabbix::{
 
 #[path = "lab_p5_04_mixed.rs"]
 mod mixed;
+#[path = "ordinary_graph.rs"]
+mod ordinary_graph;
 
 struct Observer {
     client: reqwest::Client,
@@ -573,16 +575,22 @@ async fn bind_sources_for(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires an authorized Zabbix 8.0.0 laboratory and a dedicated account"]
 async fn lab_p5_04_portable_create_http_link_and_recovery() {
-    verify_portable_create_http(None).await;
+    verify_portable_create_http(None, false).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires an authorized Zabbix 8.0.0 laboratory and dedicated ordinary items"]
 async fn lab_p5_04_portable_page_period_create_and_append() {
-    verify_portable_create_http(Some(60)).await;
+    verify_portable_create_http(Some(60), false).await;
 }
 
-async fn verify_portable_create_http(page_period: Option<u32>) {
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires dedicated Zabbix 8.0.0 account and ordinary items on at least four test hosts"]
+async fn lab_p5_04_ordinary_graph_large_create_and_update() {
+    verify_portable_create_http(None, true).await;
+}
+
+async fn verify_portable_create_http(page_period: Option<u32>, ordinary_rows: bool) {
     assert_eq!(env("ZDS_P504_ACK"), "private-lab-create");
     let upstream = reqwest::Url::parse(&env("ZDS_P504_URL")).unwrap_or_else(|_| panic!("lab URL"));
     assert_eq!(upstream.host_str(), Some("127.0.0.1"));
@@ -629,8 +637,13 @@ async fn verify_portable_create_http(page_period: Option<u32>) {
     let masks: Option<Value> = std::env::var("ZDS_P504_MASKS")
         .ok()
         .map(|raw| serde_json::from_str(&raw).unwrap_or_else(|_| panic!("lab mask fixture")));
-    assert_eq!(ids.len(), 2);
-    assert!((2..=3).contains(&replacements.len()));
+    if ordinary_rows {
+        assert!(ids.len() > 6 && !replacements.is_empty() && replacements != ids);
+        assert!(masks.is_none() && sharing.is_none());
+    } else {
+        assert_eq!(ids.len(), 2);
+        assert!((2..=3).contains(&replacements.len()));
+    }
     let selected_count = std::env::var("ZDS_P504_SELECTED_COUNT")
         .ok()
         .and_then(|value| value.parse::<usize>().ok())
@@ -742,6 +755,32 @@ async fn verify_portable_create_http(page_period: Option<u32>) {
         .items_by_ids(&all)
         .await
         .unwrap_or_else(|_| panic!("lab items"));
+    let mut slot_by_host = std::collections::BTreeMap::new();
+    if ordinary_rows {
+        let initial_hosts: std::collections::BTreeSet<_> = items
+            .iter()
+            .filter(|item| ids.contains(&item.itemid))
+            .map(|item| item.hostid.as_str())
+            .collect();
+        assert!((4..ids.len()).contains(&initial_hosts.len()));
+        for item in &items {
+            assert!(item.discovery.is_none());
+            let next = slot_by_host.len();
+            slot_by_host.entry(item.hostid.as_str()).or_insert(next);
+        }
+    }
+    let slot_for = |id: &str, fallback| {
+        let slot = if ordinary_rows {
+            let item = items
+                .iter()
+                .find(|item| item.itemid == id)
+                .unwrap_or_else(|| panic!("fixture slot source"));
+            slot_by_host[item.hostid.as_str()]
+        } else {
+            fallback
+        };
+        format!("slot-{slot}")
+    };
     let mut refs = Vec::new();
     let mut series = Vec::new();
     let mut catalogs = serde_json::Map::new();
@@ -759,7 +798,7 @@ async fn verify_portable_create_http(page_period: Option<u32>) {
             .find(|item| &item.itemid == id)
             .unwrap_or_else(|| panic!("fixture item"));
         let catalog = catalog_for(id);
-        let slot = format!("slot-{index}");
+        let slot = slot_for(id, index);
         let value_type = match item.value_type {
             0 => "numeric_float",
             3 => "numeric_unsigned",
@@ -789,7 +828,7 @@ async fn verify_portable_create_http(page_period: Option<u32>) {
             metric["origin"] = json!("template_item");
         }
         refs.push(json!({"id":catalog,"file":format!("metrics/{catalog}.yaml")}));
-        if index < 2 {
+        if index < ids.len() {
             series.push(json!({"metric":{"catalog":catalog,"metric":"probe"},
                 "hosts":{"role":"targets","selection":"slot","slot_id":slot}}));
         }
@@ -847,7 +886,16 @@ async fn verify_portable_create_http(page_period: Option<u32>) {
     let slots_count = masks
         .as_ref()
         .and_then(|masks| masks["hostids"].as_array())
-        .map_or(replacements.len(), Vec::len);
+        .map_or_else(
+            || {
+                if ordinary_rows {
+                    slot_by_host.len()
+                } else {
+                    replacements.len()
+                }
+            },
+            Vec::len,
+        );
     let slots: Vec<_> = (0..slots_count)
         .map(|index| format!("slot-{index}"))
         .collect();
@@ -1029,7 +1077,7 @@ async fn verify_portable_create_http(page_period: Option<u32>) {
             .map(|(index, id)| {
                 let mut series = json!({
                     "catalog_id":catalog_for(id),"metric_id":"probe",
-                    "hosts":{"role":"targets","selection":"slot","slot_id":format!("slot-{index}")},
+                    "hosts":{"role":"targets","selection":"slot","slot_id":slot_for(id, index)},
                 });
                 if geometry && index == 0 {
                     series["color"] = json!("#654321");
@@ -1163,6 +1211,28 @@ async fn verify_portable_create_http(page_period: Option<u32>) {
         links_after["deployments"][0]["dashboard"]["pages"],
         source["dashboard"]["pages"]
     );
+    if ordinary_rows {
+        let guard = service.lock().await;
+        let reader = guard.reader().unwrap_or_else(|| panic!("audit reader"));
+        let snapshot = reader
+            .dashboard_snapshot(connection, source_dashboardid)
+            .await
+            .unwrap_or_else(|_| panic!("audit read"))
+            .unwrap_or_else(|| panic!("audit panel missing"));
+        let document = snapshot.raw_api_document();
+        let widget = &document["pages"][0]["widgets"][0];
+        assert!(scoped_graph(widget, &replacements, None));
+        assert_eq!(document["userid"], reader.identity().account_userid());
+        assert_eq!(document["private"], "1");
+        assert_eq!(document["users"], json!([]));
+        assert_eq!(document["userGroups"], json!([]));
+        assert_eq!(observer.updates.load(Ordering::SeqCst), 1);
+        drop(guard);
+        app.call("POST", &format!("{prefix}/disconnect"), Some(json!({})))
+            .await;
+        proxy_task.abort();
+        return;
+    }
     let mut page_bundle = renamed.bundle.clone();
     let ProjectRoot::Dashboard(updated_root) = &page_bundle.project.root else {
         panic!("updated fixture dashboard");

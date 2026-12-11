@@ -21,7 +21,7 @@ use zip::{CompressionMethod, DateTime, ZipArchive, ZipWriter, write::SimpleFileO
 
 use super::{
     CatalogReference, FormatError, LegacyRootSelection, MetricCatalog, PortableProject,
-    TypedProject, Validate, migrate_legacy_project,
+    TypedProject, TypedProjectFormat, Validate, migrate_legacy_project,
     strict::{self, DocumentSyntax},
     to_yaml_string, validate_project, validate_typed_project,
 };
@@ -158,7 +158,7 @@ impl ProjectDocument for TypedProject {
     fn prevalidate(value: &Value) -> super::Result<()> {
         if !matches!(
             mapping_string(value, "format"),
-            Some("zdashstitch.project/v3" | "zdashstitch.project/v4")
+            Some("zdashstitch.project/v3" | "zdashstitch.project/v4" | "zdashstitch.project/v5")
         ) {
             validate_project_format(value, Self::FORMAT)?;
         }
@@ -280,10 +280,7 @@ fn read_archive_entries(raw: &[u8]) -> Result<BTreeMap<String, Vec<u8>>> {
     }
     let mut archive = ZipArchive::new(Cursor::new(raw))?;
     if archive.len() > MAX_ARCHIVE_ENTRIES {
-        return Err(PortableIoError::policy(
-            "archive_entries",
-            "too many archive entries",
-        ));
+        validate_expanded_archive_manifest(&mut archive)?;
     }
     let mut names = HashSet::new();
     let mut entries = BTreeMap::new();
@@ -369,6 +366,67 @@ fn read_archive_entries(raw: &[u8]) -> Result<BTreeMap<String, Vec<u8>>> {
         entries.insert(name, content);
     }
     Ok(entries)
+}
+
+/// A v5 package may carry more catalogs, but never arbitrary extra files.
+/// Check bounded metadata and the validated manifest before expanding entries.
+fn validate_expanded_archive_manifest(archive: &mut ZipArchive<Cursor<&[u8]>>) -> Result<()> {
+    let reject = || PortableIoError::policy("archive_entries", "invalid expanded archive manifest");
+    let mut names = HashSet::new();
+    let mut project_index = None;
+    let mut total = 0usize;
+    for index in 0..archive.len() {
+        let entry = archive.by_index(index)?;
+        let name = std::str::from_utf8(entry.name_raw()).map_err(|_| reject())?;
+        if !names.insert(name.to_owned())
+            || (name != "project.yaml" && !is_catalog_path(name))
+            || entry.encrypted()
+            || !entry.is_file()
+            || entry.is_symlink()
+            || !matches!(
+                entry.compression(),
+                CompressionMethod::Stored | CompressionMethod::Deflated
+            )
+        {
+            return Err(reject());
+        }
+        let size = usize::try_from(entry.size()).map_err(|_| reject())?;
+        total = total.checked_add(size).ok_or_else(reject)?;
+        if size > MAX_FILE_BYTES
+            || total > MAX_TOTAL_BYTES
+            || (entry.size() > 0
+                && (entry.compressed_size() == 0
+                    || entry.size() / entry.compressed_size().max(1) > MAX_COMPRESSION_RATIO))
+        {
+            return Err(reject());
+        }
+        if name == "project.yaml" {
+            project_index = Some(index);
+        }
+    }
+    let mut entry = archive.by_index(project_index.ok_or_else(reject)?)?;
+    let mut raw = Vec::new();
+    Read::by_ref(&mut entry)
+        .take(MAX_FILE_BYTES as u64 + 1)
+        .read_to_end(&mut raw)
+        .map_err(|error| PortableIoError::io("read expanded archive manifest", error))?;
+    if u64::try_from(raw.len()).ok() != Some(entry.size()) {
+        return Err(reject());
+    }
+    drop(entry);
+    let project: TypedProject = parse_project_yaml(&raw)?;
+    project.validate()?;
+    if project.format != TypedProjectFormat::V5 {
+        return Err(reject());
+    }
+    let expected: HashSet<_> = std::iter::once("project.yaml")
+        .chain(project.catalogs.iter().map(|catalog| catalog.file.as_str()))
+        .collect();
+    if expected.len() != archive.len() || names.iter().any(|name| !expected.contains(name.as_str()))
+    {
+        return Err(reject());
+    }
+    Ok(())
 }
 
 /// Hash bounded, regular archive entries without extracting them to disk.

@@ -128,22 +128,22 @@ async fn forward(
             assert_eq!(wire.creates.fetch_add(1, SeqCst), 0);
         }
         "dashboard.update" => {
-            assert!(
-                wire.copied_pair_pages.is_none(),
-                "copied pair is create-only"
-            );
             assert_eq!(Some(string(&params["dashboardid"])), source.as_deref());
             assert_eq!(params.as_object().map(serde_json::Map::len), Some(2));
             let expected = wire
                 .update_pages
                 .lock()
                 .unwrap_or_else(|_| panic!("expected update lock"));
-            comparable(
-                &params["pages"],
-                expected
-                    .as_ref()
-                    .unwrap_or_else(|| panic!("approved update pages")),
-            );
+            let expected = expected
+                .as_ref()
+                .unwrap_or_else(|| panic!("approved update pages"));
+            if wire.copied_pair_pages.is_some() {
+                let canonical =
+                    |pages: &Value| zdashstitch_zabbix::canonical_document(&json!({"pages":pages}));
+                comparable(&canonical(&params["pages"]), &canonical(expected));
+            } else {
+                comparable(&params["pages"], expected);
+            }
             assert_eq!(wire.updates.fetch_add(1, SeqCst), 0);
         }
         _ => assert!(zdashstitch_zabbix::read_only_allowlist().contains(&method)),

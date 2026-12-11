@@ -5,10 +5,13 @@ use std::collections::BTreeSet;
 use serde_json::{Value, json};
 
 use super::{field_value, uint};
-use crate::{HostDetails, ReadMethod, ReadOnlyGateway, SvgGraphItemMatch, SvgGraphItemTagFilter};
+use crate::{
+    AdapterProfile, HostDetails, ReadMethod, ReadOnlyGateway, SvgGraphItemMatch,
+    SvgGraphItemTagFilter,
+};
 
 // Zabbix 8.0.0, ui/include/defines.inc.php and CSvgGraphHelper::getMetricsPattern.
-const RENDERER_LIMIT: usize = 50;
+const RENDERER_LIMIT: usize = AdapterProfile::V8_0.graph_pattern_displayed_items_limit();
 
 #[derive(Eq, PartialEq)]
 pub(crate) struct PatternSpec {
@@ -65,6 +68,16 @@ impl PatternSpec {
 
     pub(super) fn keeps_problem_selector(&self, proposed: &Self) -> bool {
         self.problem_selector == proposed.problem_selector
+    }
+
+    pub(super) fn appended_exact_host<'a>(&self, proposed: &'a Self) -> Option<&'a str> {
+        (self.has_exact_hosts(2)
+            && proposed.has_exact_hosts(3)
+            && proposed.hosts.starts_with(&self.hosts)
+            && self.item == proposed.item
+            && self.tags == proposed.tags
+            && self.keeps_problem_selector(proposed))
+        .then(|| proposed.hosts[2].as_str())
     }
 
     pub(crate) fn from_fields(fields: &[Value], dataset_index: u32) -> Option<Self> {
@@ -303,9 +316,13 @@ impl PatternInputs {
         explicit.discovered_origins.is_empty() && self.accepts_selected_items(explicit)
     }
 
-    pub(super) fn accepts_linked_period_provider(&self, explicit: &super::Inputs) -> bool {
+    pub(super) fn accepts_linked_period_provider(
+        &self,
+        explicit: &super::Inputs,
+        host_count: usize,
+    ) -> bool {
         self.roleid == explicit.roleid
-            && self.host_mask_hits.len() == 2
+            && self.host_mask_hits.len() == host_count
             && self.host_mask_hits.iter().all(|hit| {
                 explicit
                     .hosts
@@ -313,6 +330,28 @@ impl PatternInputs {
                     .any(|host| host["hostid"] == hit.hostid.as_str())
             })
             && self.has_disjoint_rendered_items(explicit)
+    }
+
+    pub(super) fn confirms_linked_period_host_append(
+        &self,
+        proposed: &Self,
+        name: &str,
+        hostid: &str,
+    ) -> bool {
+        let [first, second, added] = proposed.host_mask_hits.as_slice() else {
+            return false;
+        };
+        self.host_mask_hits.iter().eq([first, second])
+            && added.name == name
+            && added.hostid == hostid
+            && self.roleid == proposed.roleid
+            && self.visible_hosts == proposed.visible_hosts
+            && self.visible_items == proposed.visible_items
+            && self.problem_host == proposed.problem_host
+            && self.renderer_items.iter().eq(proposed
+                .renderer_items
+                .iter()
+                .filter(|item| item["hostid"] != hostid))
     }
 
     fn accepts_selected_items(&self, explicit: &super::Inputs) -> bool {
@@ -385,9 +424,7 @@ impl PatternInputs {
     }
 
     pub(in crate::create) fn accepts_clone_companion(&self, other: &Self) -> bool {
-        self.visible_items.len() + other.visible_items.len()
-            <= crate::lookups::MAX_SVGGRAPH_PATTERN_MATCHES
-            && self.accepts_companion(other)
+        self.accepts_companion(other)
     }
 }
 
@@ -761,7 +798,7 @@ mod tests {
         second.visible_items.extend((251..=500).map(hit));
         assert!(first.accepts_clone_companion(&second));
         second.visible_items.push(hit(501));
-        assert!(!first.accepts_clone_companion(&second));
+        assert!(first.accepts_clone_companion(&second));
         assert!(first.accepts_companion(&second));
     }
 

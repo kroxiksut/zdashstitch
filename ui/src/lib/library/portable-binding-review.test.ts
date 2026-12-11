@@ -74,6 +74,38 @@ describe('saved dashboard binding review', () => {
     expect(bindingRequest(row, 4, ['second', 'first'], { ...selected, [bindingTargetKey('rendered', 'second')]: '300' })).toBeNull();
   });
 
+  it('uses separate addresses and complete target sets for both added graph sources', () => {
+    const grown = structuredClone(draft);
+    grown.revision++;
+    const project = grown.bundle.project;
+    project.roles.third = { cardinality: 'one', slots: ['source-third'] };
+    project.roles.rendered.slots?.push('third');
+    project.root.pages[0].widgets = [
+      { ...provider, fields: [...provider.fields, { name: 'ds.0.itemids.2', value: { kind: 'lld_instance' } }] },
+      { ...consumer, fields: [...consumer.fields, { name: 'ds.0.hosts.2',
+        value: { kind: 'dynamic_pattern', role: 'rendered', value: 'App Three' } }] }
+    ];
+    const addedSource = { ...entries[1], field_index: 3, field_name: 'ds.0.itemids.2', role: 'third', slot: 'source-third' };
+    const [page] = dashboardBindingGroups(grown, [...entries, addedSource]);
+    const [providerGroup, consumerGroup] = page.widgets;
+    const lld = providerGroup.rows[3];
+    const mask = consumerGroup.rows[4];
+    expect(lld).toMatchObject({ kind: 'lld', key: '0:0:3' });
+    expect(mask).toMatchObject({ kind: 'mask', key: '0:1:4', field: 'ds.0.hosts.2', mask: 'App Three' });
+    const slots = ['second', 'first', 'third'];
+    expect(bindingRequest(mask, grown.revision, slots, selected)).toBeNull();
+    const targets = { ...selected, [bindingTargetKey('third', 'source-third')]: '500',
+      [bindingTargetKey('rendered', 'third')]: '500' };
+    expect(bindingRequest(lld, grown.revision, ['source-third'], targets)).toMatchObject({
+      kind: 'source', request: { widget_index: 0, field_index: 3, hostid: '500' }
+    });
+    expect(bindingRequest(mask, grown.revision, slots, targets)).toMatchObject({
+      kind: 'mask', request: { widget_index: 1, field_index: 4, targets: [
+        { host: { hostid: '200' } }, { host: { hostid: '300' } }, { host: { hostid: '500' } }
+      ] }
+    });
+  });
+
   it('keeps an incomplete edit pending and compares a reopened proof with the selected target', async () => {
     const mask = rows[3];
     const partial = { [bindingTargetKey('rendered', 'first')]: '300' };

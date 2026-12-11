@@ -31,7 +31,7 @@
   import { PageClipboard, type ClipboardCode, type ClipboardContent, type ClipboardContext, type ClipboardIssue } from './editor-clipboard';
   import { emptyResolution, initialResolution, inspectResolvedPaste, applyResolvedPaste } from './editor-paste-resolution';
   import PasteResolutionForm from './PasteResolutionForm.svelte';
-  import { acceptsMetricType, compositionFindings, freeGraphPlaces, graphRowCount, graphRowForFreeSlot, MAX_GRAPH_SERIES, moveGraphSource, sameMetric } from './editor-composition';
+  import { acceptsMetricType, compositionFindings, freeGraphPlaces, graphRowCount, graphRowForFreeSlot, moveGraphSource, sameMetric } from './editor-composition';
   import { Dialog, resolveText, type LocalizedText } from '../components';
   import type { LayoutChange } from './editor-geometry';
 
@@ -85,6 +85,7 @@
   const staticAppearances = $derived((opened ?? initialPage)?.static_appearances);
   let patternError = $state<string | null>(null);
   let graphRowsError = $state<string | null>(null);
+  let graphLinkError = $state(false);
   let librarySaved = $state(false);
   let librarySaveFailed = $state(false);
   let librarySaving = $state(false);
@@ -201,6 +202,11 @@
       removalDependency = code === 'offline_page_widget_removal_dependency';
       graphRowsError = failure instanceof ApiFailure && code === 'offline_copied_graph_rows_blocked'
         ? failure.response?.params?.reason ?? 'unknown' : null;
+      graphLinkError = graphRowsError === 'links' && widgets.some((widget) => {
+        if (widget.kind !== 'preserved') return false;
+        const graph = opened?.copied_graph_rows?.[widget.widget_id];
+        return graph?.state === 'linked_item' && widget.graph_item_source_widget_id !== graph.source_widget_id;
+      });
       pageError = conflict || removalDependency || dashboardSourcesConflict || graphRowsError !== null || code === 'offline_page_edit_lost'
         ? null : code === 'offline_page_invalid' ? 'offline_builder.save_invalid' : 'offline_builder.error';
       retrySeconds = retry;
@@ -286,6 +292,25 @@
     graphRowsError = null;
     commitChange('editor.op.edit_field');
   }
+  function changeGraphItemSource(id: string, sourceId: string): void {
+    const graph = opened?.copied_graph_rows?.[id];
+    if (!canEdit || busy || conflict || graph?.state !== 'linked_item'
+      || !graph.sources.some((source) => source.widget_id === sourceId)
+      || !widgets.some((widget) => widget.widget_id === sourceId)) return;
+    widgets = widgets.map((widget) => widget.kind === 'preserved' && widget.widget_id === id
+      ? { ...widget, graph_item_source_widget_id: sourceId } : widget);
+    graphRowsError = null;
+    graphLinkError = false;
+    commitChange('editor.op.edit_field');
+  }
+  function linkedGraphSourceLabel(sources: Array<{ widget_id: string; title: string }>, id: string): string {
+    const index = sources.findIndex((source) => source.widget_id === id);
+    if (index < 0) return widgetTypeName(i18n, 'svggraph');
+    const title = displayName(sources[index].title, widgetTypeName(i18n, 'svggraph'));
+    const duplicate = sources.some((source, other) => other !== index
+      && displayName(source.title, widgetTypeName(i18n, 'svggraph')) === title);
+    return duplicate ? i18n.t('copied_graph.linked_item_source_option', { title, number: index + 1 }) : title;
+  }
   function geometry(index: number, layout: PageLayout, action: 'move' | 'resize'): void {
     if (!canEdit) return;
     widgets = widgets.map((widget, at) => at === index ? { ...widget, layout } : widget);
@@ -297,7 +322,7 @@
     const catalog = chosen.find((item) => item.catalog_id === choice.catalog_id);
     return catalog ? metrics[keyOf(catalog)]?.find((metric) => metric.id === choice.metric_id) : undefined;
   };
-  const graphReady = $derived(selected.length > 0 && selected.length <= MAX_GRAPH_SERIES && selected.every((item) => {
+  const graphReady = $derived(selected.length > 0 && selected.every((item) => {
     const metric = metricFor(item);
     return metric !== undefined && acceptsMetricType('graph', metric.value_type) && validSource(item.hosts, roles);
   }));
@@ -316,6 +341,7 @@
   function hydrate(page: OfflinePage): void {
     patternError = null;
     graphRowsError = null;
+    graphLinkError = false;
     removalDependency = false;
     dashboardSourcesConflict = false;
     const content = pageRequestFromSaved(page);
@@ -457,7 +483,7 @@
 
   function toggleMetric(choice: PageMetricChoice, checked: boolean): void {
     const role = Object.keys(roles)[0];
-    if (!role || (checked && selected.length >= MAX_GRAPH_SERIES)) return;
+    if (!role) return;
     selected = checked
       ? [...selected, { ...choice, hosts: { role, selection: roles[role].cardinality === 'one' ? 'one' : 'all' } }]
       : selected.filter((item) => !sameMetric(item, choice));
@@ -637,6 +663,7 @@
           .map((widget) => widget.id))
         : await createGuard.run(() => client.createPage({ ...content, evaluation_profile: evaluationProfile }));
       opened = page; baseline = canonicalEditorState(content); retrySeconds = null;
+      graphRowsError = null; graphLinkError = false;
       if (!before) { memoryHistory = new EditorHistory($state.snapshot(content)); syncHistory(); await editingSession.open(page.local_id); }
       onchanged?.(page);
     } catch (failure) {
@@ -834,16 +861,34 @@
           {#key inspectedWidget.widget_id}
             <CopiedGraphRows {i18n} {roles} catalogs={metricsByCatalog}
               catalogNames={Object.fromEntries(chosen.map((catalog) => [catalog.catalog_id, catalog.name]))}
-              datasets={inspectedWidget.graph_rows} sourceHosts={graph.source_hosts} publishShape={graph.basic_publish_shape} disabled={busy || conflict || !canEdit}
+              datasets={inspectedWidget.graph_rows} sourceHosts={graph.source_hosts} publishShape={graph.basic_publish_shape} maxTotalRows={graph.max_total_rows} disabled={busy || conflict || !canEdit}
               onchange={(datasets) => changeCopiedGraphRows(inspectedWidget.widget_id, datasets)} />
           {/key}
+        {:else if graph?.state === 'linked_item'}
+          {@const activeSource = inspectedWidget.graph_item_source_widget_id ?? graph.source_widget_id}
+          <label for="copied-graph-item-source">{i18n.t('copied_graph.linked_item_source')}</label>
+          <select id="copied-graph-item-source" value={activeSource} disabled={busy || conflict || !canEdit}
+            onchange={(event) => changeGraphItemSource(inspectedWidget.widget_id, event.currentTarget.value)}>
+            {#each graph.sources as source (source.widget_id)}
+              <option value={source.widget_id} disabled={!widgets.some((widget) => widget.widget_id === source.widget_id)}>
+                {linkedGraphSourceLabel(graph.sources, source.widget_id)}
+              </option>
+            {/each}
+          </select>
+          {#if activeSource !== graph.source_widget_id}
+            <p role="status">{i18n.t('copied_graph.linked_item_source_preview', {
+              before: linkedGraphSourceLabel(graph.sources, graph.source_widget_id),
+              after: linkedGraphSourceLabel(graph.sources, activeSource)
+            })}</p>
+          {/if}
         {:else if graph?.state === 'blocked'}
           <p>{i18n.t('copied_graph.blocked', { reason: graph.reason })}</p>
         {/if}
       {/if}
     </section>
   {/if}
-  {#if graphRowsError}<p role="alert">{i18n.t('copied_graph.blocked', { reason: graphRowsError })}</p>{/if}
+  {#if graphLinkError}<p role="alert">{i18n.t('copied_graph.linked_item_source_invalid')}</p>
+  {:else if graphRowsError}<p role="alert">{i18n.t('copied_graph.blocked', { reason: graphRowsError })}</p>{/if}
   <fieldset class="editor-fields" disabled={!canEdit}>
   <fieldset class="role-fields" disabled={busy}>
     <legend>{i18n.t('offline_builder.roles')}</legend>
@@ -911,7 +956,7 @@
         {/if}
         {#each visibleMetrics as metric (metric.id)}
           {@const picked = selected.some((item) => item.catalog_id === catalog.catalog_id && item.metric_id === metric.id)}
-          <label class="builder-choice"><input type="checkbox" disabled={busy || Object.keys(roles).length === 0 || (!picked && selected.length >= MAX_GRAPH_SERIES)}
+          <label class="builder-choice"><input type="checkbox" disabled={busy || Object.keys(roles).length === 0}
             checked={picked}
             onchange={(event) => toggleMetric({ catalog_id: catalog.catalog_id, metric_id: metric.id }, event.currentTarget.checked)} />
             <bdi>{metric.name}</bdi>{#if duplicateNames[keyOf(catalog)]?.has(metric.name)} <small><bdi>{metric.id}</bdi></small>{/if}
@@ -920,7 +965,6 @@
       {/each}
     </fieldset>
     {#if Object.keys(roles).length === 0}<p>{i18n.t('offline_builder.graph_choose_role_first')}</p>{/if}
-    {#if selected.length >= MAX_GRAPH_SERIES}<p>{i18n.t('offline_builder.graph_series_limit', { count: MAX_GRAPH_SERIES })}</p>{/if}
     {#if selected.length > 1}<p class="muted">{i18n.t('offline_builder.source_order_help')}</p>{/if}
     {#each selected as metric, index (`${index}/${metric.catalog_id}/${metric.metric_id}`)}
       {@const valueType = metricFor(metric)?.value_type}
@@ -964,7 +1008,7 @@
             <option value="">{i18n.t('offline_builder.choose_slot')}</option>
             {#each freePlaces as place (place)}<option value={place}>{place}</option>{/each}
           </select>
-        {:else if valueType && acceptsMetricType('graph', valueType) && roles[metric.hosts.role]?.cardinality === 'many' && metric.hosts.selection === 'slot' && validSource(metric.hosts, roles) && selected.length < MAX_GRAPH_SERIES}
+        {:else if valueType && acceptsMetricType('graph', valueType) && roles[metric.hosts.role]?.cardinality === 'many' && metric.hosts.selection === 'slot' && validSource(metric.hosts, roles)}
           <p class="muted">{i18n.t('offline_builder.graph_no_free_places')}</p>
         {/if}
         <button type="button" id={`offline-source-remove-${index}`} onclick={() => removeGraphSource(index)}>{i18n.t('offline_builder.remove_metric_row')}</button>

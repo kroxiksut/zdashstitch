@@ -30,6 +30,97 @@ def test_typed_project_round_trip_through_data_only_zip(tmp_path, filename, kind
     assert reopened['root'] == project['root']
 
 
+def test_v5_expanded_graph_rows_round_trip_and_v4_stays_closed(tmp_path):
+    import copy
+    import shutil
+    import yaml
+
+    project = load(ROOT / 'examples/page-v2.yaml')
+    rows = project['root']['widgets'][0]['series']
+    rows.extend(copy.deepcopy(rows[0]) for _ in range(32))
+    project['format'] = 'zdashstitch.project/v4'
+    with pytest.raises(ValueError, match='Schema'):
+        assert_valid(project, schema('project-v4.schema.json'))
+    project['format'] = 'zdashstitch.project/v5'
+    shutil.copytree(ROOT / 'examples' / 'metrics', tmp_path / 'metrics')
+    source = tmp_path / 'expanded.yaml'
+    source.write_text(yaml.safe_dump(project), encoding='utf8')
+    assert validate_project(source) == project
+    assert validate_package(build_package(source, tmp_path / 'expanded.zip')) == project
+
+
+def test_v5_expanded_role_slots_round_trip_and_v4_stays_closed(tmp_path):
+    import shutil
+    import yaml
+
+    project = load(ROOT / 'examples/page-v2.yaml')
+    project['roles']['system_nodes']['slots'] = [f'node-{i}' for i in range(257)]
+    project['format'] = 'zdashstitch.project/v4'
+    with pytest.raises(ValueError, match='Schema'):
+        assert_valid(project, schema('project-v4.schema.json'))
+    project['format'] = 'zdashstitch.project/v5'
+    shutil.copytree(ROOT / 'examples' / 'metrics', tmp_path / 'metrics')
+    source = tmp_path / 'expanded-slots.yaml'
+    source.write_text(yaml.safe_dump(project), encoding='utf8')
+    assert validate_project(source) == project
+    assert validate_package(build_package(source, tmp_path / 'expanded-slots.zip')) == project
+
+
+def test_v5_expanded_role_count_round_trip_and_v4_stays_closed(tmp_path):
+    import copy
+    import shutil
+    import yaml
+
+    project = load(ROOT / 'examples/page-v2.yaml')
+    role = project['roles']['system_nodes']
+    project['roles'].update({f'role-{i}': copy.deepcopy(role) for i in range(64)})
+    project['format'] = 'zdashstitch.project/v4'
+    with pytest.raises(ValueError, match='Schema'):
+        assert_valid(project, schema('project-v4.schema.json'))
+    project['format'] = 'zdashstitch.project/v5'
+    shutil.copytree(ROOT / 'examples' / 'metrics', tmp_path / 'metrics')
+    source = tmp_path / 'expanded-roles.yaml'
+    source.write_text(yaml.safe_dump(project), encoding='utf8')
+    assert validate_project(source) == project
+    assert validate_package(build_package(source, tmp_path / 'expanded-roles.zip')) == project
+
+
+def test_v5_expanded_catalogs_require_exact_manifest(tmp_path):
+    import copy
+    import shutil
+    import zipfile
+    import yaml
+
+    project = load(ROOT / 'examples/page-v2.yaml')
+    shutil.copytree(ROOT / 'examples' / 'metrics', tmp_path / 'metrics')
+    original = load(ROOT / 'examples/metrics/linux.yaml')
+    for i in range(32):
+        catalog_id = f'catalog-{i}'
+        catalog = copy.deepcopy(original)
+        catalog['catalog_id'] = catalog_id
+        (tmp_path / 'metrics' / f'{catalog_id}.yaml').write_text(yaml.safe_dump(catalog), encoding='utf8')
+        project['catalogs'].append({'id': catalog_id, 'file': f'metrics/{catalog_id}.yaml'})
+    project['format'] = 'zdashstitch.project/v4'
+    with pytest.raises(ValueError, match='Schema'):
+        assert_valid(project, schema('project-v4.schema.json'))
+    project['format'] = 'zdashstitch.project/v5'
+    source = tmp_path / 'expanded-catalogs.yaml'
+    source.write_text(yaml.safe_dump(project), encoding='utf8')
+    package = build_package(source, tmp_path / 'expanded-catalogs.zip')
+    assert validate_package(package) == project
+    duplicate = tmp_path / 'duplicate-catalog.zip'
+    shutil.copyfile(package, duplicate)
+    with zipfile.ZipFile(duplicate, 'a') as archive:
+        with pytest.warns(UserWarning, match='Duplicate name'):
+            archive.writestr('metrics/catalog-0.yaml', 'duplicate')
+    with pytest.raises(ValueError):
+        validate_package(duplicate)
+    with zipfile.ZipFile(package, 'a') as archive:
+        archive.writestr('metrics/extra.yaml', 'unlisted')
+    with pytest.raises(ValueError, match='manifest'):
+        validate_package(package)
+
+
 @pytest.mark.parametrize('auto_start', [True, False])
 def test_v3_dashboard_rotation_round_trips_and_v2_rejects_it(tmp_path, auto_start):
     import yaml

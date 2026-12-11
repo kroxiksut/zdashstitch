@@ -325,6 +325,7 @@ impl PortableUpdateRecord {
                 "update_created",
                 PortableUpdateReadback::Exact
                 | PortableUpdateReadback::UpdatedGraph
+                | PortableUpdateReadback::UpdatedOrdinaryLinkedGraph
                 | PortableUpdateReadback::UpdatedGraphAndItemReferences
                 | PortableUpdateReadback::UpdatedGraphAndItemGeometry
                 | PortableUpdateReadback::UpdatedLldItem
@@ -463,6 +464,13 @@ impl VerifiedPortableUpdatePlan {
         &self,
         reader: &ReadOnlyGateway,
     ) -> Result<Vec<PortableUpdatePreviewChange>, CreatePlanError> {
+        let item_field = |name: &str| {
+            name == "itemid.0"
+                || matches!(
+                    name.split('.').collect::<Vec<_>>().as_slice(),
+                    ["ds", _, "itemids", _]
+                )
+        };
         let mut id_set = BTreeSet::new();
         for difference in self.update.differences() {
             if let PortableUpdateDifference::Field {
@@ -471,9 +479,11 @@ impl VerifiedPortableUpdatePlan {
                 after,
                 ..
             } = difference
-                && (name.starts_with("ds.0.itemids.") || name == "itemid.0")
+                && item_field(name)
             {
-                id_set.insert(after.clone());
+                if !after.is_empty() {
+                    id_set.insert(after.clone());
+                }
                 id_set.extend(before.iter().cloned());
             }
         }
@@ -557,11 +567,13 @@ impl VerifiedPortableUpdatePlan {
                         name,
                         before,
                         after,
-                    } if name.starts_with("ds.0.itemids.") || name == "itemid.0" => {
+                    } if item_field(name) => {
                         let previous = before.as_deref().map(item).transpose()?;
-                        let next = item(after)?;
+                        let next = (!after.is_empty()).then(|| item(after)).transpose()?;
                         let show_owner = previous
-                            .is_some_and(|previous| previous.hostid != next.hostid)
+                            .zip(next)
+                            .is_some_and(|(previous, next)| previous.hostid != next.hostid)
+                            || next.is_none()
                             || (previous.is_none()
                                 && matches!(
                                     self.metadata.readback,
@@ -587,7 +599,7 @@ impl VerifiedPortableUpdatePlan {
                             widget: widget.clone(),
                             name: name.clone(),
                             before: previous.map(display).transpose()?,
-                            after: display(next)?,
+                            after: next.map(display).transpose()?.unwrap_or_default(),
                         }
                     }
                     Field {
@@ -816,6 +828,7 @@ pub async fn plan_portable_update(
     };
     let mut source_name = source_name;
     let mut map_deployment = false;
+    let mut ordinary_link = None;
     let mut scope = None;
     let mut auto_layouts = None;
     let (action, dashboardid, deployment_id, mut change) = match &request.intent {
@@ -985,6 +998,35 @@ pub async fn plan_portable_update(
                 )
                 .await;
             }
+            if same_structure
+                && matches!(&request.intent, PortableUpdateIntent::UpdateCreated { .. })
+                && linked_pages
+                    .iter()
+                    .map(|page| page.widgets.len())
+                    .sum::<usize>()
+                    > 1
+            {
+                if entry.matches_linked_rows_draft_name(&root.name) {
+                    ordinary_link = Some((
+                        entry.snapshot().map_err(CreatePlanError::Workcopy)?,
+                        linked_pages
+                            .iter()
+                            .map(|page| LinkedGraphPage {
+                                pageid: page.dashboard_pageid.clone(),
+                                widgetids: page
+                                    .widgets
+                                    .iter()
+                                    .map(|widget| widget.widgetid.clone())
+                                    .collect(),
+                            })
+                            .collect::<Vec<_>>(),
+                    ));
+                } else if crate::portable_lld_review::ordinary_linked_create(&bundle) {
+                    return Err(CreatePlanError::Invalidated(
+                        PlanInvalidReason::DraftChanged,
+                    ));
+                }
+            }
             let graph_composition = entry.covers_graph_composition();
             let append_mixed_item = !graph_composition
                 && matches!((root.pages.as_slice(), linked_pages.as_slice()), ([source], [old])
@@ -1128,9 +1170,16 @@ pub async fn plan_portable_update(
         *placements = crate::portable_lld_review::place_append_widgets(&layouts, &occupied)
             .map_err(CreatePlanError::Workcopy)?;
     }
-    if deployment_id
+    let target_differs = deployment_id
         .as_ref()
-        .is_some_and(|(_, fingerprint)| fingerprint != target.fingerprint())
+        .is_some_and(|(_, fingerprint)| fingerprint != target.fingerprint());
+    if target_differs
+        && !ordinary_link.as_ref().is_some_and(|(baseline, _)| {
+            let readback = PortableUpdateReadback::UpdatedOrdinaryLinkedGraph;
+            readback
+                .fingerprint(baseline)
+                .is_some_and(|expected| readback.matches_fingerprint(&target, &expected))
+        })
     {
         return Err(stale());
     }
@@ -1191,7 +1240,36 @@ pub async fn plan_portable_update(
         .verify_portable_lld_for_selection(reader, &request.local_id, request.revision, scope)
         .await
         .map_err(CreatePlanError::Workcopy)?;
-    let documents = if matches!(&change, PortableGraphChange::ChangeAccess(_)) {
+    let ordinary_update = if let Some((baseline, links)) = ordinary_link
+        && let Ok(document) = service.materialize_portable_ordinary_linked_8_0(&evidence)
+    {
+        // The deployment proves the draft name at Create and the target's
+        // current name. Compare and patch the target under that server name.
+        let server_name = &baseline.raw_api_document()["name"];
+        if target.raw_api_document()["name"] != *server_name {
+            return Err(stale());
+        }
+        let mut desired = document.as_document().clone();
+        desired["name"] = server_name.clone();
+        client
+            .verify_eight_zero_ordinary_linked_graph_update(
+                &baseline,
+                &desired,
+                &links,
+                evidence.draft_fingerprint(),
+            )
+            .await
+            .map_err(CreatePlanError::Adapter)?
+    } else {
+        None
+    };
+    if target_differs && ordinary_update.is_none() {
+        return Err(stale());
+    }
+    let documents = if ordinary_update.is_some() {
+        map_deployment = false;
+        Ok(Vec::new())
+    } else if matches!(&change, PortableGraphChange::ChangeAccess(_)) {
         Ok(Vec::new())
     } else if append_reference_page {
         service
@@ -1308,10 +1386,14 @@ pub async fn plan_portable_update(
         };
         graphs.push(proof.map_err(CreatePlanError::Adapter)?);
     }
-    let update = client
-        .verify_eight_zero_portable_update(graphs, target, change)
-        .await
-        .map_err(CreatePlanError::Adapter)?;
+    let update = if let Some(update) = ordinary_update {
+        update
+    } else {
+        client
+            .verify_eight_zero_portable_update(graphs, target, change)
+            .await
+            .map_err(CreatePlanError::Adapter)?
+    };
     let metadata = PortableUpdateRecord {
         readback: update.readback().clone(),
         deployment_id: deployment_id.map(|(id, _)| id),

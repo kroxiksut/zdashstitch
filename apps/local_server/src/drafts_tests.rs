@@ -283,6 +283,30 @@ async fn rpc(
         "host.get" | "item.get" | "itemprototype.get" if script.list["clone_8_0"] == true => {
             clone_8_0::lookup(&script.list, &method, &body["params"])
         }
+        "dashboard.update" if script.list["copied_clocks_linked_update"] == true => {
+            let params = &body["params"];
+            let created = &mut script.list["created"];
+            assert_eq!(params["dashboardid"], created["dashboardid"]);
+            assert_eq!(params.as_object().map(serde_json::Map::len), Some(2));
+            let pages = &params["pages"];
+            assert_eq!(pages[1], json!({"dashboard_pageid":created["pages"][1]["dashboard_pageid"]}));
+            assert_eq!(pages[0]["dashboard_pageid"], created["pages"][0]["dashboard_pageid"]);
+            assert_eq!(pages[0].as_object().map(serde_json::Map::len), Some(2));
+            let widgets = pages[0]["widgets"].as_array().unwrap_or_else(|| panic!("updated widgets"));
+            let earlier = created["pages"][0]["widgets"].as_array_mut().unwrap_or_else(|| panic!("existing widgets"));
+            assert_eq!(widgets.len(), earlier.len());
+            for (index, (patch, widget)) in widgets.iter().zip(earlier).enumerate() {
+                if index == 0 {
+                    assert_eq!(patch.as_object().map(serde_json::Map::len), Some(2));
+                    assert_eq!(patch["widgetid"], widget["widgetid"]);
+                    assert_eq!(widget["type"], "svggraph");
+                    widget["fields"] = patch["fields"].clone();
+                } else {
+                    assert_eq!(patch, &json!({"widgetid":widget["widgetid"]}));
+                }
+            }
+            json!({"dashboardids":[created["dashboardid"]]})
+        }
         "dashboard.create"
             if (script.list["lld_fixture"] == true || script.list["memory_fixture"] == true) && script.list["verified_create"] == true =>
         {
@@ -1173,6 +1197,210 @@ async fn offline_8_0_page_keeps_profile_and_multi_host_rows_inside_dashboard() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(embedded["widget_evaluation"], page["widget_evaluation"]);
     assert_eq!(embedded["composition"], page["composition"]);
+    assert!(app.methods().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn offline_page_with_33_catalogs_uses_v5_and_reopens() {
+    let app = App::start(default_script()).await;
+    let templates: Vec<_> = (0..33)
+        .map(|i| {
+            json!({
+                "template":format!("Synthetic template {i}"),
+                "items":[{"name":"Rate","key":format!("synthetic.rate.{i}"),"value_type":"FLOAT"}]
+            })
+        })
+        .collect();
+    let raw = serde_json::to_vec(&json!({"zabbix_export":{"version":"8.0","templates":templates}}))
+        .unwrap_or_else(|error| panic!("fixture: {error}"));
+    let imported = inspect_template_file("synthetic.json", &raw)
+        .unwrap_or_else(|| panic!("known extension"))
+        .unwrap_or_else(|error| panic!("fixture: {error}"));
+    assert_eq!(imported.len(), 33);
+    let catalogs: Vec<_> = imported
+        .iter()
+        .map(|item| json!({"catalog_id":item.catalog.catalog_id,"version":1}))
+        .collect();
+    let first_catalog = imported[0].catalog.catalog_id.clone();
+    let first_metric = imported[0].catalog.metrics[0].id.clone();
+    CatalogLibrary::new(app.storage.path().to_owned())
+        .save(imported)
+        .unwrap_or_else(|error| panic!("save: {error}"));
+    let (status, page) = app
+        .call(
+            "POST",
+            "/api/library/offline-pages",
+            Some(json!({
+                "name":"Many catalogs", "catalogs":catalogs,
+                "roles":{"source":{"cardinality":"many","slots":["node-1"]}},
+                "widgets":[{"kind":"graph","title":"Rate","metrics":[{
+                    "catalog_id":first_catalog,"metric_id":first_metric,
+                    "hosts":{"role":"source","selection":"slot","slot_id":"node-1"}
+                }]}]
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{page}");
+    assert_eq!(
+        page["bundle"]["project"]["format"],
+        "zdashstitch.project/v5"
+    );
+    assert_eq!(
+        page["bundle"]["project"]["catalogs"]
+            .as_array()
+            .map(Vec::len),
+        Some(33)
+    );
+    let id = page["local_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("local id"));
+    let (status, reopened) = app
+        .call("GET", &format!("/api/library/offline-pages/{id}"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(reopened, page);
+    assert!(app.methods().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn offline_page_with_257_role_slots_preserves_all_sources() {
+    let app = App::start(default_script()).await;
+    let imported = inspect_template_file(
+        "synthetic.json",
+        br#"{"zabbix_export":{"version":"8.0","templates":[{"template":"Synthetic metrics","items":[{"name":"Rate","key":"synthetic.rate","value_type":"FLOAT"}]}]}}"#,
+    ).unwrap_or_else(|| panic!("known extension"))
+        .unwrap_or_else(|error| panic!("fixture: {error}"));
+    let catalog_id = imported[0].catalog.catalog_id.clone();
+    let metric_id = imported[0].catalog.metrics[0].id.clone();
+    CatalogLibrary::new(app.storage.path().to_owned())
+        .save(imported)
+        .unwrap_or_else(|error| panic!("save: {error}"));
+    let slots: Vec<_> = (0..257).map(|i| format!("node-{i}")).collect();
+    let (status, page) = app
+        .call(
+            "POST",
+            "/api/library/offline-pages",
+            Some(json!({
+                "name":"Many hosts", "catalogs":[{"catalog_id":catalog_id,"version":1}],
+                "roles":{"source":{"cardinality":"many","slots":slots}},
+                "widgets":[{"kind":"graph","title":"Rate","metrics":[{
+                    "catalog_id":catalog_id,"metric_id":metric_id,
+                    "hosts":{"role":"source","selection":"all"}
+                }]}]
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{page}");
+    assert_eq!(
+        page["bundle"]["project"]["format"],
+        "zdashstitch.project/v5"
+    );
+    assert_eq!(
+        page["bundle"]["project"]["roles"]["source"]["slots"]
+            .as_array()
+            .map(Vec::len),
+        Some(257)
+    );
+    assert_eq!(page["composition"]["truncated"], false);
+    assert_eq!(page["composition"]["source_count"], 257);
+    let id = page["local_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("local id"));
+    let (status, reopened) = app
+        .call("GET", &format!("/api/library/offline-pages/{id}"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(reopened, page);
+    assert!(app.methods().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn offline_page_with_33_rows_uses_v5_and_reopens() {
+    let app = App::start(default_script()).await;
+    let imported = inspect_template_file(
+        "synthetic.json",
+        br#"{"zabbix_export":{"version":"8.0","templates":[{"template":"Synthetic metrics","items":[{"name":"Rate","key":"synthetic.rate","value_type":"FLOAT"}]}]}}"#,
+    ).unwrap_or_else(|| panic!("known extension"))
+        .unwrap_or_else(|error| panic!("fixture: {error}"));
+    let catalog_id = imported[0].catalog.catalog_id.clone();
+    let metric_id = imported[0].catalog.metrics[0].id.clone();
+    CatalogLibrary::new(app.storage.path().to_owned())
+        .save(imported)
+        .unwrap_or_else(|error| panic!("save: {error}"));
+    let slots: Vec<_> = (0..33).map(|i| format!("node-{i}")).collect();
+    let rows: Vec<_> = slots
+        .iter()
+        .map(|slot| {
+            json!({
+                "catalog_id":catalog_id,"metric_id":metric_id,
+                "hosts":{"role":"source","selection":"slot","slot_id":slot}
+            })
+        })
+        .collect();
+    let (status, page) = app
+        .call(
+            "POST",
+            "/api/library/offline-pages",
+            Some(json!({
+                "name":"Many rows", "catalogs":[{"catalog_id":catalog_id,"version":1}],
+                "roles":{"source":{"cardinality":"many","slots":slots}},
+                "widgets":[{"kind":"graph","title":"Rate","metrics":&rows[..32]}]
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{page}");
+    assert_eq!(
+        page["bundle"]["project"]["format"],
+        "zdashstitch.project/v2"
+    );
+    let id = page["local_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("local id"));
+    let path = format!("/api/library/offline-pages/{id}");
+    let (status, lease) = app
+        .call(
+            "POST",
+            &format!("{path}/edit-session"),
+            Some(json!({"take_over":false})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let token = lease["token"]
+        .as_str()
+        .unwrap_or_else(|| panic!("edit token"));
+    let (status, updated) = app.editor_call(&path, token, json!({
+        "expected_revision":page["revision"],
+        "page":{"name":"Many rows", "catalogs":[{"catalog_id":catalog_id,"version":1}],
+            "roles":{"source":{"cardinality":"many","slots":slots}},
+            "widgets":[{"kind":"graph","widget_id":"widget-1","title":"Rate","metrics":rows}]}
+    })).await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(
+        updated["bundle"]["project"]["format"],
+        "zdashstitch.project/v5"
+    );
+    assert_eq!(
+        updated["bundle"]["project"]["root"]["widgets"][0]["series"]
+            .as_array()
+            .map(Vec::len),
+        Some(33)
+    );
+    let (status, reopened) = app
+        .call("GET", &format!("/api/library/offline-pages/{id}"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(reopened, updated);
+    let (status, shrunk) = app.editor_call(&path, token, json!({
+        "expected_revision":updated["revision"],
+        "page":{"name":"Many rows", "catalogs":[{"catalog_id":catalog_id,"version":1}],
+            "roles":{"source":{"cardinality":"many","slots":slots}},
+            "widgets":[{"kind":"graph","widget_id":"widget-1","title":"Rate","metrics":&rows[..32]}]}
+    })).await;
+    assert_eq!(status, StatusCode::OK, "{shrunk}");
+    assert_eq!(
+        shrunk["bundle"]["project"]["format"],
+        "zdashstitch.project/v5"
+    );
     assert!(app.methods().is_empty());
 }
 

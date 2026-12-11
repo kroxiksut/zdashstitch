@@ -5,7 +5,7 @@ const slug = /^[a-z][a-z0-9_-]{1,63}$/;
 /** Generate a slot ID without colliding with any existing or in-progress role. */
 export function nextSlotId(role: PageRole, roles: Record<string, PageRole>): string | null {
   const slots = role.slots ?? [];
-  if (role.cardinality !== 'many' || slots.length >= 256) return null;
+  if (role.cardinality !== 'many') return null;
   const used = new Set([...Object.values(roles).flatMap((entry) => entry.slots ?? []), ...slots]);
   for (let index = 1; index <= used.size + 1; index += 1) {
     const candidate = `node-${index}`;
@@ -24,8 +24,8 @@ export function appendsThirdSlot(previous: PageRole | undefined, changed: PageRo
 export function validNewRole(id: string, role: PageRole, roles: Record<string, PageRole>): boolean {
   const slots = role.slots ?? [];
   const usedSlots = new Set(Object.values(roles).flatMap((item) => item.slots ?? []));
-  return slug.test(id) && !Object.hasOwn(roles, id) && Object.keys(roles).length < 64
-    && slots.length > 0 && slots.length <= 256 && (role.cardinality !== 'one' || slots.length === 1)
+  return slug.test(id) && !Object.hasOwn(roles, id)
+    && slots.length > 0 && (role.cardinality !== 'one' || slots.length === 1)
     && new Set(slots).size === slots.length && slots.every((slot) => slug.test(slot) && !usedSlots.has(slot));
 }
 

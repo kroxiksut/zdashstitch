@@ -17,7 +17,7 @@ fn is_reference_field(name: &str) -> bool {
     name == PROVIDER || name.ends_with("._reference")
 }
 
-fn valid_reference(value: &str) -> bool {
+pub(in crate::create) fn valid_reference(value: &str) -> bool {
     value.len() == 5 && value.bytes().all(|byte| byte.is_ascii_alphanumeric())
 }
 

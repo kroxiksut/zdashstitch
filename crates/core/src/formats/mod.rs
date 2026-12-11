@@ -44,10 +44,10 @@ pub use profiles::{
 };
 pub use project::{
     Cardinality, CatalogReference, Dashboard, DashboardKind, DashboardRotation, GraphExpansion,
-    GraphSeries, HostSelection, ItemExpansion, Layout, LegacyRootSelection, MetricReference,
-    PROJECT_V1_MAX_PAGES, PROJECT_V2_MAX_PAGES, Page, PortableProject, ProjectFormat, ProjectKind,
-    ProjectProvenance, ProjectRoot, RegistryState, Role, Selection, TypedProject,
-    TypedProjectFormat, Widget, ZabbixObjectKind, ZabbixWidgetField, ZabbixWidgetFieldValue,
-    migrate_legacy_project,
+    GraphSeries, HostSelection, ItemExpansion, Layout, LegacyRootSelection,
+    MAX_PORTABLE_WIDGET_FIELDS, MetricReference, PROJECT_V1_MAX_PAGES, PROJECT_V2_MAX_PAGES, Page,
+    PortableProject, ProjectFormat, ProjectKind, ProjectProvenance, ProjectRoot, RegistryState,
+    Role, Selection, TypedProject, TypedProjectFormat, Widget, ZabbixObjectKind, ZabbixWidgetField,
+    ZabbixWidgetFieldValue, migrate_legacy_project,
 };
 pub use validation::{Validate, validate_project, validate_typed_project};

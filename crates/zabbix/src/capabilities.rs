@@ -316,6 +316,20 @@ impl AdapterProfile {
         }
     }
 
+    /// Maximum number of matching items displayed by a Graph widget's
+    /// Item patterns data set. This is a rendering rule, not a limit on
+    /// hosts, explicit Item lists, or the inventory needed for verification.
+    ///
+    /// Sources: Zabbix 7.4 and 8.0 Graph widget documentation, Data set.
+    /// Selecting a profile does not authorize publication.
+    #[must_use]
+    pub const fn graph_pattern_displayed_items_limit(self) -> usize {
+        match self {
+            Self::V7_4 => 50,
+            Self::V8_0 => 50,
+        }
+    }
+
     /// Range described by the local widget registry. It does not authorize
     /// any operation on a server in this range.
     #[must_use]
@@ -468,6 +482,16 @@ mod profile_tests {
                 Err(ZabbixError::InvalidVersion(_))
             ));
         }
+    }
+
+    #[test]
+    fn pattern_rendering_limit_is_selected_only_for_known_profiles() {
+        for raw in ["7.4.16", "8.0.0"] {
+            let profile = AdapterRegistry::resolve_profile(&version(raw))
+                .unwrap_or_else(|error| panic!("test adapter: {error}"));
+            assert_eq!(profile.graph_pattern_displayed_items_limit(), 50);
+        }
+        assert!(AdapterRegistry::resolve_profile(&version("9.0.0")).is_err());
     }
 
     #[test]

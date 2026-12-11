@@ -37,7 +37,17 @@ export async function saveKnownPage(client: {
   updatePage: (id: string, revision: number, content: NewOfflinePage, confirmedRemovals?: string[]) => Promise<OfflinePage>;
   page: (id: string) => Promise<OfflinePage>;
 }, before: OfflinePage, content: NewOfflinePage, confirmedRemovals?: string[]): Promise<OfflinePage> {
-  try { return await client.updatePage(before.local_id, before.revision, content, confirmedRemovals); }
+  const patch = {
+    ...content,
+    widgets: content.widgets.map((widget) => {
+      if (widget.kind !== 'preserved' || widget.graph_item_source_widget_id === undefined) return widget;
+      const saved = before.copied_graph_rows?.[widget.widget_id];
+      if (saved?.state !== 'linked_item' || saved.source_widget_id !== widget.graph_item_source_widget_id) return widget;
+      const { graph_item_source_widget_id: _source, ...unchanged } = widget;
+      return unchanged;
+    })
+  };
+  try { return await client.updatePage(before.local_id, before.revision, patch, confirmedRemovals); }
   catch (failure) {
     if (failure instanceof ApiFailure) throw failure;
     const latest = await client.page(before.local_id);
@@ -129,7 +139,9 @@ export function pageRequestFromSaved(page: OfflinePage): NewOfflinePage {
     widgets: page.bundle.project.root.widgets.map((saved) => {
       const request = widgetRequestFromSaved(saved);
       const graph = page.copied_graph_rows?.[saved.id];
-      return request.kind === 'preserved' && graph?.state === 'editable'
+      if (request.kind !== 'preserved') return request;
+      if (graph?.state === 'linked_item') return { ...request, graph_item_source_widget_id: graph.source_widget_id };
+      return graph?.state === 'editable'
         ? { ...request, graph_rows: graph.datasets.map((dataset) => ({
           dataset: dataset.dataset, rows: dataset.rows.map((row) => ({ ...row, hosts: { ...row.hosts } }))
         })) }

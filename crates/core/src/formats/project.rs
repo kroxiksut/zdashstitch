@@ -16,7 +16,7 @@ pub enum ProjectFormat {
     V1,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub enum TypedProjectFormat {
     #[serde(rename = "zdashstitch.project/v2")]
     V2,
@@ -24,13 +24,43 @@ pub enum TypedProjectFormat {
     V3,
     #[serde(rename = "zdashstitch.project/v4")]
     V4,
+    #[serde(rename = "zdashstitch.project/v5")]
+    V5,
 }
 
 impl TypedProjectFormat {
+    /// Old portable formats allow at most 32 catalogs. Expanded catalog
+    /// lists require v5; package size and manifest checks remain independent.
+    #[must_use]
+    pub fn for_catalogs(catalogs: &[CatalogReference]) -> Self {
+        if catalogs.len() > 32 {
+            Self::V5
+        } else {
+            Self::V2
+        }
+    }
+
+    /// Old portable formats retain their fixed slot budget. Expanded roles
+    /// require the newer format; this does not authorize Zabbix publication.
+    #[must_use]
+    pub fn for_roles(roles: &BTreeMap<String, Role>) -> Self {
+        if roles.len() > 64
+            || roles
+                .values()
+                .any(|role| role.slots.as_ref().is_some_and(|slots| slots.len() > 256))
+        {
+            Self::V5
+        } else {
+            Self::V2
+        }
+    }
+
     /// Select the oldest format that can represent a newly composed root.
     #[must_use]
     pub fn for_dashboard(rotation: Option<DashboardRotation>, pages: &[Page]) -> Self {
-        if pages.iter().any(|page| page.display_period.is_some()) {
+        if pages.iter().any(Page::requires_expanded_graph_series) {
+            Self::V5
+        } else if pages.iter().any(|page| page.display_period.is_some()) {
             Self::V4
         } else if rotation.is_some() {
             Self::V3
@@ -40,8 +70,10 @@ impl TypedProjectFormat {
     }
 
     #[must_use]
-    pub const fn for_page(page: &Page) -> Self {
-        if page.display_period.is_some() {
+    pub fn for_page(page: &Page) -> Self {
+        if page.requires_expanded_graph_series() {
+            Self::V5
+        } else if page.display_period.is_some() {
             Self::V4
         } else {
             Self::V2
@@ -254,7 +286,7 @@ impl Page {
             self.display_period
                 .is_none_or(|period| allowed && Self::valid_display_period(period)),
             "page_display_period",
-            "page display period must be a supported interval in project/v4",
+            "page display period must be a supported interval in project/v4 or later",
         )
     }
 }
@@ -451,7 +483,7 @@ impl Widget {
 impl Validate for PortableProject {
     fn validate(&self) -> Result<()> {
         ensure_slug(&self.project_id, "project_id")?;
-        validate_catalogs_and_roles(&self.catalogs, &self.roles, false)?;
+        validate_catalogs_and_roles(&self.catalogs, &self.roles, false, false)?;
         ensure(
             (1..=16).contains(&self.dashboards.len()),
             "dashboard_count",
@@ -485,8 +517,15 @@ impl Validate for TypedProject {
     fn validate(&self) -> Result<()> {
         ensure_slug(&self.project_id, "project_id")?;
         self.declared_compatibility.validate()?;
-        validate_catalogs_and_roles(&self.catalogs, &self.roles, true)?;
-        let allow_page_period = self.format == TypedProjectFormat::V4;
+        validate_catalogs_and_roles(
+            &self.catalogs,
+            &self.roles,
+            true,
+            self.format == TypedProjectFormat::V5,
+        )?;
+        let allow_page_period =
+            matches!(self.format, TypedProjectFormat::V4 | TypedProjectFormat::V5);
+        let expanded_series = self.format == TypedProjectFormat::V5;
         match (self.kind, &self.root) {
             (ProjectKind::Dashboard, ProjectRoot::Dashboard(dashboard)) => {
                 ensure(
@@ -502,13 +541,14 @@ impl Validate for TypedProject {
                         "invalid dashboard display period",
                     )?;
                 }
-                dashboard.validate_with_page_limit(PROJECT_V2_MAX_PAGES)?;
+                dashboard
+                    .validate_with_page_and_series_limit(PROJECT_V2_MAX_PAGES, expanded_series)?;
                 for page in &dashboard.pages {
                     page.validate_period(allow_page_period)?;
                 }
             }
             (ProjectKind::Page, ProjectRoot::Page(page)) => {
-                page.validate()?;
+                page.validate_with_series_limit(expanded_series)?;
                 page.validate_period(allow_page_period)?;
             }
             _ => {
@@ -664,9 +704,10 @@ fn validate_catalogs_and_roles(
     catalogs: &[CatalogReference],
     roles: &BTreeMap<String, Role>,
     allow_empty: bool,
+    expanded_slots: bool,
 ) -> Result<()> {
     ensure(
-        catalogs.len() <= 32 && (allow_empty || !catalogs.is_empty()),
+        (expanded_slots || catalogs.len() <= 32) && (allow_empty || !catalogs.is_empty()),
         "catalog_count",
         if allow_empty {
             "project catalogs must contain 0..=32 entries"
@@ -693,9 +734,11 @@ fn validate_catalogs_and_roles(
         ensure_slug(catalog_name.unwrap_or_default(), "catalog filename")?;
     }
     ensure(
-        roles.len() <= 64 && (allow_empty || !roles.is_empty()),
+        (expanded_slots || roles.len() <= 64) && (allow_empty || !roles.is_empty()),
         "role_count",
-        if allow_empty {
+        if expanded_slots {
+            "project roles exceed a format constraint"
+        } else if allow_empty {
             "project roles must contain 0..=64 entries"
         } else {
             "project roles must contain 1..=64 entries"
@@ -708,9 +751,13 @@ fn validate_catalogs_and_roles(
         }
         if let Some(slots) = &role.slots {
             ensure(
-                (1..=256).contains(&slots.len()),
+                !slots.is_empty() && (expanded_slots || slots.len() <= 256),
                 "role_slots",
-                "role slots must contain 1..=256 entries",
+                if expanded_slots {
+                    "role slots must contain at least one entry"
+                } else {
+                    "role slots must contain 1..=256 entries"
+                },
             )?;
             for slot in slots {
                 ensure_slug(slot, "role slot")?;
@@ -732,9 +779,21 @@ pub const PROJECT_V1_MAX_PAGES: usize = 32;
 /// for one dashboard (owner decision of 2026-10-26, coherence review question 1).
 pub const PROJECT_V2_MAX_PAGES: usize = 50;
 
+/// Maximum number of raw widget fields in the current portable formats.
+/// This protects the local format and is not a Zabbix graph-series limit.
+pub const MAX_PORTABLE_WIDGET_FIELDS: usize = 1024;
+
 impl Dashboard {
     /// Validates the dashboard with the page limit of the format that contains it.
     pub fn validate_with_page_limit(&self, max_pages: usize) -> Result<()> {
+        self.validate_with_page_and_series_limit(max_pages, false)
+    }
+
+    fn validate_with_page_and_series_limit(
+        &self,
+        max_pages: usize,
+        expanded_series: bool,
+    ) -> Result<()> {
         ensure_slug(&self.id, "dashboard id")?;
         ensure_len(&self.name, 1, 200, "dashboard_name", "dashboard name")?;
         ensure(
@@ -743,7 +802,7 @@ impl Dashboard {
             format!("dashboard pages must contain 1..={max_pages} entries"),
         )?;
         for page in &self.pages {
-            page.validate()?;
+            page.validate_with_series_limit(expanded_series)?;
         }
         Ok(())
     }
@@ -751,6 +810,18 @@ impl Dashboard {
 
 impl Validate for Page {
     fn validate(&self) -> Result<()> {
+        self.validate_with_series_limit(false)
+    }
+}
+
+impl Page {
+    fn requires_expanded_graph_series(&self) -> bool {
+        self.widgets
+            .iter()
+            .any(|widget| matches!(widget, Widget::Graph { series, .. } if series.len() > 32))
+    }
+
+    fn validate_with_series_limit(&self, expanded_series: bool) -> Result<()> {
         ensure_slug(&self.id, "page id")?;
         ensure_len(&self.name, 1, 200, "page_name", "page name")?;
         ensure(
@@ -759,7 +830,7 @@ impl Validate for Page {
             "a page may contain at most 256 widgets",
         )?;
         for widget in &self.widgets {
-            widget.validate()?;
+            widget.validate_with_series_limit(expanded_series)?;
         }
         Ok(())
     }
@@ -767,15 +838,25 @@ impl Validate for Page {
 
 impl Validate for Widget {
     fn validate(&self) -> Result<()> {
+        self.validate_with_series_limit(false)
+    }
+}
+
+impl Widget {
+    fn validate_with_series_limit(&self, expanded_series: bool) -> Result<()> {
         ensure_slug(self.id(), "widget id")?;
         validate_layout(self.layout())?;
         match self {
             Self::Graph { title, series, .. } => {
                 ensure_len(title, 1, 200, "widget_title", "widget title")?;
                 ensure(
-                    (1..=32).contains(&series.len()),
+                    !series.is_empty() && (expanded_series || series.len() <= 32),
                     "graph_series_count",
-                    "graph series must contain 1..=32 entries",
+                    if expanded_series {
+                        "graph series must contain at least one entry"
+                    } else {
+                        "graph series must contain 1..=32 entries"
+                    },
                 )?;
                 for entry in series {
                     entry.metric.validate()?;
@@ -804,7 +885,7 @@ impl Validate for Widget {
                 ensure_widget_type(widget_type)?;
                 ensure_len(name, 0, 200, "widget_name", "widget name")?;
                 ensure(
-                    fields.len() <= 1024,
+                    fields.len() <= MAX_PORTABLE_WIDGET_FIELDS,
                     "widget_field_count",
                     "a widget may contain at most 1024 fields",
                 )?;

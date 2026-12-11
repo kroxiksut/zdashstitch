@@ -662,12 +662,17 @@ export const catalogs = {
     "copied_graph.color": "Color",
     "copied_graph.dataset": "Data set {number}",
     "copied_graph.down": "Move row {number} down",
+    "copied_graph.format_capacity": "This draft has reached the field capacity of its portable format. This is not a Zabbix graph limit.",
     "copied_graph.help": "Rows are shown in the order they will be saved. Move rows within their data set. Before publishing, verify the Zabbix hosts and items in source bindings.",
     "copied_graph.host": "Host position",
+    "copied_graph.linked_item_source": "Source widget for the data item",
+    "copied_graph.linked_item_source_invalid": "Could not save this link. Choose an available source widget on the same page.",
+    "copied_graph.linked_item_source_option": "{title} ({number})",
+    "copied_graph.linked_item_source_preview": "Source change: {before} → {after}. Save the draft to keep this choice.",
     "copied_graph.metric": "Item",
     "copied_graph.metric_search": "Find a numeric item by name, key or catalogue",
     "copied_graph.metric_search_more": "The list shows the first 80 matches. Narrow your search to see other items.",
-    "copied_graph.publication_shape": "You can save these rows locally. To publish a copied graph in a new private Zabbix 8.0.0 dashboard, use 2–6 explicit numeric rows on 2–3 monitored hosts. Use one data set or two data sets of up to 3 rows each. Host names in labels and a hidden legend can be retained.",
+    "copied_graph.publication_shape": "You can save these rows locally. Publishing this copied graph depends on its data sets, settings, and target Zabbix version. ZDashstitch will check the supported form before creating a publication plan.",
     "copied_graph.publish_blocked": "{reason, select, version {A copied graph could not be matched to a confirmed Zabbix 8.0.0 snapshot. Prepare the draft again from that source.} unknown {A copied graph has unrecognized settings. Check the graph settings in the draft.} ambiguous {Check for missing, repeated or unpaired rows and colors in the copied graph.} links {A copied graph uses a widget link or a source override. Use direct item bindings to publish this composition.} patterns {A copied graph uses a host or item pattern. Use explicit rows to publish this composition.} lld {A copied graph uses an item from low-level discovery. Use ordinary numeric items to publish this composition.} source {A copied graph needs specific host positions and numeric items with exact keys. Check its rows and source bindings.} other {This copied graph configuration cannot be published. Check its rows and settings in the draft.}}",
     "copied_graph.remove": "Remove row {number}",
     "copied_graph.source_host": "{name} at copy time · {place}",
@@ -1262,12 +1267,15 @@ export const catalogs = {
     "offline_dashboard.reload_required": "A page was saved. Reload the dashboard before reviewing sources or publishing.",
     "offline_dashboard.remove": "Remove",
     "offline_dashboard.retry_checked": "I checked; allow another attempt",
+    "offline_dashboard.role_growth_added_host": "Additional host selector: {name}",
     "offline_dashboard.role_growth_affected": "Affected pages and widgets",
     "offline_dashboard.role_growth_apply": "Add slot and save draft",
     "offline_dashboard.role_growth_cards": "Additional item value widgets: {count}",
     "offline_dashboard.role_growth_failed": "The effect of adding a host slot could not be calculated. Try reviewing again.",
     "offline_dashboard.role_growth_graph": "Graph on this page",
     "offline_dashboard.role_growth_help": "Choose where to add a host slot in the local draft. Review and confirm the sources separately before publishing.",
+    "offline_dashboard.role_growth_host_name": "Exact visible host name on the target server",
+    "offline_dashboard.role_growth_linked_period": "Both graphs with a linked time period",
     "offline_dashboard.role_growth_moves": "Automatic placement changes",
     "offline_dashboard.role_growth_rebind": "Assign hosts to the copied slots when reviewing sources for publication.",
     "offline_dashboard.role_growth_reloaded": "The draft was reloaded after the connection to the editor was lost. Check the roles before making another change.",
@@ -3153,12 +3161,17 @@ export const catalogs = {
     "copied_graph.color": "Цвет",
     "copied_graph.dataset": "Набор данных {number}",
     "copied_graph.down": "Опустить ряд {number}",
+    "copied_graph.format_capacity": "Достигнута ёмкость полей переносимого формата этого черновика. Это не ограничение графика Zabbix.",
     "copied_graph.help": "Ряды показаны в порядке сохранения. Перемещайте ряды внутри набора данных. Перед публикацией проверьте узлы сети и элементы данных Zabbix в привязках источников.",
     "copied_graph.host": "Место узла сети",
+    "copied_graph.linked_item_source": "Виджет-источник элемента данных",
+    "copied_graph.linked_item_source_invalid": "Не удалось сохранить связь. Выберите доступный виджет-источник на этой же странице.",
+    "copied_graph.linked_item_source_option": "{title} ({number})",
+    "copied_graph.linked_item_source_preview": "Изменение источника: {before} → {after}. Сохраните черновик, чтобы применить выбор.",
     "copied_graph.metric": "Элемент данных",
     "copied_graph.metric_search": "Найти числовой элемент данных по имени, ключу или каталогу",
     "copied_graph.metric_search_more": "В списке первые 80 совпадений. Уточните запрос, чтобы увидеть другие элементы данных.",
-    "copied_graph.publication_shape": "Эти ряды можно сохранить локально. Для публикации скопированного графика в новой личной панели Zabbix 8.0.0 нужны 2–6 явных числовых рядов на 2–3 узлах сети с включённым мониторингом. Используйте один набор или два набора до трёх рядов в каждом. Имена узлов сети в метках и скрытую легенду можно сохранить.",
+    "copied_graph.publication_shape": "Эти ряды можно сохранить локально. Возможность публикации скопированного графика зависит от наборов данных, настроек и версии целевого Zabbix. Перед созданием плана ZDashstitch проверит, поддерживается ли этот вариант.",
     "copied_graph.publish_blocked": "{reason, select, version {Не удалось сопоставить скопированный график с подтверждённым снимком Zabbix 8.0.0. Подготовьте черновик из этого источника заново.} unknown {В скопированном графике есть нераспознанные настройки. Проверьте настройки графика в черновике.} ambiguous {Проверьте пропуски и повторы в рядах скопированного графика и соответствие цветов рядам.} links {Скопированный график связан с другим виджетом или использует переопределение источника. Для публикации этой композиции укажите элементы данных явно.} patterns {Скопированный график использует маску узлов сети или элементов данных. Для публикации этой композиции укажите ряды явно.} lld {Скопированный график использует элемент данных низкоуровневого обнаружения. Для публикации этой композиции выберите обычные числовые элементы данных.} source {Скопированному графику нужны конкретные места узлов сети и числовые элементы данных с точными ключами. Проверьте его ряды и привязки источников.} other {Эту конфигурацию скопированного графика опубликовать нельзя. Проверьте ряды и настройки в черновике.}}",
     "copied_graph.remove": "Удалить ряд {number}",
     "copied_graph.source_host": "{name} при копировании · {place}",
@@ -3753,12 +3766,15 @@ export const catalogs = {
     "offline_dashboard.reload_required": "На странице сохранены изменения. Обновите панель перед проверкой привязок или публикацией.",
     "offline_dashboard.remove": "Убрать",
     "offline_dashboard.retry_checked": "Я проверил — разрешить повтор",
+    "offline_dashboard.role_growth_added_host": "Дополнительный селектор узла сети — {name}",
     "offline_dashboard.role_growth_affected": "Затронутые страницы и виджеты",
     "offline_dashboard.role_growth_apply": "Добавить место и сохранить черновик",
     "offline_dashboard.role_growth_cards": "Дополнительные виджеты значений — {count}",
     "offline_dashboard.role_growth_failed": "Не удалось рассчитать изменения. Попробуйте снова открыть предпросмотр.",
     "offline_dashboard.role_growth_graph": "График на этой странице",
     "offline_dashboard.role_growth_help": "Выберите, где добавить место для узла сети в черновике. Источники проверяются и подтверждаются отдельно перед публикацией.",
+    "offline_dashboard.role_growth_host_name": "Точное видимое имя узла сети на целевом сервере",
+    "offline_dashboard.role_growth_linked_period": "Оба графика со связанным периодом",
     "offline_dashboard.role_growth_moves": "Изменится автоматическое размещение",
     "offline_dashboard.role_growth_rebind": "При проверке источников для публикации назначьте узлы сети скопированным местам.",
     "offline_dashboard.role_growth_reloaded": "После сбоя связи с редактором черновик загружен заново. Проверьте роли перед следующим изменением.",
@@ -5923,8 +5939,19 @@ export const placeholderTypes = {
   "copied_graph.down": {
     "number": "number"
   },
+  "copied_graph.format_capacity": {},
   "copied_graph.help": {},
   "copied_graph.host": {},
+  "copied_graph.linked_item_source": {},
+  "copied_graph.linked_item_source_invalid": {},
+  "copied_graph.linked_item_source_option": {
+    "title": "text",
+    "number": "number"
+  },
+  "copied_graph.linked_item_source_preview": {
+    "before": "text",
+    "after": "text"
+  },
   "copied_graph.metric": {},
   "copied_graph.metric_search": {},
   "copied_graph.metric_search_more": {},
@@ -6755,6 +6782,9 @@ export const placeholderTypes = {
   "offline_dashboard.reload_required": {},
   "offline_dashboard.remove": {},
   "offline_dashboard.retry_checked": {},
+  "offline_dashboard.role_growth_added_host": {
+    "name": "text"
+  },
   "offline_dashboard.role_growth_affected": {},
   "offline_dashboard.role_growth_apply": {},
   "offline_dashboard.role_growth_cards": {
@@ -6763,6 +6793,8 @@ export const placeholderTypes = {
   "offline_dashboard.role_growth_failed": {},
   "offline_dashboard.role_growth_graph": {},
   "offline_dashboard.role_growth_help": {},
+  "offline_dashboard.role_growth_host_name": {},
+  "offline_dashboard.role_growth_linked_period": {},
   "offline_dashboard.role_growth_moves": {},
   "offline_dashboard.role_growth_rebind": {},
   "offline_dashboard.role_growth_reloaded": {},
@@ -10593,11 +10625,28 @@ export interface MessageParamsById {
   "copied_graph.down": {
     "number": number;
   };
+  "copied_graph.format_capacity": {
+
+  };
   "copied_graph.help": {
 
   };
   "copied_graph.host": {
 
+  };
+  "copied_graph.linked_item_source": {
+
+  };
+  "copied_graph.linked_item_source_invalid": {
+
+  };
+  "copied_graph.linked_item_source_option": {
+    "title": string;
+    "number": number;
+  };
+  "copied_graph.linked_item_source_preview": {
+    "before": string;
+    "after": string;
   };
   "copied_graph.metric": {
 
@@ -12421,6 +12470,9 @@ export interface MessageParamsById {
   "offline_dashboard.retry_checked": {
 
   };
+  "offline_dashboard.role_growth_added_host": {
+    "name": string;
+  };
   "offline_dashboard.role_growth_affected": {
 
   };
@@ -12437,6 +12489,12 @@ export interface MessageParamsById {
 
   };
   "offline_dashboard.role_growth_help": {
+
+  };
+  "offline_dashboard.role_growth_host_name": {
+
+  };
+  "offline_dashboard.role_growth_linked_period": {
 
   };
   "offline_dashboard.role_growth_moves": {

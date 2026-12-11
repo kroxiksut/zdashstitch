@@ -146,6 +146,7 @@ impl Sources {
             let spec = if first.len() == 5
                 || (first.len() == 9 && explicit.len() == 2)
                 || (first.len() == 11 && clock_period == 60)
+                || (first.len() == 12 && clock_period == 60 && explicit.len() == 3)
             {
                 PatternSpec::from_fields(&first, 0)?
             } else {
@@ -165,7 +166,14 @@ impl Sources {
         };
         masks
             .iter()
-            .all(|mask| mask.has_exact_hosts(2) && mask.has_item_wildcard())
+            .all(|mask| {
+                mask.has_item_wildcard()
+                    && (mask.has_exact_hosts(2)
+                        || (explicit.len() == 3
+                            && clock_period == 60
+                            && mask.has_exact_hosts(3)
+                            && mask.has_overlays()))
+            })
             .then_some(Self {
                 explicit,
                 masks,
@@ -245,7 +253,8 @@ impl Sources {
             let Some(mask) = patterns::read_clone_inputs(reader, spec).await? else {
                 return Ok(None);
             };
-            if !mask.accepts_linked_period_provider(&explicit) {
+            let host_count = if spec.has_exact_hosts(3) { 3 } else { 2 };
+            if !mask.accepts_linked_period_provider(&explicit, host_count) {
                 return Ok(None);
             }
             masks.push(mask);
@@ -308,7 +317,7 @@ impl super::ScopedGraphCreate {
         let [
             GraphEvidence {
                 sources: GraphSources::LinkedPeriod(new),
-                inputs: GraphInputs::LinkedPeriod(after, _),
+                inputs: GraphInputs::LinkedPeriod(after, after_masks),
             },
         ] = self.evidence.as_slice()
         else {
@@ -321,7 +330,9 @@ impl super::ScopedGraphCreate {
                     && old.is_overlaid_clock()
                     && new.is_overlaid_clock()
                     && if new.is_growth_proposal() {
-                        old.masks == new.masks && new.explicit.starts_with(&old.explicit)
+                        new.explicit.starts_with(&old.explicit)
+                            && (old.masks == new.masks
+                                || old.masks[0].appended_exact_host(&new.masks[0]).is_some())
                     } else {
                         old.masks[0].keeps_problem_selector(&new.masks[0])
                     }
@@ -356,6 +367,18 @@ impl super::ScopedGraphCreate {
         let Some((before, masks)) = old.validate_inputs(client.reader(), before).await? else {
             return Ok(None);
         };
+        if let Some(name) = old.masks[0].appended_exact_host(&new.masks[0]) {
+            let Some(added) = new
+                .lld_rows
+                .iter()
+                .find(|row| row.itemid == new.explicit[2])
+            else {
+                return Ok(None);
+            };
+            if !masks[0].confirms_linked_period_host_append(&after_masks[0], name, &added.hostid) {
+                return Ok(None);
+            }
+        }
         Ok(Some(GraphEvidence {
             sources: GraphSources::LinkedPeriod(old),
             inputs: GraphInputs::LinkedPeriod(before, masks),

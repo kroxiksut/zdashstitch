@@ -132,6 +132,14 @@ fn changes(
             .as_array()?
             .len()
             == 8;
+    let consumer_grows = graph_widgets.get(1)?["fields"].as_array()?.len() == 12
+        && proposal["pages"][0]["widgets"][1]["fields"]
+            .as_array()?
+            .len()
+            == 13;
+    if consumer_grows && !provider_grows {
+        return None;
+    }
     let mut widget_patches = Vec::with_capacity(graph_widgets.len());
     for (index, (current, editable)) in graph_widgets.iter().zip(EDITABLE_FIELDS).enumerate() {
         let desired = &proposal["pages"][0]["widgets"][index];
@@ -169,18 +177,21 @@ fn changes(
                 changed_fields = true;
             }
         }
-        if provider_grows && index == 0 {
-            for name in ["ds.0.itemids.2", "ds.0.color.2"] {
-                let added = desired_fields.iter().find(|row| row["name"] == name)?;
-                differences.push(PortableUpdateDifference::Field {
-                    page: graph_page.to_owned(),
-                    widget: widget.to_owned(),
-                    name: name.to_owned(),
-                    before: None,
-                    after: text(added.get("value"))?,
-                });
-                candidate_fields.push(added.clone());
-            }
+        let added_fields: &[&str] = match index {
+            0 if provider_grows => &["ds.0.itemids.2", "ds.0.color.2"],
+            1 if consumer_grows => &["ds.0.hosts.2"],
+            _ => &[],
+        };
+        for &name in added_fields {
+            let added = desired_fields.iter().find(|row| row["name"] == name)?;
+            differences.push(PortableUpdateDifference::Field {
+                page: graph_page.to_owned(),
+                widget: widget.to_owned(),
+                name: name.to_owned(),
+                before: None,
+                after: text(added.get("value"))?,
+            });
+            candidate_fields.push(added.clone());
             changed_fields = true;
         }
         if changed_fields {
@@ -198,7 +209,7 @@ fn changes(
         ]);
     }
     if differences.is_empty()
-        || (provider_grows && differences.len() != 2)
+        || (provider_grows && differences.len() != 2 + usize::from(consumer_grows))
         || graph_8_0::linked_period::readback_fingerprint(&renamed).as_deref()
             != Some(desired_content)
     {
@@ -356,6 +367,50 @@ mod tests {
                 "{pointer}"
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn linked_period_growth_appends_one_exact_consumer_host() -> Result<(), &'static str> {
+        let (raw, links) = overlaid_target();
+        let target = snapshot(raw.clone());
+        let mut desired = raw;
+        desired["pages"][0]["widgets"][0]["fields"]
+            .as_array_mut()
+            .ok_or("provider fields")?
+            .extend([
+                json!({"name":"ds.0.itemids.2","type":"4","value":"323"}),
+                json!({"name":"ds.0.color.2","type":"1","value":"332211"}),
+            ]);
+        let host = json!({"name":"ds.0.hosts.2","type":"1","value":"third"});
+        desired["pages"][0]["widgets"][1]["fields"]
+            .as_array_mut()
+            .ok_or("consumer fields")?
+            .push(host.clone());
+        let plan = |desired: &Value| {
+            graph_8_0::linked_period::readback_fingerprint(desired)
+                .and_then(|content| changes(&target, desired, &content, &links))
+        };
+        let (params, candidate, differences) = plan(&desired).ok_or("growth patch")?;
+        assert_eq!(differences.len(), 3);
+        assert_eq!(candidate.raw_api_document(), &desired);
+        assert_eq!(params["pages"][0]["widgets"][1]["widgetid"], "7");
+        assert_eq!(params["pages"][0]["widgets"][1]["fields"][12], host);
+        for (pointer, value) in [
+            ("/pages/0/widgets/1/fields/12/value", json!("Third*")),
+            ("/pages/0/widgets/1/fields/12/value", json!("replica")),
+            ("/pages/0/widgets/1/fields/10/value", json!("third")),
+            ("/pages/0/widgets/1/fields/2/value", json!("replaced")),
+        ] {
+            let mut unrelated = desired.clone();
+            *unrelated.pointer_mut(pointer).ok_or("fixture path")? = value;
+            assert!(plan(&unrelated).is_none(), "{pointer}");
+        }
+        desired["pages"][0]["widgets"][0]["fields"]
+            .as_array_mut()
+            .ok_or("provider fields")?
+            .truncate(6);
+        assert!(plan(&desired).is_none());
         Ok(())
     }
 

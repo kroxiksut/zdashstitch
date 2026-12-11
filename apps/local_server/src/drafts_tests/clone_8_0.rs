@@ -39,17 +39,39 @@ pub(super) fn lookup(state: &Value, method: &str, params: &Value) -> Value {
     };
     match method {
         "host.get" => {
-            if params["searchWildcardsEnabled"] == true {
-                assert_eq!(params["search"]["name"], json!(["Pilot*"]));
-                return json!(IDS[2..].iter().map(|id| host(id)).collect::<Vec<_>>());
-            }
-            if params["selectParentTemplates"].is_array() && state["hosts_truncated"] == true {
+            let wildcard_search = params["searchWildcardsEnabled"] == true;
+            let all_pattern_hosts = wildcard_search && params["search"].is_null();
+            let picker_search = params["selectParentTemplates"].is_array();
+            if (all_pattern_hosts || picker_search)
+                && state["hosts_truncated"] == true
+                && params["countOutput"] != true
+            {
                 return json!(
                     (0..101)
                         .map(|n| json!({"hostid":format!("{}",60000+n),
-                    "host":format!("test-{n}"), "name":"Test node"}))
+                        "host":format!("test-{n}"), "name":"Test node"}))
                         .collect::<Vec<_>>()
                 );
+            }
+            if wildcard_search {
+                let ids = if all_pattern_hosts {
+                    IDS.as_slice()
+                } else {
+                    assert_eq!(params["search"]["name"], json!(["Pilot*"]));
+                    &IDS[2..]
+                };
+                if params["countOutput"] == true {
+                    assert!(params.get("limit").is_none());
+                    return json!(ids.len().to_string());
+                }
+                let mut hosts: Vec<_> = ids.iter().map(|id| host(id)).collect();
+                if state["short_hosts"] == true {
+                    hosts.pop();
+                }
+                if state["duplicate_hosts"] == true {
+                    hosts[1] = hosts[0].clone();
+                }
+                return json!(hosts);
             }
             let hosts = IDS
                 .iter()
@@ -71,6 +93,10 @@ pub(super) fn lookup(state: &Value, method: &str, params: &Value) -> Value {
                     {"tag":"ignored","operator":5,"value":""}
                 ])
             );
+            if params["countOutput"] == true {
+                assert!(params.get("limit").is_none());
+                return json!("2");
+            }
             if state["items_truncated"] == true {
                 return json!(
                     (0..501)
@@ -79,12 +105,19 @@ pub(super) fn lookup(state: &Value, method: &str, params: &Value) -> Value {
                         .collect::<Vec<_>>()
                 );
             }
-            json!([
-                {"itemid":"30301","hostid":"40003","name_resolved":"CPU selected","value_type":"0"},
-                {"itemid":"30601","hostid":"40006","name_resolved":
+            let mut items = vec![
+                json!({"itemid":"30301","hostid":"40003","name_resolved":"CPU selected","value_type":"0"}),
+                json!({"itemid":"30601","hostid":"40006","name_resolved":
                     if state["pattern_stale"] == true { "CPU changed" } else { "CPU external" },
-                    "value_type":"3"}
-            ])
+                    "value_type":"3"}),
+            ];
+            if state["short_items"] == true {
+                items.pop();
+            }
+            if state["duplicate_items"] == true {
+                items[1] = items[0].clone();
+            }
+            json!(items)
         }
         "item.get" => {
             let mut all = vec![
@@ -245,6 +278,25 @@ async fn clone_8_0_reviews_visible_scope_and_builds_three_rows_locally() {
             }
         } else {
             assert_eq!(matches.len(), 4);
+        }
+        let inventory_faults: &[_] = if pattern["kind"] == "item" {
+            &[
+                "short_hosts",
+                "duplicate_hosts",
+                "short_items",
+                "duplicate_items",
+            ]
+        } else {
+            &["short_hosts", "duplicate_hosts"]
+        };
+        for flag in inventory_faults {
+            set_flag(flag, true);
+            let (_, rejected) = app.call("POST", &pattern_path, Some(request.clone())).await;
+            assert_eq!(
+                rejected["code"], "clone_pattern_preview_read_failed",
+                "{flag}: {rejected}"
+            );
+            set_flag(flag, false);
         }
         decisions.push(json!({"field":pattern["field"],"decision":{
             "action":"replace", "target_pattern":pattern["source_pattern"], "fingerprint":review["fingerprint"]

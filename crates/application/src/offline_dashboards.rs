@@ -473,7 +473,9 @@ impl OfflineDashboardStore {
         let mut project = dashboard.bundle.project.clone();
         project.project_id.clone_from(&page.id);
         project.kind = ProjectKind::Page;
-        project.format = TypedProjectFormat::for_page(&page);
+        project.format = TypedProjectFormat::for_page(&page)
+            .max(TypedProjectFormat::for_roles(&project.roles))
+            .max(TypedProjectFormat::for_catalogs(&project.catalogs));
         project.root = ProjectRoot::Page(page);
         let snapshot = OfflinePage {
             local_id: project.project_id.clone(),
@@ -565,9 +567,8 @@ impl OfflineDashboardStore {
             .preview
             .retain_graph_edits(dashboard_id, target, &new_page);
         *target = new_page.clone();
-        if target.display_period.is_some() {
-            dashboard.bundle.project.format = TypedProjectFormat::V4;
-        }
+        dashboard.bundle.project.format =
+            dashboard.bundle.project.format.max(edited.project.format);
         dashboard.bundle.project.roles = edited.project.roles;
         validate_typed_project(&dashboard.bundle.project, &dashboard.bundle.catalogs)
             .map_err(|_| invalid())?;
@@ -1036,13 +1037,19 @@ impl OfflineDashboardStore {
             return Err(invalid());
         }
         let project = TypedProject {
-            format: if existing
-                .is_some_and(|dashboard| dashboard.bundle.project.format == TypedProjectFormat::V4)
-            {
-                TypedProjectFormat::V4
-            } else {
-                TypedProjectFormat::for_dashboard(rotation, &pages)
-            },
+            format: existing
+                .map_or(
+                    TypedProjectFormat::for_dashboard(rotation, &pages),
+                    |dashboard| {
+                        dashboard
+                            .bundle
+                            .project
+                            .format
+                            .max(TypedProjectFormat::for_dashboard(rotation, &pages))
+                    },
+                )
+                .max(TypedProjectFormat::for_roles(&roles))
+                .max(TypedProjectFormat::for_catalogs(&references)),
             project_id: id.to_owned(),
             kind: ProjectKind::Dashboard,
             declared_compatibility: compatibility.ok_or_else(invalid)?,

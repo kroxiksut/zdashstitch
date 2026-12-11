@@ -266,23 +266,7 @@ impl ClonePatternLookup for ReadOnlyGateway {
         {
             return self.clone_svggraph_host_matches(pattern).await;
         }
-        if pattern != "*" {
-            return self.svggraph_host_matches(pattern).await;
-        }
-        // All-host reviews use the existing bounded visibility inventory.
-        let found = self.search_hosts("", MAX_HOST_SEARCH).await?;
-        Ok(HostObjects {
-            truncated: found.truncated,
-            objects: found
-                .objects
-                .into_iter()
-                .map(|host| HostDetails {
-                    hostid: host.hostid,
-                    host: host.host,
-                    name: host.name,
-                })
-                .collect(),
-        })
+        self.portable_svggraph_host_matches(pattern).await
     }
 
     async fn visible_items_8_0(
@@ -298,7 +282,8 @@ impl ClonePatternLookup for ReadOnlyGateway {
                 .clone_svggraph_item_matches(hostids, pattern, filter)
                 .await;
         }
-        self.svggraph_item_matches(hostids, pattern, filter).await
+        self.portable_svggraph_item_matches(hostids, pattern, filter)
+            .await
     }
 }
 

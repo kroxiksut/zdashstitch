@@ -306,7 +306,10 @@ impl PreviewEvidence {
     /// Carry exact-version provenance through a validated local row edit.
     /// This is called by the existing page stores after composing the update.
     pub fn retain_graph_edits(&mut self, owner: &str, previous: &Page, next: &Page) {
-        use crate::copied_graph_rows::is_row_field;
+        use crate::copied_graph_rows::{ITEM_REFERENCE, is_row_field};
+        let is_retained = |field: &&zdashstitch_core::formats::ZabbixWidgetField| {
+            !is_row_field(&field.name) && field.name != ITEM_REFERENCE
+        };
         for original in &previous.widgets {
             let Some(hosts) = self.observed_graph_hosts(owner, &previous.id, original) else {
                 continue;
@@ -321,8 +324,8 @@ impl PreviewEvidence {
             if let (Some(before), Some(after)) = (graph_fields(original), graph_fields(current))
                 && before
                     .iter()
-                    .filter(|field| !is_row_field(&field.name))
-                    .eq(after.iter().filter(|field| !is_row_field(&field.name)))
+                    .filter(is_retained)
+                    .eq(after.iter().filter(is_retained))
             {
                 self.insert(
                     owner,

@@ -667,8 +667,13 @@ impl MessageId {
     pub const COPIED_GRAPH_COLOR: Self = Self("copied_graph.color");
     pub const COPIED_GRAPH_DATASET: Self = Self("copied_graph.dataset");
     pub const COPIED_GRAPH_DOWN: Self = Self("copied_graph.down");
+    pub const COPIED_GRAPH_FORMAT_CAPACITY: Self = Self("copied_graph.format_capacity");
     pub const COPIED_GRAPH_HELP: Self = Self("copied_graph.help");
     pub const COPIED_GRAPH_HOST: Self = Self("copied_graph.host");
+    pub const COPIED_GRAPH_LINKED_ITEM_SOURCE: Self = Self("copied_graph.linked_item_source");
+    pub const COPIED_GRAPH_LINKED_ITEM_SOURCE_INVALID: Self = Self("copied_graph.linked_item_source_invalid");
+    pub const COPIED_GRAPH_LINKED_ITEM_SOURCE_OPTION: Self = Self("copied_graph.linked_item_source_option");
+    pub const COPIED_GRAPH_LINKED_ITEM_SOURCE_PREVIEW: Self = Self("copied_graph.linked_item_source_preview");
     pub const COPIED_GRAPH_METRIC: Self = Self("copied_graph.metric");
     pub const COPIED_GRAPH_METRIC_SEARCH: Self = Self("copied_graph.metric_search");
     pub const COPIED_GRAPH_METRIC_SEARCH_MORE: Self = Self("copied_graph.metric_search_more");
@@ -1267,12 +1272,15 @@ impl MessageId {
     pub const OFFLINE_DASHBOARD_RELOAD_REQUIRED: Self = Self("offline_dashboard.reload_required");
     pub const OFFLINE_DASHBOARD_REMOVE: Self = Self("offline_dashboard.remove");
     pub const OFFLINE_DASHBOARD_RETRY_CHECKED: Self = Self("offline_dashboard.retry_checked");
+    pub const OFFLINE_DASHBOARD_ROLE_GROWTH_ADDED_HOST: Self = Self("offline_dashboard.role_growth_added_host");
     pub const OFFLINE_DASHBOARD_ROLE_GROWTH_AFFECTED: Self = Self("offline_dashboard.role_growth_affected");
     pub const OFFLINE_DASHBOARD_ROLE_GROWTH_APPLY: Self = Self("offline_dashboard.role_growth_apply");
     pub const OFFLINE_DASHBOARD_ROLE_GROWTH_CARDS: Self = Self("offline_dashboard.role_growth_cards");
     pub const OFFLINE_DASHBOARD_ROLE_GROWTH_FAILED: Self = Self("offline_dashboard.role_growth_failed");
     pub const OFFLINE_DASHBOARD_ROLE_GROWTH_GRAPH: Self = Self("offline_dashboard.role_growth_graph");
     pub const OFFLINE_DASHBOARD_ROLE_GROWTH_HELP: Self = Self("offline_dashboard.role_growth_help");
+    pub const OFFLINE_DASHBOARD_ROLE_GROWTH_HOST_NAME: Self = Self("offline_dashboard.role_growth_host_name");
+    pub const OFFLINE_DASHBOARD_ROLE_GROWTH_LINKED_PERIOD: Self = Self("offline_dashboard.role_growth_linked_period");
     pub const OFFLINE_DASHBOARD_ROLE_GROWTH_MOVES: Self = Self("offline_dashboard.role_growth_moves");
     pub const OFFLINE_DASHBOARD_ROLE_GROWTH_REBIND: Self = Self("offline_dashboard.role_growth_rebind");
     pub const OFFLINE_DASHBOARD_ROLE_GROWTH_RELOADED: Self = Self("offline_dashboard.role_growth_reloaded");
@@ -3159,8 +3167,13 @@ impl MessageId {
         Self::COPIED_GRAPH_COLOR,
         Self::COPIED_GRAPH_DATASET,
         Self::COPIED_GRAPH_DOWN,
+        Self::COPIED_GRAPH_FORMAT_CAPACITY,
         Self::COPIED_GRAPH_HELP,
         Self::COPIED_GRAPH_HOST,
+        Self::COPIED_GRAPH_LINKED_ITEM_SOURCE,
+        Self::COPIED_GRAPH_LINKED_ITEM_SOURCE_INVALID,
+        Self::COPIED_GRAPH_LINKED_ITEM_SOURCE_OPTION,
+        Self::COPIED_GRAPH_LINKED_ITEM_SOURCE_PREVIEW,
         Self::COPIED_GRAPH_METRIC,
         Self::COPIED_GRAPH_METRIC_SEARCH,
         Self::COPIED_GRAPH_METRIC_SEARCH_MORE,
@@ -3759,12 +3772,15 @@ impl MessageId {
         Self::OFFLINE_DASHBOARD_RELOAD_REQUIRED,
         Self::OFFLINE_DASHBOARD_REMOVE,
         Self::OFFLINE_DASHBOARD_RETRY_CHECKED,
+        Self::OFFLINE_DASHBOARD_ROLE_GROWTH_ADDED_HOST,
         Self::OFFLINE_DASHBOARD_ROLE_GROWTH_AFFECTED,
         Self::OFFLINE_DASHBOARD_ROLE_GROWTH_APPLY,
         Self::OFFLINE_DASHBOARD_ROLE_GROWTH_CARDS,
         Self::OFFLINE_DASHBOARD_ROLE_GROWTH_FAILED,
         Self::OFFLINE_DASHBOARD_ROLE_GROWTH_GRAPH,
         Self::OFFLINE_DASHBOARD_ROLE_GROWTH_HELP,
+        Self::OFFLINE_DASHBOARD_ROLE_GROWTH_HOST_NAME,
+        Self::OFFLINE_DASHBOARD_ROLE_GROWTH_LINKED_PERIOD,
         Self::OFFLINE_DASHBOARD_ROLE_GROWTH_MOVES,
         Self::OFFLINE_DASHBOARD_ROLE_GROWTH_REBIND,
         Self::OFFLINE_DASHBOARD_ROLE_GROWTH_RELOADED,

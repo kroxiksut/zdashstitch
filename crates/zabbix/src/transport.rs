@@ -15,7 +15,7 @@ use std::{
 };
 use url::Url;
 
-const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
+pub(crate) const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 const API_FILE: &str = "api_jsonrpc.php";
 
 /// Why an address was rejected; wire values are the `reason` parameter of

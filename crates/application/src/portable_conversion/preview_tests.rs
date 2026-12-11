@@ -314,6 +314,7 @@ fn offline_preview_survives_layout_edits_but_rejects_another_drafts_evidence() {
                         }),
                         patterns: BTreeMap::new(),
                         graph_rows: None,
+                        graph_item_source_widget_id: None,
                     }],
                 },
             },

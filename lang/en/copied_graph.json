@@ -1,7 +1,11 @@
 {
   "copied_graph.title": { "message": "Copied graph rows", "placeholders": {} },
+  "copied_graph.linked_item_source": { "message": "Source widget for the data item", "placeholders": {} },
+  "copied_graph.linked_item_source_preview": { "message": "Source change: {before} → {after}. Save the draft to keep this choice.", "placeholders": { "before": "text", "after": "text" } },
+  "copied_graph.linked_item_source_option": { "message": "{title} ({number})", "placeholders": { "title": "text", "number": "number" } },
+  "copied_graph.linked_item_source_invalid": { "message": "Could not save this link. Choose an available source widget on the same page.", "placeholders": {} },
   "copied_graph.help": { "message": "Rows are shown in the order they will be saved. Move rows within their data set. Before publishing, verify the Zabbix hosts and items in source bindings.", "placeholders": {} },
-  "copied_graph.publication_shape": { "message": "You can save these rows locally. To publish a copied graph in a new private Zabbix 8.0.0 dashboard, use 2–6 explicit numeric rows on 2–3 monitored hosts. Use one data set or two data sets of up to 3 rows each. Host names in labels and a hidden legend can be retained.", "placeholders": {} },
+  "copied_graph.publication_shape": { "message": "You can save these rows locally. Publishing this copied graph depends on its data sets, settings, and target Zabbix version. ZDashstitch will check the supported form before creating a publication plan.", "placeholders": {} },
   "copied_graph.publish_blocked": {
     "message": "{reason, select, version {A copied graph could not be matched to a confirmed Zabbix 8.0.0 snapshot. Prepare the draft again from that source.} unknown {A copied graph has unrecognized settings. Check the graph settings in the draft.} ambiguous {Check for missing, repeated or unpaired rows and colors in the copied graph.} links {A copied graph uses a widget link or a source override. Use direct item bindings to publish this composition.} patterns {A copied graph uses a host or item pattern. Use explicit rows to publish this composition.} lld {A copied graph uses an item from low-level discovery. Use ordinary numeric items to publish this composition.} source {A copied graph needs specific host positions and numeric items with exact keys. Check its rows and source bindings.} other {This copied graph configuration cannot be published. Check its rows and settings in the draft.}}",
     "placeholders": { "reason": "technical" }
@@ -17,6 +21,7 @@
   "copied_graph.down": { "message": "Move row {number} down", "placeholders": { "number": "number" } },
   "copied_graph.remove": { "message": "Remove row {number}", "placeholders": { "number": "number" } },
   "copied_graph.add": { "message": "Add row", "placeholders": {} },
+  "copied_graph.format_capacity": { "message": "This draft has reached the field capacity of its portable format. This is not a Zabbix graph limit.", "placeholders": {} },
   "copied_graph.blocked": {
     "message": "{reason, select, version {Row editing requires a graph copied from a confirmed Zabbix 8.0.0 snapshot. Prepare the draft again from that connection.} unknown {Row editing is unavailable because the graph has unrecognized settings.} ambiguous {Row editing requires unique rows and one indexed color per item. Check for duplicates and gaps.} links {Row editing is unavailable because the graph depends on a widget link or a source override.} patterns {Row editing is unavailable because the graph uses a host or item pattern.} lld {Row editing is unavailable because the graph uses an item from low-level discovery.} source {Each row needs a specific host position and a numeric item with an exact key.} other {Row editing is unavailable for this graph.}}",
     "placeholders": { "reason": "technical" }

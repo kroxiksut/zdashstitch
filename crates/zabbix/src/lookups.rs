@@ -35,7 +35,6 @@ pub const MAX_HOST_GROUP_SEARCH: usize = 100;
 pub const MAX_FILTER_CHARS: usize = 255;
 pub const MAX_SVGGRAPH_PATTERN_MATCHES: usize = 500;
 // Exact 8.0.0 Super admin inventory measured with a 5,001st sentinel row.
-const MAX_COMPLETE_SVGGRAPH_HOSTS: usize = 5_000;
 
 /// One exact `tag=value` host filter. Several entries are ANDed. Duplicate
 /// tag names are refused so Zabbix's AND/OR evaluation cannot weaken AND.
@@ -710,7 +709,7 @@ impl ReadOnlyGateway {
 
     /// Ask 8.0 to apply its Graph host mask rules to account-visible hosts.
     pub async fn svggraph_host_matches(&self, pattern: &str) -> Result<HostObjects<HostDetails>> {
-        self.svggraph_host_matches_with_count(pattern, MAX_SVGGRAPH_PATTERN_MATCHES, false)
+        self.svggraph_host_matches_with_count(pattern, Some(MAX_SVGGRAPH_PATTERN_MATCHES), false)
             .await
     }
 
@@ -724,24 +723,19 @@ impl ReadOnlyGateway {
         } else {
             MAX_SVGGRAPH_PATTERN_MATCHES
         };
-        self.svggraph_host_matches_with_count(pattern, limit, true)
+        self.svggraph_host_matches_with_count(pattern, Some(limit), true)
             .await
     }
 
     /// Exact Clone inventory. Keep the complete role and list/count proof
-    /// while allowing a bounded review beyond the 100-host selector page.
+    /// beyond the host selector page; transport still enforces a byte budget.
     pub async fn clone_svggraph_host_matches(
         &self,
         pattern: &str,
     ) -> Result<HostObjects<HostDetails>> {
         let role = self.require_complete_clone_inventory().await?;
-        let limit = if pattern == "*" {
-            MAX_COMPLETE_SVGGRAPH_HOSTS
-        } else {
-            MAX_SVGGRAPH_PATTERN_MATCHES
-        };
         let hosts = self
-            .svggraph_host_matches_with_count(pattern, limit, true)
+            .svggraph_host_matches_with_count(pattern, None, true)
             .await?;
         if self.require_complete_clone_inventory().await? != role {
             return Err(ZabbixError::SnapshotShape(
@@ -752,7 +746,7 @@ impl ReadOnlyGateway {
     }
 
     /// Read the full visible Clone match set without expanding any hostids
-    /// request beyond the regular API bound. The aggregate stays bounded.
+    /// request beyond the regular API page size. The aggregate has a byte budget.
     pub async fn clone_svggraph_item_matches(
         &self,
         hostids: &[String],
@@ -760,24 +754,33 @@ impl ReadOnlyGateway {
         filter: &SvgGraphItemTagFilter,
     ) -> Result<HostObjects<SvgGraphItemMatch>> {
         let role = self.require_complete_clone_inventory().await?;
-        if hostids.is_empty()
-            || hostids.len() > MAX_COMPLETE_SVGGRAPH_HOSTS
-            || hostids.iter().collect::<HashSet<_>>().len() != hostids.len()
-        {
+        if hostids.is_empty() || hostids.iter().collect::<HashSet<_>>().len() != hostids.len() {
             return Err(ZabbixError::SnapshotShape(
                 "Invalid complete Clone host inventory".to_owned(),
             ));
         }
         let mut objects = Vec::new();
+        let mut bytes = 0usize;
         for batch in hostids.chunks(MAX_HOST_SEARCH) {
             let mut rows = self
-                .portable_svggraph_item_matches(batch, pattern, filter)
+                .svggraph_item_matches_with_count(batch, pattern, filter, true, None)
                 .await?;
-            if rows.truncated || rows.objects.len() > MAX_SVGGRAPH_PATTERN_MATCHES - objects.len() {
-                return Ok(HostObjects {
-                    objects: Vec::new(),
-                    truncated: true,
-                });
+            for item in &rows.objects {
+                bytes = bytes
+                    .checked_add(std::mem::size_of::<SvgGraphItemMatch>())
+                    .and_then(|n| n.checked_add(item.hostid.len()))
+                    .and_then(|n| n.checked_add(item.itemid.len()))
+                    .and_then(|n| n.checked_add(item.name.len()))
+                    .ok_or_else(|| {
+                        ZabbixError::SnapshotShape(
+                            "Complete inventory exceeds resource budget".to_owned(),
+                        )
+                    })?;
+                if bytes > crate::transport::MAX_RESPONSE_BYTES {
+                    return Err(ZabbixError::SnapshotShape(
+                        "Complete inventory exceeds resource budget".to_owned(),
+                    ));
+                }
             }
             objects.append(&mut rows.objects);
         }
@@ -816,30 +819,33 @@ impl ReadOnlyGateway {
     async fn svggraph_host_matches_with_count(
         &self,
         pattern: &str,
-        limit: usize,
+        limit: Option<usize>,
         verify_count: bool,
     ) -> Result<HostObjects<HostDetails>> {
         self.require_svggraph_pattern(pattern)?;
         let search = (pattern != "*").then(|| json!({ "name": [pattern] }));
+        let mut params = json!({
+            "output": ["hostid", "host", "name"],
+            "search": search,
+            "searchWildcardsEnabled": true,
+            "searchByAny": true,
+            "sortfield": "hostid"
+        });
+        if let Some(limit) = limit {
+            params["limit"] = json!(limit + 1);
+        }
         let raw = self
             .bounded_inventory_rows(
                 ReadMethod::HostGet,
-                json!({
-                    "output": ["hostid", "host", "name"],
-                    "search": search,
-                    "searchWildcardsEnabled": true,
-                    "searchByAny": true,
-                    "sortfield": "hostid",
-                    "limit": limit + 1
-                }),
-                limit,
+                params,
+                limit.unwrap_or(usize::MAX),
                 verify_count,
             )
             .await?;
-        let truncated = raw.len() > limit;
+        let truncated = limit.is_some_and(|limit| raw.len() > limit);
         let objects = raw
             .iter()
-            .take(limit)
+            .take(limit.unwrap_or(usize::MAX))
             .map(parse_host)
             .collect::<Result<Vec<_>>>()?;
         if verify_count
@@ -865,8 +871,14 @@ impl ReadOnlyGateway {
         pattern: &str,
         filter: &SvgGraphItemTagFilter,
     ) -> Result<HostObjects<SvgGraphItemMatch>> {
-        self.svggraph_item_matches_with_count(hostids, pattern, filter, false)
-            .await
+        self.svggraph_item_matches_with_count(
+            hostids,
+            pattern,
+            filter,
+            false,
+            Some(MAX_SVGGRAPH_PATTERN_MATCHES),
+        )
+        .await
     }
 
     /// Review every matching numeric item, checking for an incomplete result.
@@ -876,8 +888,14 @@ impl ReadOnlyGateway {
         pattern: &str,
         filter: &SvgGraphItemTagFilter,
     ) -> Result<HostObjects<SvgGraphItemMatch>> {
-        self.svggraph_item_matches_with_count(hostids, pattern, filter, true)
-            .await
+        self.svggraph_item_matches_with_count(
+            hostids,
+            pattern,
+            filter,
+            true,
+            Some(MAX_SVGGRAPH_PATTERN_MATCHES),
+        )
+        .await
     }
 
     async fn svggraph_item_matches_with_count(
@@ -886,6 +904,7 @@ impl ReadOnlyGateway {
         pattern: &str,
         filter: &SvgGraphItemTagFilter,
         verify_count: bool,
+        limit: Option<usize>,
     ) -> Result<HostObjects<SvgGraphItemMatch>> {
         self.require_svggraph_pattern(pattern)?;
         check_ids(hostids, "hostid")?;
@@ -895,32 +914,35 @@ impl ReadOnlyGateway {
             ));
         }
         let search = (pattern != "*").then(|| json!({ "name_resolved": [pattern] }));
+        let mut params = json!({
+            "output": ["itemid", "hostid", "name_resolved", "value_type"],
+            "hostids": hostids,
+            "search": search,
+            "searchWildcardsEnabled": true,
+            "searchByAny": true,
+            "filter": { "value_type": [0, 3] },
+            "webitems": true,
+            "inheritedTags": true,
+            "evaltype": filter.evaltype,
+            "tags": (!filter.tags.is_empty()).then_some(&filter.tags),
+            "sortfield": "itemid"
+        });
+        if let Some(limit) = limit {
+            params["limit"] = json!(limit + 1);
+        }
         let raw = self
             .bounded_inventory_rows(
                 ReadMethod::ItemGet,
-                json!({
-                    "output": ["itemid", "hostid", "name_resolved", "value_type"],
-                    "hostids": hostids,
-                    "search": search,
-                    "searchWildcardsEnabled": true,
-                    "searchByAny": true,
-                    "filter": { "value_type": [0, 3] },
-                    "webitems": true,
-                    "inheritedTags": true,
-                    "evaltype": filter.evaltype,
-                    "tags": (!filter.tags.is_empty()).then_some(&filter.tags),
-                    "sortfield": "itemid",
-                    "limit": MAX_SVGGRAPH_PATTERN_MATCHES + 1
-                }),
-                MAX_SVGGRAPH_PATTERN_MATCHES,
+                params,
+                limit.unwrap_or(usize::MAX),
                 verify_count,
             )
             .await?;
-        let truncated = raw.len() > MAX_SVGGRAPH_PATTERN_MATCHES;
+        let truncated = limit.is_some_and(|limit| raw.len() > limit);
         let mut seen = HashSet::new();
         let objects = raw
             .iter()
-            .take(MAX_SVGGRAPH_PATTERN_MATCHES)
+            .take(limit.unwrap_or(usize::MAX))
             .map(|item| {
                 let hostid = id_field(item, "hostid", "svggraph item")?;
                 let itemid = id_field(item, "itemid", "svggraph item")?;

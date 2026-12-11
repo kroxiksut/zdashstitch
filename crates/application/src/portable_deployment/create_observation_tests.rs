@@ -47,6 +47,7 @@ fn request_and_mapping() -> (Value, PlannedDeployment) {
         widget_id: "trend".into(),
         create_another: false,
         mixed_title_bundle: None,
+        created_from_draft_name: None,
         pages: vec![PlannedPage {
             page_id: "metrics".into(),
             widgets: vec![
