@@ -40,11 +40,13 @@ export async function saveKnownPage(client: {
   const patch = {
     ...content,
     widgets: content.widgets.map((widget) => {
-      if (widget.kind !== 'preserved' || widget.graph_item_source_widget_id === undefined) return widget;
+      if (widget.kind !== 'preserved') return widget;
       const saved = before.copied_graph_rows?.[widget.widget_id];
-      if (saved?.state !== 'linked_item' || saved.source_widget_id !== widget.graph_item_source_widget_id) return widget;
-      const { graph_item_source_widget_id: _source, ...unchanged } = widget;
-      return unchanged;
+      if (saved?.state !== 'linked_item') return widget;
+      const patch = { ...widget };
+      if (saved.source_widget_id === patch.graph_item_source_widget_id) delete patch.graph_item_source_widget_id;
+      if (saved.period_source_widget_id === patch.graph_period_source_widget_id) delete patch.graph_period_source_widget_id;
+      return patch;
     })
   };
   try { return await client.updatePage(before.local_id, before.revision, patch, confirmedRemovals); }
@@ -140,7 +142,10 @@ export function pageRequestFromSaved(page: OfflinePage): NewOfflinePage {
       const request = widgetRequestFromSaved(saved);
       const graph = page.copied_graph_rows?.[saved.id];
       if (request.kind !== 'preserved') return request;
-      if (graph?.state === 'linked_item') return { ...request, graph_item_source_widget_id: graph.source_widget_id };
+      if (graph?.state === 'linked_item') return {
+        ...request, graph_item_source_widget_id: graph.source_widget_id,
+        ...(graph.period_source_widget_id === undefined ? {} : { graph_period_source_widget_id: graph.period_source_widget_id })
+      };
       return graph?.state === 'editable'
         ? { ...request, graph_rows: graph.datasets.map((dataset) => ({
           dataset: dataset.dataset, rows: dataset.rows.map((row) => ({ ...row, hosts: { ...row.hosts } }))

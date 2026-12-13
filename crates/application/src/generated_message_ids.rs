@@ -674,6 +674,7 @@ impl MessageId {
     pub const COPIED_GRAPH_LINKED_ITEM_SOURCE_INVALID: Self = Self("copied_graph.linked_item_source_invalid");
     pub const COPIED_GRAPH_LINKED_ITEM_SOURCE_OPTION: Self = Self("copied_graph.linked_item_source_option");
     pub const COPIED_GRAPH_LINKED_ITEM_SOURCE_PREVIEW: Self = Self("copied_graph.linked_item_source_preview");
+    pub const COPIED_GRAPH_LINKED_PERIOD_SOURCE: Self = Self("copied_graph.linked_period_source");
     pub const COPIED_GRAPH_METRIC: Self = Self("copied_graph.metric");
     pub const COPIED_GRAPH_METRIC_SEARCH: Self = Self("copied_graph.metric_search");
     pub const COPIED_GRAPH_METRIC_SEARCH_MORE: Self = Self("copied_graph.metric_search_more");
@@ -3174,6 +3175,7 @@ impl MessageId {
         Self::COPIED_GRAPH_LINKED_ITEM_SOURCE_INVALID,
         Self::COPIED_GRAPH_LINKED_ITEM_SOURCE_OPTION,
         Self::COPIED_GRAPH_LINKED_ITEM_SOURCE_PREVIEW,
+        Self::COPIED_GRAPH_LINKED_PERIOD_SOURCE,
         Self::COPIED_GRAPH_METRIC,
         Self::COPIED_GRAPH_METRIC_SEARCH,
         Self::COPIED_GRAPH_METRIC_SEARCH_MORE,

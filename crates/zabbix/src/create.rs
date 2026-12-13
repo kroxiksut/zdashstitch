@@ -908,8 +908,28 @@ pub fn eight_zero_clone_create_requirements(
     local: &VersionedDashboardSnapshot,
     name: &str,
 ) -> std::result::Result<CreateRequirements, CreateRejection> {
-    if !graph_8_0::exact_version(local.server_version())
-        || clone_8_0::supported_content(local.raw_api_document()).is_none()
+    eight_zero_snapshot_copy_requirements(local, name, false)
+}
+
+/// Read-only source shape check for a whole copy with queued widget additions.
+/// The adapter separately verifies the proposed additions and live sources.
+#[doc(hidden)]
+pub fn eight_zero_copy_additions_requirements(
+    source: &VersionedDashboardSnapshot,
+    name: &str,
+) -> std::result::Result<CreateRequirements, CreateRejection> {
+    eight_zero_snapshot_copy_requirements(source, name, true)
+}
+
+fn eight_zero_snapshot_copy_requirements(
+    local: &VersionedDashboardSnapshot,
+    name: &str,
+    with_additions: bool,
+) -> std::result::Result<CreateRequirements, CreateRejection> {
+    let document = local.raw_api_document();
+    if !(graph_8_0::exact_version(local.server_version())
+        && (clone_8_0::supported_content(document).is_some()
+            || with_additions && clone_8_0::global_view_source(document)))
     {
         return Err(
             CreateRejection::new(CreateRejectionCode::ContractUnverified)
@@ -1279,7 +1299,7 @@ pub fn dashboard_content_fingerprint(snapshot: &VersionedDashboardSnapshot) -> O
                 graph_8_0::graph_readback_supported(raw)
                     || clone_8_0::supported_content(raw).is_some()
             });
-        if !supported {
+        if !supported && clone_8_0::content_with_additions(raw).is_none() {
             return None;
         }
     } else {

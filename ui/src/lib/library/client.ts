@@ -254,7 +254,7 @@ export interface CopiedGraphDataset { dataset: number; rows: CopiedGraphRow[] }
 export interface CopiedGraphHost { role: string; slot: string; name: string }
 export type CopiedGraphRows =
   | { state: 'editable'; datasets: CopiedGraphDataset[]; basic_publish_shape: boolean; max_total_rows?: number; source_hosts: CopiedGraphHost[] }
-  | { state: 'linked_item'; source_widget_id: string; sources: Array<{ widget_id: string; title: string }> }
+  | { state: 'linked_item'; source_widget_id: string; period_source_widget_id?: string; sources: Array<{ widget_id: string; title: string }> }
   | { state: 'blocked'; reason: string };
 type PortableMetric = { catalog: string; metric: string };
 export type PageLayout = { mode: 'auto'; w: number; h: number } | { mode: 'fixed'; x: number; y: number; w: number; h: number };
@@ -275,7 +275,7 @@ export interface NewOfflinePage {
   widgets: Array<
     | { kind: 'graph'; widget_id?: string; layout?: PageLayout; title: string; metrics: PageSeriesChoice[] }
     | { kind: 'item_value'; widget_id?: string; layout?: PageLayout; title: string; metric: PageMetricChoice; hosts: PageHostSelection; expansion: 'single' | 'widget_per_host' }
-    | { kind: 'preserved'; widget_id: string; layout?: PageLayout; patterns?: Record<string, string>; graph_rows?: CopiedGraphDataset[]; graph_item_source_widget_id?: string }
+    | { kind: 'preserved'; widget_id: string; layout?: PageLayout; patterns?: Record<string, string>; graph_rows?: CopiedGraphDataset[]; graph_item_source_widget_id?: string; graph_period_source_widget_id?: string }
   >;
 }
 

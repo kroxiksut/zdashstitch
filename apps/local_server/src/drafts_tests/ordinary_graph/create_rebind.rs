@@ -3,6 +3,7 @@
 
 use super::*;
 use axum::response::{IntoResponse, Response};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use zdashstitch_application::catalog_library::{CatalogLibrary, inspect_template_file};
 use zdashstitch_core::formats::{MetricOrigin, SourceKind};
@@ -20,13 +21,23 @@ struct Wire {
     lose_response: AtomicBool,
     hide_reads: AtomicBool,
     partial_read: AtomicBool,
-    missing_item: AtomicBool,
+    missing_item: Mutex<Option<InventoryGap>>,
+    missing_host: AtomicBool,
+    added_host: Option<String>,
     dropped_item: String,
+    previous_only_item: Option<String>,
     remote_edit: Mutex<Option<(usize, &'static str, &'static str)>>,
     remote_renamed: AtomicBool,
     deny_edit: AtomicBool,
     other_linked_page: Option<usize>,
     second_update_page: Option<usize>,
+    mixed_edits: bool,
+    multiple_graphs: bool,
+}
+
+enum InventoryGap {
+    DraftReview(String),
+    GraphProof(String),
 }
 
 fn consumer_on_page(dashboard: &mut Value, page: usize) -> &mut Value {
@@ -101,12 +112,21 @@ async fn wire_rpc(
                         .as_array()
                         .expect("source widgets");
                     assert_eq!(widgets.len(), source.len());
+                    assert!(widgets.iter().all(|widget| {
+                        widget["widgetid"].is_string()
+                            && widget
+                                .as_object()
+                                .expect("widget patch")
+                                .keys()
+                                .all(|key| matches!(key.as_str(), "widgetid" | "fields"))
+                    }));
                     assert_eq!(
                         widgets
                             .iter()
                             .filter(|widget| widget.get("fields").is_some())
                             .count(),
-                        1
+                        1 + usize::from(wire.mixed_edits && index == 0)
+                            + usize::from(wire.multiple_graphs)
                     );
                 } else {
                     assert_eq!(page.as_object().expect("page").len(), 1);
@@ -168,12 +188,20 @@ async fn wire_rpc(
                     .enumerate()
                 {
                     if let Some(widgets) = page["widgets"].as_array() {
-                        let remote = consumer_on_page(created.as_mut().expect("dashboard"), index);
-                        let patch = widgets
+                        let remote =
+                            created.as_mut().expect("dashboard")["pages"][index]["widgets"]
+                                .as_array_mut()
+                                .expect("remote widgets");
+                        for patch in widgets
                             .iter()
-                            .find(|widget| widget["widgetid"] == remote["widgetid"])
-                            .expect("patch");
-                        remote["fields"] = patch["fields"].clone();
+                            .filter(|widget| widget.get("fields").is_some())
+                        {
+                            let widget = remote
+                                .iter_mut()
+                                .find(|widget| widget["widgetid"] == patch["widgetid"])
+                                .expect("patched widget");
+                            widget["fields"] = patch["fields"].clone();
+                        }
                     }
                 }
                 json!({"dashboardids":[params["dashboardid"]]})
@@ -185,10 +213,27 @@ async fn wire_rpc(
         }
     };
     if method == "item.get"
-        && wire.missing_item.load(SeqCst)
         && let Some(items) = result.as_array_mut()
     {
-        items.retain(|item| item["itemid"] != wire.dropped_item);
+        let missing = wire.missing_item.lock().expect("missing item");
+        let item = match missing.as_ref() {
+            Some(InventoryGap::DraftReview(item)) => Some(item),
+            Some(InventoryGap::GraphProof(item))
+                if params["itemids"].is_array() && params.get("selectHosts").is_none() =>
+            {
+                Some(item)
+            }
+            _ => None,
+        };
+        if let Some(item) = item {
+            items.retain(|row| row["itemid"] != *item);
+        }
+    }
+    if method == "host.get"
+        && wire.missing_host.load(SeqCst)
+        && let Some(hosts) = result.as_array_mut()
+    {
+        hosts.retain(|row| row["hostid"].as_str() != wire.added_host.as_deref());
     }
     if method == "dashboard.get"
         && let Some(dashboards) = result.as_array_mut()
@@ -229,10 +274,15 @@ async fn get_api(app: &App, path: &str) -> Value {
 }
 
 async fn copy_to_draft(app: &App, connection: &str, source: &str, items: &[Value]) -> Value {
+    let distinct_metrics: BTreeMap<_, _> = items
+        .iter()
+        .map(|item| (item["key_"].as_str().expect("item key"), item))
+        .collect();
     let template = json!({"zabbix_export":{"version":"8.0","templates":[{
         "uuid":"02735609c8974bc7bc7c607d6339cb03","template":"Linked Graph test",
-        "items":items.iter().enumerate().map(|(index, item)| json!({
-            "uuid":format!("{:032x}", index + 1),"name":item["name"],"key":item["key_"],"value_type":"UNSIGNED",
+        "items":distinct_metrics.values().enumerate().map(|(index, item)| json!({
+            "uuid":format!("{:032x}", index + 1),"name":item["name"],"key":item["key_"],
+            "value_type":"UNSIGNED","units":item["units"],
         })).collect::<Vec<_>>()
     }]}});
     let mut catalogs = inspect_template_file("linked-graph.json", template.to_string().as_bytes())
@@ -286,8 +336,11 @@ async fn bind(app: &App, root: &str, revision: &Value, items: &[Value], source_c
     for source in sources {
         let item = items
             .iter()
-            .find(|item| item["name"] == source["metric_name"])
-            .expect("source item by fixture metric name");
+            .find(|item| {
+                item["name"] == source["metric_name"]
+                    && source["slot"] == format!("node-{}", host_id(item))
+            })
+            .expect("source item by fixture metric and node");
         let input = json!({"revision":revision,"page_index":source["page_index"],
             "widget_index":source["widget_index"],"field_index":source["field_index"],"hostid":item["hostid"]});
         let review = post_api(
@@ -402,12 +455,84 @@ async fn lab_z80_four_page_linked_graphs_create_and_rebind_recover_without_resen
     exercise_flow(Some(ordinary_lab_settings()), Shape::FourPages).await;
 }
 
+#[tokio::test]
+async fn mixed_graph_row_and_source_update_recovers_without_resend() {
+    exercise_flow(None, Shape::MixedEdits).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an authorized Zabbix 8.0.0 laboratory and dedicated ordinary items"]
+async fn lab_z80_mixed_graph_row_and_source_update_recovers_without_resend() {
+    exercise_flow(Some(ordinary_lab_settings()), Shape::MixedEdits).await;
+}
+
+#[tokio::test]
+async fn multiple_graph_row_edits_and_rebind_recover_without_resend() {
+    exercise_flow(None, Shape::MultipleGraphRows).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an authorized Zabbix 8.0.0 laboratory and dedicated ordinary items"]
+async fn lab_z80_multiple_graph_row_edits_and_rebind_recover_without_resend() {
+    exercise_flow(Some(ordinary_lab_settings()), Shape::MultipleGraphRows).await;
+}
+
+#[tokio::test]
+async fn multihost_cpu_and_memory_graph_updates_recover_without_resend() {
+    exercise_flow(None, Shape::MultipleHosts).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an authorized Zabbix 8.0.0 laboratory and dedicated items on four hosts"]
+async fn lab_z80_multihost_cpu_and_memory_graph_updates_recover_without_resend() {
+    exercise_flow(Some(ordinary_lab_settings()), Shape::MultipleHosts).await;
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Shape {
     Original,
     Expanded,
     MultipleGroups,
     FourPages,
+    MixedEdits,
+    MultipleGraphRows,
+    MultipleHosts,
+}
+
+#[derive(Clone, Copy)]
+enum RowEdits {
+    None,
+    LinkedProvider,
+    BothProviders,
+    ExpandProviderAndReplace,
+    FinalProvider,
+}
+
+fn multihost_inventory() -> Vec<Value> {
+    [
+        (101, "Memory used", "memory.bytes", "B"),
+        (101, "CPU used", "cpu.percent", "%"),
+        (102, "Memory used", "memory.bytes", "B"),
+        (102, "CPU used", "cpu.percent", "%"),
+        (103, "Memory used", "memory.bytes", "B"),
+        (103, "CPU used", "cpu.percent", "%"),
+        (101, "Memory cached", "memory.cached.bytes", "B"),
+        (102, "CPU idle", "cpu.idle.percent", "%"),
+        (104, "CPU used", "cpu.percent", "%"),
+        (104, "Memory used", "memory.bytes", "B"),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, (host, name, key, units))| {
+        let host_id = host.to_string();
+        json!({
+            "itemid":(201 + index).to_string(),"hostid":host_id,"key_":format!("zds.{key}"),
+            "name":name,"value_type":"3","units":units,"templateid":"0",
+            "status":"0","flags":"0","discoveryData":[],
+            "hosts":[{"hostid":host_id,"name":format!("Synthetic {host}")}]
+        })
+    })
+    .collect()
 }
 
 fn expanded_source(source: &mut Value, items: &[Value]) {
@@ -508,8 +633,21 @@ fn add_linked_groups(source: &mut Value, items: &[Value]) {
 
 async fn exercise_flow(lab: Option<Lab>, shape: Shape) {
     let expanded = shape != Shape::Original;
+    let four_pages = matches!(
+        shape,
+        Shape::FourPages | Shape::MixedEdits | Shape::MultipleGraphRows | Shape::MultipleHosts
+    );
+    let mixed_edits = matches!(
+        shape,
+        Shape::MixedEdits | Shape::MultipleGraphRows | Shape::MultipleHosts
+    );
+    let multiple_graphs = matches!(shape, Shape::MultipleGraphRows | Shape::MultipleHosts);
+    let multiple_hosts = shape == Shape::MultipleHosts;
     let item_count = if expanded { 10 } else { 5 };
     let items = lab.as_ref().map_or_else(|| {
+        if multiple_hosts {
+            return multihost_inventory();
+        }
         (0..item_count).map(|i| {
             let host = (101 + i % 5).to_string();
             json!({"itemid":(201 + i).to_string(),"hostid":host,"key_":format!("synthetic.metric{i}"),
@@ -517,6 +655,16 @@ async fn exercise_flow(lab: Option<Lab>, shape: Shape) {
                 "status":"0","flags":"0","discoveryData":[],"hosts":[{"hostid":host,"name":format!("Synthetic {host}")}]})
         }).collect()
     }, |lab| lab.items[..item_count].to_vec());
+    if multiple_hosts {
+        assert_eq!(items.iter().map(host_id).collect::<BTreeSet<_>>().len(), 4);
+        assert_eq!(items[0]["key_"], items[2]["key_"]);
+        assert_eq!(items[1]["key_"], items[8]["key_"]);
+        assert_ne!(items[2]["key_"], items[8]["key_"]);
+        assert_ne!(host_id(&items[2]), host_id(&items[8]));
+        assert_ne!(host_id(&items[1]), host_id(&items[3]));
+        assert_ne!(host_id(&items[1]), host_id(&items[7]));
+        assert_ne!(host_id(&items[1]), host_id(&items[8]));
+    }
     let client = reqwest::Client::builder()
         .no_proxy()
         .build()
@@ -535,10 +683,10 @@ async fn exercise_flow(lab: Option<Lab>, shape: Shape) {
     if expanded {
         expanded_source(&mut source_params, &items);
     }
-    if matches!(shape, Shape::MultipleGroups | Shape::FourPages) {
+    if shape == Shape::MultipleGroups || four_pages {
         add_linked_groups(&mut source_params, &items);
     }
-    if shape == Shape::FourPages {
+    if four_pages {
         let last = source_params["pages"][2]["widgets"]
             .as_array_mut()
             .expect("linked groups")
@@ -587,7 +735,9 @@ async fn exercise_flow(lab: Option<Lab>, shape: Shape) {
         Shape::Original => (1, 3, 5, 2, 2),
         Shape::Expanded => (2, 7, 16, 2, 2),
         Shape::MultipleGroups => (3, 30, 38, 11, 30),
-        Shape::FourPages => (4, 30, 38, 11, 30),
+        Shape::FourPages | Shape::MixedEdits | Shape::MultipleGraphRows | Shape::MultipleHosts => {
+            (4, 30, 38, 11, 30)
+        }
     };
     let fields = source["pages"]
         .as_array()
@@ -616,14 +766,18 @@ async fn exercise_flow(lab: Option<Lab>, shape: Shape) {
         lose_response: AtomicBool::new(false),
         hide_reads: AtomicBool::new(false),
         partial_read: AtomicBool::new(false),
-        missing_item: AtomicBool::new(false),
+        missing_item: Mutex::new(None),
+        missing_host: AtomicBool::new(false),
+        added_host: multiple_hosts.then(|| host_id(&items[1]).to_owned()),
         dropped_item: item_id(items.last().expect("item")).to_owned(),
+        previous_only_item: multiple_graphs.then(|| item_id(&items[2]).to_owned()),
         remote_edit: Mutex::new(None),
         remote_renamed: AtomicBool::new(false),
         deny_edit: AtomicBool::new(false),
-        other_linked_page: matches!(shape, Shape::MultipleGroups | Shape::FourPages)
-            .then_some(page_count - 1),
-        second_update_page: (shape == Shape::FourPages).then_some(page_count - 1),
+        other_linked_page: (shape == Shape::MultipleGroups || four_pages).then_some(page_count - 1),
+        second_update_page: four_pages.then_some(page_count - 1),
+        mixed_edits,
+        multiple_graphs,
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -655,7 +809,7 @@ async fn exercise_flow(lab: Option<Lab>, shape: Shape) {
         .as_array()
         .expect("local pages");
     let page_ids: Vec<_> = local_pages.iter().map(|page| &page["id"]).collect();
-    let draft_name = if shape == Shape::FourPages {
+    let draft_name = if four_pages {
         "Distinct local draft"
     } else {
         name
@@ -752,22 +906,60 @@ async fn exercise_flow(lab: Option<Lab>, shape: Shape) {
     let mut expected = expected_copy(&source, &before, mapping, local_pages, name);
     assert_eq!(sort_observation(before), sort_observation(expected.clone()));
 
-    let edited = edit_source(&app, &page_path, &page, "Metric overview 3").await;
-    let edited = if let Some(index) = wire.second_update_page {
+    let first_edits = match shape {
+        Shape::MixedEdits => RowEdits::LinkedProvider,
+        Shape::MultipleGraphRows => RowEdits::BothProviders,
+        Shape::MultipleHosts => RowEdits::ExpandProviderAndReplace,
+        _ => RowEdits::None,
+    };
+    let first_edited = edit_source(&app, &page_path, &page, "Metric overview 3", first_edits).await;
+    let second_edited = if let Some(index) = wire.second_update_page {
         let path = format!(
             "{library_path}/pages/{}",
             page_ids[index].as_str().expect("page ID")
         );
         let page = get_api(&app, &path).await;
-        edit_source(&app, &path, &page, "Source FINAL").await
+        let rows = if multiple_graphs {
+            RowEdits::FinalProvider
+        } else {
+            RowEdits::None
+        };
+        Some((
+            path.clone(),
+            edit_source(&app, &path, &page, "Source FINAL", rows).await,
+        ))
     } else {
-        edited
+        None
     };
+    let edited = second_edited
+        .as_ref()
+        .map_or(&first_edited, |(_, page)| page);
     app.reopen().await;
     let current = get_api(&app, &library_path).await;
     assert_eq!(current["revision"], edited["revision"]);
+    assert_eq!(
+        get_api(&app, &page_path).await["copied_graph_rows"],
+        first_edited["copied_graph_rows"]
+    );
+    if let Some((path, saved)) = &second_edited {
+        assert_eq!(
+            get_api(&app, path).await["copied_graph_rows"],
+            saved["copied_graph_rows"]
+        );
+    }
     reconnect(&app, connection, password).await;
-    let revision = if shape == Shape::FourPages {
+    let edited_source_count = source_count + usize::from(multiple_hosts);
+    if mixed_edits {
+        bind(
+            &app,
+            &root,
+            &current["revision"],
+            &items,
+            edited_source_count,
+        )
+        .await;
+    }
+    let revision = if four_pages {
         let update_path = format!("{root}/portable-publication/update-plan");
         let blocked = async |revision: &Value| {
             let (status, response) = app
@@ -818,7 +1010,7 @@ async fn exercise_flow(lab: Option<Lab>, shape: Shape) {
     } else {
         edited["revision"].clone()
     };
-    bind(&app, &root, &revision, &items, source_count).await;
+    bind(&app, &root, &revision, &items, edited_source_count).await;
     let update_id = update_rebind(
         &mut app, &wire, &root, connection, password, &revision, create_id,
     )
@@ -833,6 +1025,19 @@ async fn exercise_flow(lab: Option<Lab>, shape: Shape) {
         mapping
     );
     change_edge(&mut expected, ITEM_EDGE, "ITEMS._itemid");
+    if mixed_edits {
+        change_edge(&mut expected, PERIOD_EDGE, "LOCAL._timeperiod");
+        let rows: &[usize] = if multiple_hosts {
+            &[7, 3, 8, 1]
+        } else {
+            &[7, 3, 8]
+        };
+        replace_expected_rows(&mut expected, &items, 0, "ITEMS", rows);
+    }
+    if multiple_graphs {
+        replace_expected_rows(&mut expected, &items, 0, "PRIOD", &[0, 1, 8, 3, 4, 5, 6, 7]);
+        replace_expected_rows(&mut expected, &items, page_count - 1, "FINAL", &[6, 4]);
+    }
     if let Some(index) = wire.second_update_page {
         change_edge_on_page(&mut expected, index, ITEM_EDGE, "FINAL._itemid");
     }
@@ -843,7 +1048,7 @@ async fn exercise_flow(lab: Option<Lab>, shape: Shape) {
             source,
             read_dashboard(&client, url, token, source_id.as_str().expect("source ID")).await
         );
-        if matches!(shape, Shape::Expanded | Shape::FourPages) {
+        if shape == Shape::Expanded || four_pages {
             let ids = json!([source_id, dashboardid]);
             let removed =
                 rpc_call(&client, url, Some(token), "dashboard.delete", ids.clone()).await;
@@ -876,6 +1081,30 @@ async fn exercise_flow(lab: Option<Lab>, shape: Shape) {
     )
     .await;
     task.abort();
+}
+
+fn replace_expected_rows(
+    dashboard: &mut Value,
+    items: &[Value],
+    page: usize,
+    reference: &str,
+    order: &[usize],
+) {
+    let reference = api_field("reference", 1, reference);
+    let provider = dashboard["pages"][page]["widgets"]
+        .as_array_mut()
+        .expect("widgets")
+        .iter_mut()
+        .find(|widget| {
+            widget["fields"]
+                .as_array()
+                .expect("fields")
+                .contains(&reference)
+        })
+        .expect("edited provider");
+    let mut rows = chart_rows(items, order);
+    rows.push(reference);
+    provider["fields"] = json!(rows);
 }
 
 fn expected_copy(
@@ -938,7 +1167,7 @@ fn expected_copy(
     expected
 }
 
-async fn edit_source(app: &App, path: &str, page: &Value, title: &str) -> Value {
+async fn edit_source(app: &App, path: &str, page: &Value, title: &str, rows: RowEdits) -> Value {
     let widgets = page["bundle"]["project"]["root"]["widgets"]
         .as_array()
         .expect("draft widgets");
@@ -970,6 +1199,63 @@ async fn edit_source(app: &App, path: &str, page: &Value, title: &str) -> Value 
         }).collect::<Vec<_>>(),
     }});
     edit["page"]["widgets"][index]["graph_item_source_widget_id"] = selected["widget_id"].clone();
+    if matches!(
+        rows,
+        RowEdits::LinkedProvider | RowEdits::BothProviders | RowEdits::ExpandProviderAndReplace
+    ) {
+        let period = row["sources"]
+            .as_array()
+            .expect("period providers")
+            .iter()
+            .find(|provider| provider["title"] == "Source LOCAL")
+            .expect("same-page period provider");
+        assert_ne!(period["widget_id"], selected["widget_id"]);
+        edit["page"]["widgets"][index]["graph_period_source_widget_id"] =
+            period["widget_id"].clone();
+    }
+    if !matches!(rows, RowEdits::None) {
+        let mut patch_rows = |id: &Value, change: fn(&mut Vec<Value>)| {
+            let graph = &page["copied_graph_rows"][id.as_str().expect("provider ID")];
+            assert_eq!(graph["state"], "editable");
+            let mut datasets = graph["datasets"].clone();
+            change(datasets[0]["rows"].as_array_mut().expect("ordinary rows"));
+            let provider = widgets
+                .iter()
+                .position(|widget| widget["id"] == *id)
+                .expect("provider position");
+            edit["page"]["widgets"][provider]["graph_rows"] = datasets;
+        };
+        patch_rows(&selected["widget_id"], |rows| rows.swap(0, 1));
+        if matches!(
+            rows,
+            RowEdits::BothProviders | RowEdits::ExpandProviderAndReplace
+        ) {
+            let selected_id = selected["widget_id"].as_str().expect("new provider ID");
+            let replacement =
+                page["copied_graph_rows"][selected_id]["datasets"][0]["rows"][2].clone();
+            let old_id = row["source_widget_id"].as_str().expect("old provider ID");
+            let old = &page["copied_graph_rows"][old_id];
+            assert_eq!(old["state"], "editable");
+            if matches!(rows, RowEdits::ExpandProviderAndReplace) {
+                let added = old["datasets"][0]["rows"][1].clone();
+                let provider = widgets
+                    .iter()
+                    .position(|widget| widget["id"] == selected["widget_id"])
+                    .expect("new provider position");
+                edit["page"]["widgets"][provider]["graph_rows"][0]["rows"]
+                    .as_array_mut()
+                    .expect("edited rows")
+                    .push(added);
+            }
+            let mut datasets = old["datasets"].clone();
+            datasets[0]["rows"][2] = replacement;
+            let provider = widgets
+                .iter()
+                .position(|widget| widget["id"] == old_id)
+                .expect("old provider position");
+            edit["page"]["widgets"][provider]["graph_rows"] = datasets;
+        }
+    }
     let (status, edited) = app
         .editor_call(path, lease["token"].as_str().expect("lease"), edit)
         .await;
@@ -990,6 +1276,26 @@ async fn update_rebind(
     let confirm_path = format!("{root}/publication/confirm");
     let update_input = json!({"connection_id":connection,"revision":revision,
         "intent":{"kind":"update_created","deployment_id":deployment}});
+    if wire.added_host.is_some() {
+        let plan = post_api(app, &plan_path, update_input.clone(), StatusCode::OK).await;
+        wire.missing_host.store(true, SeqCst);
+        let (status, blocked) = app
+            .call(
+                "POST",
+                &confirm_path,
+                Some(json!({
+                    "handle":plan["handle"],"plan_id":plan["plan"]["plan_id"],"confirmed":true
+                })),
+            )
+            .await;
+        wire.missing_host.store(false, SeqCst);
+        assert_eq!(wire.updates.load(SeqCst), 0);
+        assert!(
+            (status == StatusCode::CONFLICT && blocked["code"] == "portable_lld_review_invalid")
+                || (status == StatusCode::OK && blocked["state"] == "failed_before_send"),
+            "{status}: {blocked}"
+        );
+    }
     if wire.second_update_page.is_some() {
         let plan = post_api(app, &plan_path, update_input.clone(), StatusCode::OK).await;
         wire.remote_renamed.store(true, SeqCst);
@@ -1035,6 +1341,10 @@ async fn update_rebind(
     let conflicts = [
         Some((0, ITEM_EDGE, "OTHER._itemid")),
         Some((0, PERIOD_EDGE, "PRIOD._itemid")),
+        wire.mixed_edits
+            .then_some((0, PERIOD_EDGE, "ITEMS._timeperiod")),
+        wire.mixed_edits
+            .then_some((0, PERIOD_EDGE, "GHOST._timeperiod")),
         wire.other_linked_page
             .map(|page| (page, ITEM_EDGE, "FINAL._itemid")),
         wire.other_linked_page
@@ -1063,7 +1373,8 @@ async fn update_rebind(
         );
     }
     let plan = post_api(app, &plan_path, update_input.clone(), StatusCode::OK).await;
-    wire.missing_item.store(true, SeqCst);
+    *wire.missing_item.lock().expect("missing item") =
+        Some(InventoryGap::DraftReview(wire.dropped_item.clone()));
     let blocked = post_api(
         app,
         &confirm_path,
@@ -1073,23 +1384,62 @@ async fn update_rebind(
         StatusCode::CONFLICT,
     )
     .await;
-    wire.missing_item.store(false, SeqCst);
+    *wire.missing_item.lock().expect("missing item") = None;
     assert_eq!(blocked["code"], "portable_lld_review_invalid", "{blocked}");
     assert_eq!(wire.updates.load(SeqCst), 0);
+    if let Some(item) = &wire.previous_only_item {
+        let plan = post_api(app, &plan_path, update_input.clone(), StatusCode::OK).await;
+        *wire.missing_item.lock().expect("missing item") =
+            Some(InventoryGap::GraphProof(item.clone()));
+        let blocked = post_api(
+            app,
+            &confirm_path,
+            json!({"handle":plan["handle"],"plan_id":plan["plan"]["plan_id"],"confirmed":true}),
+            StatusCode::OK,
+        )
+        .await;
+        *wire.missing_item.lock().expect("missing item") = None;
+        assert_eq!(blocked["state"], "failed_before_send", "{blocked}");
+        let id = blocked["operation_id"]
+            .as_str()
+            .expect("old source failure operation");
+        assert_eq!(
+            get_api(app, &format!("/api/publication/journal/{id}")).await["sends"],
+            0
+        );
+        assert_eq!(wire.updates.load(SeqCst), 0);
+    }
     let plan = post_api(app, &plan_path, update_input.clone(), StatusCode::OK).await;
     let update_id = plan["plan"]["plan_id"].as_str().expect("update plan");
     let changes = plan["plan"]["changes"].as_array().expect("diff");
     assert_eq!(
         changes.len(),
         1 + usize::from(wire.second_update_page.is_some())
+            + 3 * usize::from(wire.mixed_edits)
+            + 3 * usize::from(wire.multiple_graphs)
+            + 2 * usize::from(wire.added_host.is_some())
     );
-    assert_eq!(changes[0]["name"], ITEM_EDGE);
-    assert_eq!(changes[0]["before"], "PRIOD._itemid");
-    assert_eq!(changes[0]["after"], "ITEMS._itemid");
+    let has_change = |field, before, after| {
+        changes.iter().any(|change| {
+            change["name"] == field && change["before"] == before && change["after"] == after
+        })
+    };
+    assert!(has_change(ITEM_EDGE, "PRIOD._itemid", "ITEMS._itemid"));
     if wire.second_update_page.is_some() {
-        assert_eq!(changes[1]["name"], ITEM_EDGE);
-        assert_eq!(changes[1]["before"], "SIXTH._itemid");
-        assert_eq!(changes[1]["after"], "FINAL._itemid");
+        assert!(has_change(ITEM_EDGE, "SIXTH._itemid", "FINAL._itemid"));
+    }
+    if wire.mixed_edits {
+        assert!(has_change(
+            PERIOD_EDGE,
+            "PRIOD._timeperiod",
+            "LOCAL._timeperiod"
+        ));
+        assert!(
+            changes
+                .iter()
+                .any(|change| change["name"] == "ds.0.itemids.0"
+                    && change["widget"] == "Metric overview 3")
+        );
     }
     let confirmation = json!({
         "handle":plan["handle"],"plan_id":update_id,"confirmed":true

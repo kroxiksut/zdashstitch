@@ -1,6 +1,7 @@
 {
   "copied_graph.title": { "message": "Ряды скопированного графика", "placeholders": {} },
   "copied_graph.linked_item_source": { "message": "Виджет-источник элемента данных", "placeholders": {} },
+  "copied_graph.linked_period_source": { "message": "Виджет-источник периода времени", "placeholders": {} },
   "copied_graph.linked_item_source_preview": { "message": "Изменение источника: {before} → {after}. Сохраните черновик, чтобы применить выбор.", "placeholders": { "before": "text", "after": "text" } },
   "copied_graph.linked_item_source_option": { "message": "{title} ({number})", "placeholders": { "title": "text", "number": "number" } },
   "copied_graph.linked_item_source_invalid": { "message": "Не удалось сохранить связь. Выберите доступный виджет-источник на этой же странице.", "placeholders": {} },

@@ -94,6 +94,7 @@ use crate::publisher::{
     FindingSeverity, FindingSubject, JournalState, PlanInvalidReason, plan_nonce,
 };
 use crate::replace_host::{SessionContext, materialize_local_operations};
+use crate::workcopy::blueprint::AddWidgetEntry;
 use crate::workcopy::formats::{CreatedDashboardRecord, WorkcopyFile};
 use crate::workcopy::operations::Operation;
 use crate::workcopy::{DraftKind, WorkcopyError, WorkcopyService, now_ms};
@@ -143,9 +144,17 @@ pub struct SaveAsCopySource {
 impl WorkcopyService {
     fn eight_zero_copy_source(&self, local_id: &str) -> Result<EightZeroCopySource, WorkcopyError> {
         let (file, base, operations) = self.load_log(local_id)?;
+        let blueprints: Vec<_> = operations
+            .iter()
+            .filter_map(|operation| match operation {
+                Operation::AddWidget(entry) => Some(entry),
+                _ => None,
+            })
+            .collect();
         if operations
             .iter()
-            .any(|op| matches!(op, Operation::Style(_) | Operation::AddWidget(_)))
+            .any(|op| matches!(op, Operation::Style(_)))
+            || (!blueprints.is_empty() && blueprints.len() != operations.len())
         {
             return Err(WorkcopyError::new("reusable_workcopy_publish_unsupported"));
         }
@@ -156,7 +165,15 @@ impl WorkcopyService {
             return Err(WorkcopyError::new("write_contract_unverified")
                 .with("contract", "clone_dashboard_8_0_0"));
         }
-        let local = materialize_local_operations(base.clone(), &operations)?;
+        let (local, local_fingerprint) = if !blueprints.is_empty() {
+            // The adapter materializes the addition after validating its shape.
+            // The operation digest also commits to the locally selected binding.
+            (base.clone(), AddWidgetEntry::copy_fingerprint(&blueprints)?)
+        } else {
+            let local = materialize_local_operations(base.clone(), &operations)?;
+            let fingerprint = local.fingerprint().to_owned();
+            (local, fingerprint)
+        };
         let has_replacement = operations
             .iter()
             .any(|op| matches!(op, Operation::ReplaceHost(_)));
@@ -164,6 +181,8 @@ impl WorkcopyService {
             file,
             base,
             local,
+            local_fingerprint,
+            blueprints: blueprints.into_iter().cloned().collect(),
             has_replacement,
         })
     }
@@ -176,7 +195,7 @@ impl WorkcopyService {
         Ok(SaveAsCopySource {
             revision: source.file.revision,
             base_fingerprint: source.base.fingerprint().to_owned(),
-            local_fingerprint: source.local.fingerprint().to_owned(),
+            local_fingerprint: source.local_fingerprint,
         })
     }
 }
@@ -185,6 +204,8 @@ struct EightZeroCopySource {
     file: WorkcopyFile,
     base: VersionedDashboardSnapshot,
     local: VersionedDashboardSnapshot,
+    local_fingerprint: String,
+    blueprints: Vec<AddWidgetEntry>,
     has_replacement: bool,
 }
 
@@ -1127,7 +1148,7 @@ pub async fn plan_eight_zero_save_as_copy(
     }
     if request.revision != source.file.revision
         || request.base_fingerprint != source.base.fingerprint()
-        || request.local_fingerprint != source.local.fingerprint()
+        || request.local_fingerprint != source.local_fingerprint
     {
         return Err(invalid(PlanInvalidReason::DraftChanged));
     }
@@ -1174,7 +1195,11 @@ pub async fn plan_eight_zero_save_as_copy(
     let compatibility = create_report(
         &source.local,
         DraftKind::Dashboard,
-        Some(CreateReportScope::EightZeroClone),
+        Some(if source.blueprints.is_empty() {
+            CreateReportScope::EightZeroClone
+        } else {
+            CreateReportScope::EightZeroCopyAdditions
+        }),
         &request.target_name,
         name_check,
         context.capabilities(),
@@ -1183,21 +1208,47 @@ pub async fn plan_eight_zero_save_as_copy(
     if !compatibility.allows_publication() {
         return Err(CreatePlanError::Incompatible(compatibility));
     }
-    let create = gateway
-        .verify_eight_zero_save_as_copy(
-            &source.base,
-            &source.local,
-            &request.target_name,
-            restore_access,
-        )
-        .await
-        .map_err(CreatePlanError::Adapter)?;
+    let create = if let Some(first) = source.blueprints.first() {
+        let additions = source
+            .blueprints
+            .iter()
+            .map(|entry| {
+                let (widget, bindings, None) = entry
+                    .publication_input()
+                    .filter(|_| entry.page_id == first.page_id)
+                    .ok_or_else(unsupported_copy_blueprint)?
+                else {
+                    return Err(unsupported_copy_blueprint());
+                };
+                Ok((widget, bindings))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        gateway
+            .verify_eight_zero_save_as_copy_with_widgets(
+                &source.base,
+                &first.page_id,
+                additions,
+                &request.target_name,
+                restore_access,
+            )
+            .await
+    } else {
+        gateway
+            .verify_eight_zero_save_as_copy(
+                &source.base,
+                &source.local,
+                &request.target_name,
+                restore_access,
+            )
+            .await
+    }
+    .map_err(CreatePlanError::Adapter)?;
     let binding = CreateBinding {
         local_id: request.local_id.clone(),
         connection_id: request.connection_id.clone(),
         revision: source.file.revision,
         base_fingerprint: source.file.base.fingerprint,
-        local_fingerprint: source.local.fingerprint().to_owned(),
+        local_fingerprint: source.local_fingerprint,
         source_dashboardid: source.base.dashboard_id().to_owned(),
         clone: None,
     };
@@ -1208,6 +1259,10 @@ pub async fn plan_eight_zero_save_as_copy(
         binding,
         request.session,
     ))
+}
+
+fn unsupported_copy_blueprint() -> CreatePlanError {
+    CreatePlanError::Workcopy(WorkcopyError::new("reusable_blueprint_shape_unsupported"))
 }
 
 fn check_draft(inputs: &CreatePlanInputs<'_>) -> Result<(), CreatePlanError> {
@@ -1251,6 +1306,7 @@ fn create_scope<'a>(inputs: &CreatePlanInputs<'a>) -> Option<CreateScope<'a>> {
 enum CreateReportScope<'a> {
     CopiedPages(CreateScope<'a>),
     EightZeroClone,
+    EightZeroCopyAdditions,
 }
 
 /// Capability checks and findings of a create (no prose; the UI renders
@@ -1299,6 +1355,9 @@ fn create_report(
         let requirements = match scope {
             CreateReportScope::EightZeroClone => {
                 zdashstitch_zabbix::eight_zero_clone_create_requirements(local, target_name)
+            }
+            CreateReportScope::EightZeroCopyAdditions => {
+                zdashstitch_zabbix::eight_zero_copy_additions_requirements(local, target_name)
             }
             CreateReportScope::CopiedPages(scope) => {
                 create_requirements_for(local, scope, target_name)
@@ -1436,7 +1495,8 @@ impl PreparedCreateSend {
 }
 
 /// The draft is still exactly the planned one.
-fn draft_unchanged(service: &WorkcopyService, binding: &CreateBinding) -> bool {
+fn draft_unchanged(service: &WorkcopyService, plan: &ConfirmedCreatePlan) -> bool {
+    let binding = &plan.binding;
     if binding.source_dashboardid.is_empty() {
         return service.portable_draft_matches(
             &binding.local_id,
@@ -1453,6 +1513,16 @@ fn draft_unchanged(service: &WorkcopyService, binding: &CreateBinding) -> bool {
             && branch.draft().base().fingerprint() == binding.base_fingerprint
             && branch.local().fingerprint() == binding.local_fingerprint
             && service.validate_saved_clone_current(&branch).is_ok();
+    }
+    if plan.create.is_scoped_snapshot_copy() {
+        return service
+            .eight_zero_copy_source(&binding.local_id)
+            .is_ok_and(|source| {
+                source.file.revision == binding.revision
+                    && source.file.base.fingerprint == binding.base_fingerprint
+                    && source.file.source.connection_id == binding.connection_id
+                    && source.local_fingerprint == binding.local_fingerprint
+            });
     }
     let Ok(file) = service.load(&binding.local_id) else {
         return false;
@@ -1509,7 +1579,7 @@ fn prepare_create_send(
     if stage.generation() != plan.session {
         return Err(plan.refusal(PlanInvalidReason::SessionEnded));
     }
-    if !draft_unchanged(service, &plan.binding) {
+    if !draft_unchanged(service, &plan) {
         return Err(plan.refusal(PlanInvalidReason::DraftChanged));
     }
     if client.publication_context().binding_fingerprint() != plan.create.authority_fingerprint()
@@ -1553,7 +1623,7 @@ where
     if stage.generation() != plan.session {
         return plan.refuse(PlanInvalidReason::SessionEnded);
     }
-    if !draft_unchanged(service, &plan.binding) {
+    if !draft_unchanged(service, &plan) {
         return plan.refuse(PlanInvalidReason::DraftChanged);
     }
     let mut draft_changed = false;
@@ -1575,7 +1645,7 @@ where
             }
             client
                 .create_verified_clone_dashboard(&plan.create, base, || {
-                    draft_changed = !draft_unchanged(service, &plan.binding);
+                    draft_changed = !draft_unchanged(service, &plan);
                     !draft_changed && before_send()
                 })
                 .await
@@ -1590,10 +1660,10 @@ where
                             .await
                             .is_ok()
                             && stage.generation() == plan.session
-                            && draft_unchanged(service, &plan.binding)
+                            && draft_unchanged(service, &plan)
                     },
                     || {
-                        draft_changed = !draft_unchanged(service, &plan.binding);
+                        draft_changed = !draft_unchanged(service, &plan);
                         bindings_changed = !service.portable_lld_binding_state_matches(evidence);
                         !draft_changed && !bindings_changed && before_send()
                     },

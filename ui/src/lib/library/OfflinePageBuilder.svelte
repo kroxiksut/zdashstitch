@@ -205,7 +205,9 @@
       graphLinkError = graphRowsError === 'links' && widgets.some((widget) => {
         if (widget.kind !== 'preserved') return false;
         const graph = opened?.copied_graph_rows?.[widget.widget_id];
-        return graph?.state === 'linked_item' && widget.graph_item_source_widget_id !== graph.source_widget_id;
+        return graph?.state === 'linked_item' &&
+          (widget.graph_item_source_widget_id !== graph.source_widget_id
+            || widget.graph_period_source_widget_id !== graph.period_source_widget_id);
       });
       pageError = conflict || removalDependency || dashboardSourcesConflict || graphRowsError !== null || code === 'offline_page_edit_lost'
         ? null : code === 'offline_page_invalid' ? 'offline_builder.save_invalid' : 'offline_builder.error';
@@ -292,13 +294,15 @@
     graphRowsError = null;
     commitChange('editor.op.edit_field');
   }
-  function changeGraphItemSource(id: string, sourceId: string): void {
+  function changeGraphSource(id: string, sourceId: string, period: boolean): void {
     const graph = opened?.copied_graph_rows?.[id];
     if (!canEdit || busy || conflict || graph?.state !== 'linked_item'
+      || (period && graph.period_source_widget_id === undefined)
       || !graph.sources.some((source) => source.widget_id === sourceId)
       || !widgets.some((widget) => widget.widget_id === sourceId)) return;
+    const field = period ? 'graph_period_source_widget_id' : 'graph_item_source_widget_id';
     widgets = widgets.map((widget) => widget.kind === 'preserved' && widget.widget_id === id
-      ? { ...widget, graph_item_source_widget_id: sourceId } : widget);
+      ? { ...widget, [field]: sourceId } : widget);
     graphRowsError = null;
     graphLinkError = false;
     commitChange('editor.op.edit_field');
@@ -865,22 +869,28 @@
               onchange={(datasets) => changeCopiedGraphRows(inspectedWidget.widget_id, datasets)} />
           {/key}
         {:else if graph?.state === 'linked_item'}
-          {@const activeSource = inspectedWidget.graph_item_source_widget_id ?? graph.source_widget_id}
-          <label for="copied-graph-item-source">{i18n.t('copied_graph.linked_item_source')}</label>
-          <select id="copied-graph-item-source" value={activeSource} disabled={busy || conflict || !canEdit}
-            onchange={(event) => changeGraphItemSource(inspectedWidget.widget_id, event.currentTarget.value)}>
-            {#each graph.sources as source (source.widget_id)}
-              <option value={source.widget_id} disabled={!widgets.some((widget) => widget.widget_id === source.widget_id)}>
-                {linkedGraphSourceLabel(graph.sources, source.widget_id)}
-              </option>
-            {/each}
-          </select>
-          {#if activeSource !== graph.source_widget_id}
-            <p role="status">{i18n.t('copied_graph.linked_item_source_preview', {
-              before: linkedGraphSourceLabel(graph.sources, graph.source_widget_id),
-              after: linkedGraphSourceLabel(graph.sources, activeSource)
-            })}</p>
-          {/if}
+          {#each [false, true] as period (period)}
+            {@const original = period ? graph.period_source_widget_id : graph.source_widget_id}
+            {@const active = (period ? inspectedWidget.graph_period_source_widget_id : inspectedWidget.graph_item_source_widget_id) ?? original}
+            {@const controlId = period ? 'copied-graph-period-source' : 'copied-graph-item-source'}
+            {#if original !== undefined && active !== undefined}
+              <label for={controlId}>{period ? i18n.t('copied_graph.linked_period_source') : i18n.t('copied_graph.linked_item_source')}</label>
+              <select id={controlId} value={active} disabled={busy || conflict || !canEdit}
+                onchange={(event) => changeGraphSource(inspectedWidget.widget_id, event.currentTarget.value, period)}>
+                {#each graph.sources as source (source.widget_id)}
+                  <option value={source.widget_id} disabled={!widgets.some((widget) => widget.widget_id === source.widget_id)}>
+                    {linkedGraphSourceLabel(graph.sources, source.widget_id)}
+                  </option>
+                {/each}
+              </select>
+              {#if active !== original}
+                <p role="status">{i18n.t('copied_graph.linked_item_source_preview', {
+                  before: linkedGraphSourceLabel(graph.sources, original),
+                  after: linkedGraphSourceLabel(graph.sources, active)
+                })}</p>
+              {/if}
+            {/if}
+          {/each}
         {:else if graph?.state === 'blocked'}
           <p>{i18n.t('copied_graph.blocked', { reason: graph.reason })}</p>
         {/if}

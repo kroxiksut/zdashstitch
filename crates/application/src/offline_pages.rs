@@ -85,6 +85,8 @@ pub enum WidgetChoice {
         graph_rows: Option<Vec<GraphDatasetRows>>,
         #[serde(default)]
         graph_item_source_widget_id: Option<String>,
+        #[serde(default)]
+        graph_period_source_widget_id: Option<String>,
     },
 }
 
@@ -1121,7 +1123,7 @@ fn compose_with_removed(
     }
     let mut widgets = Vec::new();
     let mut widget_ids = BTreeSet::new();
-    let mut linked_item_edits = Vec::new();
+    let mut linked_source_edits = Vec::new();
     let blocked_graph =
         |reason| WorkcopyError::new("offline_copied_graph_rows_blocked").with("reason", reason);
     for (index, choice) in request.widgets.into_iter().enumerate() {
@@ -1223,13 +1225,15 @@ fn compose_with_removed(
                 patterns,
                 graph_rows,
                 graph_item_source_widget_id,
+                graph_period_source_widget_id,
                 ..
             } => {
                 let Some(widget @ Widget::Zabbix { .. }) = previous else {
                     return Err(invalid());
                 };
                 let mut retained = widget.clone();
-                if let Some(provider) = graph_item_source_widget_id {
+                if graph_item_source_widget_id.is_some() || graph_period_source_widget_id.is_some()
+                {
                     if !patterns.is_empty() {
                         return Err(blocked_graph("patterns"));
                     }
@@ -1241,10 +1245,22 @@ fn compose_with_removed(
                         return Err(corrupt());
                     };
                     match existing.inspect_copied_graph(page, widget) {
-                        Some(CopiedGraphRows::LinkedItem { sources, .. })
-                            if sources.iter().any(|source| source.widget_id == provider) =>
+                        Some(CopiedGraphRows::LinkedItem {
+                            sources,
+                            period_source_widget_id,
+                            ..
+                        }) if (graph_period_source_widget_id.is_none()
+                            || period_source_widget_id.is_some())
+                            && [&graph_item_source_widget_id, &graph_period_source_widget_id]
+                                .into_iter()
+                                .flatten()
+                                .all(|id| sources.iter().any(|source| source.widget_id == *id)) =>
                         {
-                            linked_item_edits.push((widget_id, provider));
+                            linked_source_edits.push((
+                                widget_id,
+                                graph_item_source_widget_id,
+                                graph_period_source_widget_id,
+                            ));
                         }
                         Some(CopiedGraphRows::Blocked { reason }) => {
                             return Err(blocked_graph(reason));
@@ -1301,11 +1317,12 @@ fn compose_with_removed(
         };
         widgets.push(widget);
     }
-    for (consumer, provider) in linked_item_edits {
-        copied_graph_rows::rebind_linked_item(
+    for (consumer, item, period) in linked_source_edits {
+        copied_graph_rows::rebind_linked_sources(
             &mut widgets,
             &consumer,
-            &provider,
+            item.as_deref(),
+            period.as_deref(),
             &request.roles,
             &catalogs,
         )
@@ -2097,6 +2114,7 @@ mod tests {
                         patterns: BTreeMap::new(),
                         graph_rows: None,
                         graph_item_source_widget_id: None,
+                        graph_period_source_widget_id: None,
                     },
                 })
                 .collect(),
@@ -2104,7 +2122,7 @@ mod tests {
     }
 
     #[test]
-    fn linked_item_source_selection_is_scoped_to_retained_graphs_and_reopens() {
+    fn linked_sources_are_scoped_to_retained_graphs_and_reopen_independently() {
         use crate::offline_preview::{ConvertedDraft, ObservedVersion, PreviewEvidence};
         use serde_json::json;
 
@@ -2192,18 +2210,20 @@ mod tests {
         assert_eq!(
             json!(view.copied_graph_rows["consumer"]),
             json!({
-                "state":"linked_item", "source_widget_id":"from",
+                "state":"linked_item", "source_widget_id":"from", "period_source_widget_id":"from",
                 "sources": [{"widget_id":"from","title":"from"},{"widget_id":"to","title":"to"}]
             })
         );
-        let edit = |source: &str| {
-            let mut request = request_for(&page);
+        let edit = |page: &OfflinePage, item: Option<&str>, period: Option<&str>| {
+            let mut request = request_for(page);
             if let WidgetChoice::Preserved {
                 graph_item_source_widget_id,
+                graph_period_source_widget_id,
                 ..
             } = &mut request.widgets[1]
             {
-                *graph_item_source_widget_id = Some(source.to_owned());
+                *graph_item_source_widget_id = item.map(str::to_owned);
+                *graph_period_source_widget_id = period.map(str::to_owned);
             } else {
                 panic!("consumer");
             }
@@ -2213,14 +2233,16 @@ mod tests {
                 confirmed_widget_removals: vec![],
             }
         };
-        for source in ["does-not-exist", "consumer", "OTHER._itemid"] {
-            let error = store
-                .update(&page.local_id, edit(source))
-                .err()
-                .unwrap_or_else(|| panic!("accepted {source}"));
-            assert_eq!(error.code(), "offline_copied_graph_rows_blocked");
+        for source in ["does-not-exist", "consumer", "OTHER._timeperiod"] {
+            for (item, period) in [(Some(source), None), (None, Some(source))] {
+                let error = store
+                    .update(&page.local_id, edit(&page, item, period))
+                    .err()
+                    .unwrap_or_else(|| panic!("accepted {source}"));
+                assert_eq!(error.code(), "offline_copied_graph_rows_blocked");
+            }
         }
-        let mut removing_source = edit("to");
+        let mut removing_source = edit(&page, None, Some("to"));
         removing_source
             .confirmed_widget_removals
             .push("to".to_owned());
@@ -2232,8 +2254,14 @@ mod tests {
                 .map(|error| error.code()),
             Some("offline_copied_graph_rows_blocked")
         );
+        let first = store
+            .update(&page.local_id, edit(&page, Some("to"), None))
+            .unwrap_or_else(|error| panic!("{error}"));
+        let mut change_period = edit(&first, None, Some("to"));
+        change_period.expected_revision = page.revision;
+        assert!(store.update(&page.local_id, change_period).is_err());
         store
-            .update(&page.local_id, edit("to"))
+            .update(&page.local_id, edit(&first, None, Some("to")))
             .unwrap_or_else(|error| panic!("{error}"));
         let reopened = store
             .get(&page.local_id)
@@ -2245,6 +2273,10 @@ mod tests {
             json!(reopened.copied_graph_rows["consumer"])["source_widget_id"],
             "to"
         );
+        assert_eq!(
+            json!(reopened.copied_graph_rows["consumer"])["period_source_widget_id"],
+            "to"
+        );
         let ProjectRoot::Page(page) = &reopened.page.bundle.project.root else {
             panic!("page")
         };
@@ -2252,7 +2284,7 @@ mod tests {
             copied_graph_rows::graph_fields(&page.widgets[1]).unwrap_or_else(|| panic!("consumer"));
         assert_eq!(
             json!(fields[3].value),
-            json!({"kind":"string","value":"FIRST._timeperiod"})
+            json!({"kind":"string","value":"OTHER._timeperiod"})
         );
     }
 

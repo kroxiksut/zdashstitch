@@ -22,6 +22,42 @@ pub(crate) struct PatternSpec {
 }
 
 impl PatternSpec {
+    pub(in crate::create) fn exact_single_host(host: &str, item: &str) -> Option<Self> {
+        let valid = |name: &str| {
+            !name.is_empty()
+                && name.len() <= 255
+                && name.is_ascii()
+                && !name
+                    .chars()
+                    .any(|ch| ch.is_control() || matches!(ch, '*' | '{' | '}'))
+        };
+        (valid(host) && valid(item)).then(|| Self {
+            hosts: vec![host.into()],
+            item: item.into(),
+            tags: SvgGraphItemTagFilter::default(),
+            problem_selector: None,
+        })
+    }
+
+    pub(in crate::create) fn exact_single_item<'a>(
+        &'a self,
+        proof: &'a PatternInputs,
+        hostid: &str,
+    ) -> Option<(&'a str, &'a str)> {
+        let ([name], [host], [item]) = (
+            self.hosts.as_slice(),
+            proof.host_mask_hits.as_slice(),
+            proof.renderer_items.as_slice(),
+        ) else {
+            return None;
+        };
+        (host.hostid == hostid
+            && host.name == *name
+            && item["hostid"] == hostid
+            && item["name_resolved"] == self.item)
+            .then_some((item["itemid"].as_str()?, self.item.as_str()))
+    }
+
     pub(super) fn plain_dataset(fields: &[Value], index: u32) -> Option<Self> {
         let field = |tail: &str, kind| field_value(fields, &format!("ds.{index}.{tail}"), kind);
         if !(4..=6).contains(&fields.len()) || uint(field("dataset_type", 0)?)? != 1 {

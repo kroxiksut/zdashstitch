@@ -401,7 +401,7 @@ pub async fn reconcile_create(
         if source.base.connection_id() != entry.connection_id
             || (source.base.fingerprint() != entry.source_fingerprint
                 && (source.file.revision != binding.revision
-                    || source.local.fingerprint() != entry.source_fingerprint))
+                    || source.local_fingerprint != entry.source_fingerprint))
         {
             return Err(JournalError::new("clone_read_back_unverified"));
         }

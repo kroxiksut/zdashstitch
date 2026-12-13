@@ -18,7 +18,9 @@ use crate::workcopy::WorkcopyError;
 // editing limit or a claim about Zabbix's limits.
 const VERIFIED_PUBLISH_ROWS: usize = 6;
 pub(crate) const ITEM_REFERENCE: &str = "ds.0.itemids.0._reference";
+pub(crate) const PERIOD_REFERENCE: &str = "time_period._reference";
 const ITEM_CHANNEL: &str = "._itemid";
+const PERIOD_CHANNEL: &str = "._timeperiod";
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -61,6 +63,8 @@ pub enum CopiedGraphRows {
     },
     LinkedItem {
         source_widget_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        period_source_widget_id: Option<String>,
         sources: Vec<GraphItemSource>,
     },
     Blocked {
@@ -93,7 +97,7 @@ fn reference_value(field: &ZabbixWidgetField) -> Option<&str> {
     None
 }
 
-fn linked_item_code(widget: &Widget) -> Option<&str> {
+fn linked_codes(widget: &Widget) -> Option<(&str, Option<&str>)> {
     let Widget::Zabbix {
         registry_state: RegistryState::Known,
         ..
@@ -102,23 +106,28 @@ fn linked_item_code(widget: &Widget) -> Option<&str> {
         return None;
     };
     let mut names = BTreeSet::new();
-    let mut code = None;
+    let mut item = None;
+    let mut period = None;
     for field in graph_fields(widget)? {
         if field.registry_state != RegistryState::Known || !names.insert(field.name.as_str()) {
             return None;
         }
         match (field.name.as_str(), &field.value) {
-            (ITEM_REFERENCE, _) => code = Some(reference_value(field)?.strip_suffix(ITEM_CHANNEL)?),
+            (ITEM_REFERENCE, _) => item = Some(reference_value(field)?.strip_suffix(ITEM_CHANNEL)?),
             ("ds.0.dataset_type", FieldValue::Integer { value: 0 }) if field.field_type == 0 => {}
             ("ds.0.color.0", _) if valid_color(reference_value(field)?) => {}
             ("reference", _) if valid_code(reference_value(field)?) => {}
-            ("time_period._reference", _)
-                if valid_code(reference_value(field)?.strip_suffix("._timeperiod")?) => {}
+            (PERIOD_REFERENCE, _) => {
+                let code = reference_value(field)?.strip_suffix(PERIOD_CHANNEL)?;
+                period = Some(code).filter(|code| valid_code(code));
+                period?;
+            }
             _ => return None,
         }
     }
-    let code = code.filter(|code| valid_code(code))?;
-    (names.contains("ds.0.dataset_type") && names.contains("ds.0.color.0")).then_some(code)
+    let item = item.filter(|code| valid_code(code))?;
+    (names.contains("ds.0.dataset_type") && names.contains("ds.0.color.0"))
+        .then_some((item, period))
 }
 
 struct ItemProvider<'a> {
@@ -127,13 +136,19 @@ struct ItemProvider<'a> {
     code: &'a str,
 }
 
+struct Sources<'a> {
+    choices: Vec<ItemProvider<'a>>,
+    item: &'a str,
+    period: Option<&'a str>,
+}
+
 fn item_sources<'a>(
     widget: &Widget,
     siblings: &'a [Widget],
     roles: &BTreeMap<String, Role>,
     catalogs: &BTreeMap<String, MetricCatalog>,
-) -> Option<(Vec<ItemProvider<'a>>, &'a str)> {
-    let selected = linked_item_code(widget)?;
+) -> Option<Sources<'a>> {
+    let (item_code, period_code) = linked_codes(widget)?;
     let mut codes = BTreeSet::new();
     let mut choices = Vec::new();
     for sibling in siblings {
@@ -166,8 +181,19 @@ fn item_sources<'a>(
             }
         }
     }
-    let selected_id = choices.iter().find(|choice| choice.code == selected)?.id;
-    Some((choices, selected_id))
+    let find_id = |code| {
+        choices
+            .iter()
+            .find(|choice| choice.code == code)
+            .map(|choice| choice.id)
+    };
+    let item = find_id(item_code)?;
+    let period = period_code.and_then(find_id);
+    Some(Sources {
+        choices,
+        item,
+        period,
+    })
 }
 
 pub(crate) fn inspect_linked_item(
@@ -187,9 +213,11 @@ pub(crate) fn inspect_linked_item(
         return Some(CopiedGraphRows::Blocked { reason: "version" });
     }
     Some(match item_sources(widget, siblings, roles, catalogs) {
-        Some((choices, selected)) => CopiedGraphRows::LinkedItem {
-            source_widget_id: selected.to_owned(),
-            sources: choices
+        Some(sources) => CopiedGraphRows::LinkedItem {
+            source_widget_id: sources.item.to_owned(),
+            period_source_widget_id: sources.period.map(str::to_owned),
+            sources: sources
+                .choices
                 .into_iter()
                 .map(|choice| GraphItemSource {
                     widget_id: choice.id.to_owned(),
@@ -201,24 +229,39 @@ pub(crate) fn inspect_linked_item(
     })
 }
 
-pub(crate) fn rebind_linked_item(
+pub(crate) fn rebind_linked_sources(
     widgets: &mut [Widget],
     consumer: &str,
-    provider: &str,
+    item: Option<&str>,
+    period: Option<&str>,
     roles: &BTreeMap<String, Role>,
     catalogs: &BTreeMap<String, MetricCatalog>,
 ) -> Option<()> {
     let index = widgets.iter().position(|widget| widget.id() == consumer)?;
-    let (choices, _) = item_sources(&widgets[index], widgets, roles, catalogs)?;
-    let code = choices.iter().find(|choice| choice.id == provider)?.code;
-    let value = format!("{code}{ITEM_CHANNEL}");
+    let sources = item_sources(&widgets[index], widgets, roles, catalogs)?;
+    if period.is_some() && sources.period.is_none() {
+        return None;
+    }
+    let mut edits = Vec::new();
+    for (provider, field, channel) in [
+        (item, ITEM_REFERENCE, ITEM_CHANNEL),
+        (period, PERIOD_REFERENCE, PERIOD_CHANNEL),
+    ] {
+        if let Some(provider) = provider {
+            let code = sources
+                .choices
+                .iter()
+                .find(|choice| choice.id == provider)?
+                .code;
+            edits.push((field, format!("{code}{channel}")));
+        }
+    }
     let Widget::Zabbix { fields, .. } = &mut widgets[index] else {
         return None;
     };
-    fields
-        .iter_mut()
-        .find(|field| field.name == ITEM_REFERENCE)?
-        .value = FieldValue::String { value };
+    for (name, value) in edits {
+        fields.iter_mut().find(|field| field.name == name)?.value = FieldValue::String { value };
+    }
     Some(())
 }
 

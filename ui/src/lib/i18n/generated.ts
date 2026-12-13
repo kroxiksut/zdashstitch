@@ -669,6 +669,7 @@ export const catalogs = {
     "copied_graph.linked_item_source_invalid": "Could not save this link. Choose an available source widget on the same page.",
     "copied_graph.linked_item_source_option": "{title} ({number})",
     "copied_graph.linked_item_source_preview": "Source change: {before} → {after}. Save the draft to keep this choice.",
+    "copied_graph.linked_period_source": "Source widget for the time period",
     "copied_graph.metric": "Item",
     "copied_graph.metric_search": "Find a numeric item by name, key or catalogue",
     "copied_graph.metric_search_more": "The list shows the first 80 matches. Narrow your search to see other items.",
@@ -3168,6 +3169,7 @@ export const catalogs = {
     "copied_graph.linked_item_source_invalid": "Не удалось сохранить связь. Выберите доступный виджет-источник на этой же странице.",
     "copied_graph.linked_item_source_option": "{title} ({number})",
     "copied_graph.linked_item_source_preview": "Изменение источника: {before} → {after}. Сохраните черновик, чтобы применить выбор.",
+    "copied_graph.linked_period_source": "Виджет-источник периода времени",
     "copied_graph.metric": "Элемент данных",
     "copied_graph.metric_search": "Найти числовой элемент данных по имени, ключу или каталогу",
     "copied_graph.metric_search_more": "В списке первые 80 совпадений. Уточните запрос, чтобы увидеть другие элементы данных.",
@@ -5952,6 +5954,7 @@ export const placeholderTypes = {
     "before": "text",
     "after": "text"
   },
+  "copied_graph.linked_period_source": {},
   "copied_graph.metric": {},
   "copied_graph.metric_search": {},
   "copied_graph.metric_search_more": {},
@@ -10647,6 +10650,9 @@ export interface MessageParamsById {
   "copied_graph.linked_item_source_preview": {
     "before": string;
     "after": string;
+  };
+  "copied_graph.linked_period_source": {
+
   };
   "copied_graph.metric": {
 

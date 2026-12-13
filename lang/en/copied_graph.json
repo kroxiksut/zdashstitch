@@ -1,6 +1,7 @@
 {
   "copied_graph.title": { "message": "Copied graph rows", "placeholders": {} },
   "copied_graph.linked_item_source": { "message": "Source widget for the data item", "placeholders": {} },
+  "copied_graph.linked_period_source": { "message": "Source widget for the time period", "placeholders": {} },
   "copied_graph.linked_item_source_preview": { "message": "Source change: {before} → {after}. Save the draft to keep this choice.", "placeholders": { "before": "text", "after": "text" } },
   "copied_graph.linked_item_source_option": { "message": "{title} ({number})", "placeholders": { "title": "text", "number": "number" } },
   "copied_graph.linked_item_source_invalid": { "message": "Could not save this link. Choose an available source widget on the same page.", "placeholders": {} },

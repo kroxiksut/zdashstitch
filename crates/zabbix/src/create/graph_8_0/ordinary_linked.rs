@@ -17,7 +17,7 @@ pub(in crate::create) const REFERENCE: &str = "reference";
 pub(in crate::create) const TIME_PERIOD: &str = "time_period._reference";
 pub(in crate::create) const ITEM_SOURCE: &str = "ds.0.itemids.0._reference";
 pub(in crate::create) const ITEM_CHANNEL: &str = "._itemid";
-const PERIOD_CHANNEL: &str = "._timeperiod";
+pub(in crate::create) const PERIOD_CHANNEL: &str = "._timeperiod";
 
 pub(in crate::create) fn is_reference_field(field: &Value) -> bool {
     field["name"]

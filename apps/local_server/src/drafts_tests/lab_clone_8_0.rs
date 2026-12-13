@@ -4,6 +4,8 @@ use super::*;
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+#[path = "lab_clone_8_0/added_card.rs"]
+mod added_card;
 #[path = "lab_clone_8_0/replace_host.rs"]
 mod replace_host;
 
@@ -66,6 +68,10 @@ async fn proxy(
                     .as_ref()
                     .is_some_and(|f| f["kept_pair"] == true && f.get("source_pages").is_none())
                     || (restoring && !composite)
+                    || lab
+                        .extended
+                        .as_ref()
+                        .is_some_and(|fixture| fixture["mode"] == "global-view")
                 {
                     1
                 } else {
@@ -284,6 +290,75 @@ async fn proxy(
     }
     if let Some(fixture) = &lab.extended {
         match (lab.changed_evidence.load(Ordering::SeqCst), method) {
+            (41, "item.get")
+                if matches!(
+                    fixture["mode"].as_str(),
+                    Some("added-card" | "added-widgets" | "global-view")
+                ) =>
+            {
+                if let Some(rows) = envelope["result"].as_array_mut() {
+                    rows.retain(|row| row["itemid"] != fixture["added_item"]);
+                }
+            }
+            (42, "host.get")
+                if matches!(
+                    fixture["mode"].as_str(),
+                    Some("added-card" | "added-widgets" | "global-view")
+                ) =>
+            {
+                if let Some(rows) = envelope["result"].as_array_mut() {
+                    rows.retain(|row| row["hostid"] != fixture["added_host"]);
+                }
+            }
+            (43, "item.get")
+                if matches!(
+                    fixture["mode"].as_str(),
+                    Some("added-widgets" | "global-view")
+                ) =>
+            {
+                if let Some(rows) = envelope["result"].as_array_mut() {
+                    rows.retain(|row| row["itemid"] != fixture["graph_rows"][1]["itemid"]);
+                }
+            }
+            (44, "host.get")
+                if matches!(
+                    fixture["mode"].as_str(),
+                    Some("added-widgets" | "global-view")
+                ) =>
+            {
+                if let Some(rows) = envelope["result"].as_array_mut() {
+                    rows.retain(|row| row["hostid"] != fixture["graph_rows"][1]["hostid"]);
+                }
+            }
+            (45 | 46, "item.get") if fixture["mode"] == "global-view" => {
+                let id = if lab.changed_evidence.load(Ordering::SeqCst) == 45 {
+                    &fixture["top_item"]
+                } else {
+                    &fixture["masked_graph_item"]
+                };
+                if let Some(rows) = envelope["result"].as_array_mut() {
+                    rows.retain(|row| row["itemid"] != *id);
+                }
+            }
+            (47, "host.get") if fixture["mode"] == "global-view" => {
+                for row in envelope["result"].as_array_mut().into_iter().flatten() {
+                    if row["hostid"] == fixture["base_host"] {
+                        row["status"] = json!("1");
+                    }
+                }
+            }
+            (48, "dashboard.get") if fixture["mode"] == "global-view" => {
+                for row in envelope["result"].as_array_mut().into_iter().flatten() {
+                    if row["dashboardid"] != lab.source
+                        && row["name"].as_str().is_some_and(|name| {
+                            name.starts_with(&lab.title) && name.ends_with("HTTP restored")
+                        })
+                        && let Some(widgets) = row["pages"][0]["widgets"].as_array_mut()
+                    {
+                        widgets.reverse();
+                    }
+                }
+            }
             (24, "dashboard.get")
                 if fixture.get("source_pages").is_some()
                     && body["params"]["dashboardids"] == json!([lab.source])

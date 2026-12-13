@@ -280,6 +280,16 @@ impl AddWidgetEntry {
         ))
     }
 
+    pub(crate) fn copy_fingerprint(entries: &[&Self]) -> Result<String, WorkcopyError> {
+        if let [entry] = entries {
+            return entry.fingerprint();
+        }
+        Ok(format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(entries).map_err(|_| corrupt())?)
+        ))
+    }
+
     pub(crate) fn publication_input(
         &self,
     ) -> Option<(

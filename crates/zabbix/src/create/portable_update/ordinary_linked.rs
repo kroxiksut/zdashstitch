@@ -11,7 +11,8 @@ use super::{
 use crate::create::{CreateRejection, CreateRejectionCode, shape};
 use crate::{DashboardAccessState, ReadWriteGateway, VersionedDashboardSnapshot};
 use graph_8_0::ordinary_linked::{
-    ITEM_CHANNEL, ITEM_SOURCE, REFERENCE, is_reference_field, linked_item_dataset, validate_links,
+    ITEM_CHANNEL, ITEM_SOURCE, PERIOD_CHANNEL, REFERENCE, TIME_PERIOD, is_reference_field,
+    linked_item_dataset, validate_links,
 };
 
 const CONTRACT: &str = "update_portable_ordinary_linked_graph_8_0_0";
@@ -39,14 +40,29 @@ struct Mutation<'a> {
     widget: usize,
     before: &'a Value,
     proposed: &'a Value,
-    proof_widget: &'a Value,
-    previous_items: Vec<String>,
-    proposed_rows: Vec<Value>,
-    rebinds_item: bool,
+    proofs: Vec<GraphProof<'a>>,
 }
 
-fn linked_item_provider<'a>(widgets: &'a [Value], source: &Value) -> Option<&'a Value> {
-    let code = source["value"].as_str()?.strip_suffix(ITEM_CHANNEL)?;
+struct GraphProof<'a> {
+    widget: &'a Value,
+    previous_items: Vec<String>,
+    proposed_rows: Vec<Value>,
+}
+
+impl<'a> GraphProof<'a> {
+    fn new(before: &[Value], widget: &'a Value, proposed_rows: Vec<Value>) -> Option<Self> {
+        let previous_items = graph_8_0::ordinary_explicit_item_ids(before)?;
+        graph_8_0::ordinary_explicit_item_ids(&proposed_rows)?;
+        Some(Self {
+            widget,
+            previous_items,
+            proposed_rows,
+        })
+    }
+}
+
+fn linked_provider<'a>(widgets: &'a [Value], source: &Value, channel: &str) -> Option<&'a Value> {
+    let code = source["value"].as_str()?.strip_suffix(channel)?;
     widgets.iter().find(|widget| {
         widget["type"] == "svggraph"
             && super::text(widget.get("view_mode")).as_deref() == Some("0")
@@ -61,25 +77,37 @@ fn linked_item_provider<'a>(widgets: &'a [Value], source: &Value) -> Option<&'a 
     })
 }
 
-fn linked_item_edit<'a>(
+fn linked_source_edits<'a>(
     before: &[Value],
     after: &[Value],
     widgets_before: &'a [Value],
     widgets_after: &'a [Value],
-) -> Option<(&'a Value, Vec<Value>, Vec<Value>)> {
+) -> Option<Vec<GraphProof<'a>>> {
     linked_item_dataset(before)?;
     linked_item_dataset(after)?;
-    let before_without_item = before.iter().filter(|field| field["name"] != ITEM_SOURCE);
-    if !before_without_item.eq(after.iter().filter(|field| field["name"] != ITEM_SOURCE)) {
+    let unchanged =
+        |field: &&Value| !matches!(field["name"].as_str(), Some(ITEM_SOURCE | TIME_PERIOD));
+    if !before
+        .iter()
+        .filter(unchanged)
+        .eq(after.iter().filter(unchanged))
+    {
         return None;
     }
-    let before_source = before.iter().find(|field| field["name"] == ITEM_SOURCE)?;
-    let after_source = after.iter().find(|field| field["name"] == ITEM_SOURCE)?;
-    let old_provider = linked_item_provider(widgets_before, before_source)?;
-    let new_provider = linked_item_provider(widgets_after, after_source)?;
-    let (old_rows, _) = ordinary_rows_and_links(old_provider["fields"].as_array()?);
-    let (new_rows, _) = ordinary_rows_and_links(new_provider["fields"].as_array()?);
-    Some((new_provider, old_rows, new_rows))
+    let mut proofs = Vec::new();
+    for (field, channel) in [(ITEM_SOURCE, ITEM_CHANNEL), (TIME_PERIOD, PERIOD_CHANNEL)] {
+        let old_source = before.iter().find(|row| row["name"] == field);
+        let new_source = after.iter().find(|row| row["name"] == field);
+        if old_source == new_source {
+            continue;
+        }
+        let old_provider = linked_provider(widgets_before, old_source?, channel)?;
+        let new_provider = linked_provider(widgets_after, new_source?, channel)?;
+        let (old_rows, _) = ordinary_rows_and_links(old_provider["fields"].as_array()?);
+        let (new_rows, _) = ordinary_rows_and_links(new_provider["fields"].as_array()?);
+        proofs.push(GraphProof::new(&old_rows, new_provider, new_rows)?);
+    }
+    (!proofs.is_empty()).then_some(proofs)
 }
 
 fn changed_graphs<'a>(
@@ -143,40 +171,29 @@ fn changed_graphs<'a>(
             }
             let (previous_rows, old_links) = ordinary_rows_and_links(old_fields);
             let (proposed_rows, new_links) = ordinary_rows_and_links(new_fields);
-            let rebinds_item = old_links != new_links;
-            let (proof_widget, previous_rows, proposed_rows) = if !rebinds_item {
-                (new, previous_rows, proposed_rows)
+            let proofs = if old_links == new_links {
+                vec![GraphProof::new(&previous_rows, new, proposed_rows)?]
             } else if old["name"] == new["name"]
                 && super::text(old.get("view_mode")).as_deref() == Some("0")
             {
-                linked_item_edit(old_fields, new_fields, current, desired)?
+                linked_source_edits(old_fields, new_fields, current, desired)?
             } else {
                 return None;
             };
-            let previous_items = graph_8_0::ordinary_explicit_item_ids(&previous_rows)?;
-            graph_8_0::ordinary_explicit_item_ids(&proposed_rows)?;
             changes.push(Mutation {
                 page,
                 widget,
                 before: old,
                 proposed: new,
-                proof_widget,
-                previous_items,
-                proposed_rows,
-                rebinds_item,
+                proofs,
             });
         }
     }
-    match changes.as_slice() {
-        [] => None,
-        [_] => Some(changes),
-        _ if changes.iter().all(|change| change.rebinds_item) => Some(changes),
-        _ => None,
-    }
+    (!changes.is_empty()).then_some(changes)
 }
 
 impl ReadWriteGateway {
-    /// Attempt a row edit or a batch of item-source rebindings on a fully
+    /// Attempt ordinary Graph row edits and/or same-page source rebindings on a fully
     /// mapped deployment. Other shapes use their existing adapter contracts.
     pub async fn verify_eight_zero_ordinary_linked_graph_update(
         &self,
@@ -210,35 +227,40 @@ impl ReadWriteGateway {
             .collect();
         let mut previous_items = BTreeSet::new();
         let mut graphs = Vec::new();
+        let mut verified_widgets = BTreeSet::new();
         let mut differences = Vec::new();
         let mut expected = raw.clone();
         for change in changes {
             let old_page = &pages[change.page];
-            let mut proof_widget = change.proof_widget.clone();
-            proof_widget["fields"] = json!(change.proposed_rows);
-            let standalone = json!({
-                "name": name, "display_period": "30", "auto_start": "1",
-                "pages": [{"name": old_page["name"], "display_period": "0", "widgets": [proof_widget]}]
-            });
-            let graph = self
-                .verify_eight_zero_portable_graph_create(
-                    &standalone,
-                    target.connection_id(),
-                    local_fingerprint,
-                    name,
-                )
-                .await?;
-            if !matches!(
-                graph
-                    .scoped_graph
-                    .as_ref()
-                    .and_then(|proof| proof.portable_update_sources(change.proposed_rows.len())),
-                Some(graph_8_0::PortableUpdateSources::Ordinary)
-            ) {
-                return Err(unverified());
+            for proof in change.proofs {
+                previous_items.extend(proof.previous_items);
+                let mut proof_widget = proof.widget.clone();
+                proof_widget["fields"] = json!(proof.proposed_rows);
+                let standalone = json!({
+                    "name": name, "display_period": "30", "auto_start": "1",
+                    "pages": [{"name": old_page["name"], "display_period": "0", "widgets": [proof_widget]}]
+                });
+                if !verified_widgets.insert(standalone.to_string()) {
+                    continue;
+                }
+                let graph = self
+                    .verify_eight_zero_portable_graph_create(
+                        &standalone,
+                        target.connection_id(),
+                        local_fingerprint,
+                        name,
+                    )
+                    .await?;
+                if !matches!(
+                    graph.scoped_graph.as_ref().and_then(
+                        |source| source.portable_update_sources(proof.proposed_rows.len())
+                    ),
+                    Some(graph_8_0::PortableUpdateSources::Ordinary)
+                ) {
+                    return Err(unverified());
+                }
+                graphs.push(graph);
             }
-            graphs.push(graph);
-            previous_items.extend(change.previous_items);
 
             let payload_page = &mut payload_pages[change.page];
             if payload_page.get("widgets").is_none() {
@@ -309,7 +331,6 @@ impl ReadWriteGateway {
 #[allow(clippy::expect_used)]
 mod tests {
     use super::*;
-    use graph_8_0::ordinary_linked::TIME_PERIOD;
 
     fn changed_graph<'a>(
         target: &'a Value,
@@ -395,6 +416,36 @@ mod tests {
         }
         links[1].widgetids.swap(0, 1);
         assert!(changed_graph(&target, &desired, &links).is_none());
+    }
+
+    #[test]
+    fn verifies_every_ordinary_graph_in_a_row_update() {
+        let (target, mut desired, links) = fixture();
+        desired["pages"][1]["widgets"][1]["fields"][1]["value"] = json!("53");
+        let changes = changed_graphs(&target, &desired, &links).expect("two ordinary Graph edits");
+        let changes: Vec<_> = changes
+            .iter()
+            .map(|change| {
+                let [proof] = change.proofs.as_slice() else {
+                    panic!("each row edit needs its own proof")
+                };
+                (
+                    change.widget,
+                    proof.previous_items.as_slice(),
+                    graph_8_0::ordinary_explicit_item_ids(&proof.proposed_rows)
+                        .expect("ordinary items"),
+                )
+            })
+            .collect();
+        assert_eq!(
+            changes,
+            [
+                (0, &["51".into()][..], vec!["53".to_owned()]),
+                (1, &["51".into()][..], vec!["52".to_owned()])
+            ]
+        );
+        desired["pages"][1]["widgets"][1]["fields"][1]["name"] = json!("ds.0.itemids.1");
+        assert!(changed_graphs(&target, &desired, &links).is_none());
     }
 
     #[test]
@@ -508,10 +559,23 @@ mod tests {
             .push(provider);
         links[1].widgetids.push("309".into());
         let edit = changed_graph(&current, &proposed, &links).expect("ordinary providers");
-        assert_eq!(edit.previous_items, ["51"]);
+        assert_eq!(edit.proofs[0].previous_items, ["51"]);
         assert_eq!(
-            graph_8_0::ordinary_explicit_item_ids(&edit.proposed_rows),
+            graph_8_0::ordinary_explicit_item_ids(&edit.proofs[0].proposed_rows),
             Some(vec!["53".into()])
+        );
+
+        let mut both = proposed.clone();
+        both["pages"][1]["widgets"][0]["fields"][3]["value"] = json!("OTHER._timeperiod");
+        both["pages"][1]["widgets"][2]["fields"][1]["value"] = json!("54");
+        let edits = changed_graphs(&current, &both, &links).expect("row edit and both links");
+        assert_eq!(edits.len(), 2);
+        assert_eq!(edits[0].proofs.len(), 2);
+        assert_eq!(edits[1].before["widgetid"], "309");
+        assert_eq!(edits[1].proofs[0].previous_items, ["53"]);
+        assert_eq!(
+            graph_8_0::ordinary_explicit_item_ids(&edits[0].proofs[1].proposed_rows),
+            Some(vec!["54".into()])
         );
 
         for (index, key, value) in [
@@ -520,7 +584,8 @@ mod tests {
             (2, "value", "FOREN._itemid"),
             (2, "name", "ds.0.itemids.1._reference"),
             (2, "type", "4"),
-            (3, "value", "OTHER._timeperiod"),
+            (3, "value", "OTHER._itemid"),
+            (3, "value", "FOREN._timeperiod"),
         ] {
             let mut invalid = proposed.clone();
             invalid["pages"][1]["widgets"][0]["fields"][index][key] = json!(value);

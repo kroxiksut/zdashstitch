@@ -675,43 +675,79 @@ describe('offline page source choices', () => {
     expect(calls.at(-1)).toBe('GET /api/library/offline-pages/pg-synthetic');
   });
 
-  it('sends a linked data item source only when changed and reconciles lost saves', async () => {
+  it('saves rows from both copied graphs together with changed sources and reconciles a lost response', async () => {
     const page = structuredClone(savedPage);
+    for (const [id, x] of [['provider-a', 0], ['provider-b', 6]] as const) {
+      page.bundle.project.root.widgets.push({
+        id, type: 'zabbix', name: id, widget_type: 'svggraph',
+        registry_state: 'known', fields: [], layout: { mode: 'fixed', x, y: 0, w: 6, h: 4 }
+      });
+    }
     page.bundle.project.root.widgets.push({
       id: 'consumer', type: 'zabbix', name: 'Linked graph', widget_type: 'svggraph',
-      registry_state: 'known', fields: [], layout: { mode: 'fixed', x: 0, y: 0, w: 6, h: 4 }
+      registry_state: 'known', fields: [], layout: { mode: 'fixed', x: 12, y: 0, w: 6, h: 4 }
     });
-    page.copied_graph_rows = { consumer: {
-      state: 'linked_item', source_widget_id: 'provider-a',
-      sources: [{ widget_id: 'provider-a', title: 'Graph' }, { widget_id: 'provider-b', title: 'Graph' }]
-    } };
+    const graphRows = (slot: string) => ({
+      state: 'editable' as const, basic_publish_shape: true, source_hosts: [],
+      datasets: [{ dataset: 0, rows: ['rate', 'count'].map((metric_id) => ({
+        catalog_id: 'synthetic', metric_id, hosts: { role: 'workers', selection: 'slot' as const, slot_id: slot },
+        color: seriesColor
+      })) }]
+    });
+    page.copied_graph_rows = {
+      'provider-a': graphRows('worker-a'), 'provider-b': graphRows('worker-b'),
+      consumer: {
+        state: 'linked_item', source_widget_id: 'provider-a', period_source_widget_id: 'provider-b',
+        sources: [{ widget_id: 'provider-a', title: 'Graph' }, { widget_id: 'provider-b', title: 'Graph' }]
+      }
+    };
     const content = pageRequestFromSaved(page);
-    const widget = content.widgets.at(-1);
+    const [providerA, providerB, widget] = content.widgets.slice(-3);
     if (widget?.kind !== 'preserved') throw new Error('expected linked graph');
+    if (providerA?.kind !== 'preserved' || !providerA.graph_rows ||
+        providerB?.kind !== 'preserved' || !providerB.graph_rows) throw new Error('expected ordinary graphs');
     expect(widget.graph_item_source_widget_id).toBe('provider-a');
+    expect(widget.graph_period_source_widget_id).toBe('provider-b');
     await saveKnownPage({
       updatePage: async (_id, _revision, patch) => {
         expect(patch.widgets.at(-1)).not.toHaveProperty('graph_item_source_widget_id');
+        expect(patch.widgets.at(-1)).not.toHaveProperty('graph_period_source_widget_id');
         return page;
       },
       page: async () => page
     }, page, content);
 
     widget.graph_item_source_widget_id = 'provider-b';
+    widget.graph_period_source_widget_id = 'provider-a';
+    providerA.graph_rows[0].rows.reverse();
+    const newColor = '#' + (0x406080).toString(16);
+    providerB.graph_rows[0].rows[0].color = newColor;
     const latest = structuredClone(page);
     latest.revision++;
     const latestGraph = latest.copied_graph_rows?.consumer;
     if (latestGraph?.state !== 'linked_item') throw new Error('expected saved link');
     latestGraph.source_widget_id = 'provider-b';
+    latestGraph.period_source_widget_id = 'provider-a';
+    const savedA = latest.copied_graph_rows?.['provider-a'];
+    const savedB = latest.copied_graph_rows?.['provider-b'];
+    if (savedA?.state !== 'editable' || savedB?.state !== 'editable') throw new Error('expected saved rows');
+    savedA.datasets[0].rows.reverse();
+    savedB.datasets[0].rows[0].color = newColor;
     expect(await saveKnownPage({
       updatePage: async (_id, _revision, patch) => {
-        expect(patch.widgets.at(-1)).toMatchObject({ graph_item_source_widget_id: 'provider-b' });
+        expect(patch.widgets.slice(-3, -1)).toEqual([providerA, providerB]);
+        expect(patch.widgets.at(-1)).toMatchObject({
+          graph_item_source_widget_id: 'provider-b', graph_period_source_widget_id: 'provider-a'
+        });
         expect(patch.widgets.at(-1)).not.toHaveProperty('graph_rows');
         throw new TypeError('response lost after commit');
       },
       page: async () => latest
     }, page, content)).toEqual(latest);
-    expect(pageRequestFromSaved(latest).widgets.at(-1)).toMatchObject({ graph_item_source_widget_id: 'provider-b' });
+    expect(pageRequestFromSaved(latest).widgets.slice(-3, -1)).toEqual([providerA, providerB]);
+    expect(pageRequestFromSaved(latest).widgets.at(-1)).toMatchObject({
+      graph_item_source_widget_id: 'provider-b', graph_period_source_widget_id: 'provider-a'
+    });
   });
 
   it('turns a different read-back into a conflict instead of blindly retrying', async () => {

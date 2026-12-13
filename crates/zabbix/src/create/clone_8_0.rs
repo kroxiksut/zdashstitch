@@ -10,10 +10,12 @@ use super::{
     VersionedDashboardSnapshot, WIDGET_KEYS, graph_8_0, prepare, shape, text,
 };
 use crate::{
-    DashboardAccessSelection, ReadMethod, ReadOnlyGateway, dashboard_access::SharingRole,
-    is_zabbix_id,
+    BlueprintItemBinding, DashboardAccessSelection, ReadMethod, ReadOnlyGateway,
+    dashboard_access::SharingRole, is_valid_dashboard_name, is_zabbix_id,
 };
 use graph_8_0::patterns::{PatternInputs, PatternSpec};
+
+mod global_view;
 
 pub(super) const CONTRACT: &str = "clone_dashboard_8_0_0";
 
@@ -36,10 +38,12 @@ pub(super) struct CopyContent {
     items: BTreeSet<String>,
     item_value_ids: BTreeSet<String>,
     explicit_sets: Vec<Vec<String>>,
+    float_graph_items: BTreeSet<String>,
     ordered_explicit: bool,
     patterns: Vec<PatternSpec>,
     default_clock: bool,
     rotation_off_graphs: Option<RotationOffGraphs>,
+    global_view: Option<global_view::Scope>,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -56,6 +60,7 @@ struct Evidence {
     hosts: Vec<Value>,
     discovered_origins: Vec<Vec<DiscoveredOrigin>>,
     patterns: Vec<PatternInputs>,
+    global_view: Option<global_view::Evidence>,
 }
 
 #[derive(Eq, PartialEq)]
@@ -115,34 +120,47 @@ pub(super) fn fresh_ids(
     source: &VersionedDashboardSnapshot,
     copy: &VersionedDashboardSnapshot,
 ) -> bool {
-    fn collect(document: &Value) -> Option<(BTreeSet<&str>, BTreeSet<&str>)> {
-        let mut pages = BTreeSet::new();
-        let mut widgets = BTreeSet::new();
-        for page in document["pages"].as_array()? {
-            let page_id = page["dashboard_pageid"]
-                .as_str()
-                .filter(|id| is_zabbix_id(id))?;
-            if !pages.insert(page_id) {
-                return None;
-            }
-            for widget in page["widgets"].as_array()? {
-                let widget_id = widget["widgetid"].as_str().filter(|id| is_zabbix_id(id))?;
-                if !widgets.insert(widget_id) {
-                    return None;
-                }
-            }
-        }
-        Some((pages, widgets))
-    }
-    matches!((collect(source.raw_api_document()), collect(copy.raw_api_document())),
+    matches!((object_ids(source.raw_api_document()), object_ids(copy.raw_api_document())),
         (Some((source_pages, source_widgets)), Some((copy_pages, copy_widgets)))
             if source.dashboard_id() != copy.dashboard_id()
                 && source_pages.is_disjoint(&copy_pages) && source_widgets.is_disjoint(&copy_widgets))
 }
 
+fn object_ids(document: &Value) -> Option<(BTreeSet<&str>, BTreeSet<&str>)> {
+    let mut pages = BTreeSet::new();
+    let mut widgets = BTreeSet::new();
+    for page in document["pages"].as_array()? {
+        let page_id = page["dashboard_pageid"]
+            .as_str()
+            .filter(|id| is_zabbix_id(id))?;
+        if !pages.insert(page_id) {
+            return None;
+        }
+        for widget in page["widgets"].as_array()? {
+            let widget_id = widget["widgetid"].as_str().filter(|id| is_zabbix_id(id))?;
+            if !widgets.insert(widget_id) {
+                return None;
+            }
+        }
+    }
+    Some((pages, widgets))
+}
+
 /// Narrow 8.0.0 wire contract. Every field is accounted for, since Zabbix
 /// accepts fields even when a widget does not use or understand them.
 pub(super) fn supported_content(document: &Value) -> Option<CopyContent> {
+    copy_content(document, false)
+}
+
+pub(super) fn content_with_additions(document: &Value) -> Option<CopyContent> {
+    global_view::content(document, true).or_else(|| copy_content(document, true))
+}
+
+pub(super) fn global_view_source(document: &Value) -> bool {
+    global_view::content(document, false).is_some()
+}
+
+fn copy_content(document: &Value, with_added_graph: bool) -> Option<CopyContent> {
     if !graph_8_0::allowed_keys(
         document,
         &["name", "display_period", "auto_start", "pages"],
@@ -159,11 +177,12 @@ pub(super) fn supported_content(document: &Value) -> Option<CopyContent> {
         return None;
     }
     let pages = document["pages"].as_array()?;
-    if !(1..=2).contains(&pages.len()) {
+    if !(1..=2).contains(&pages.len()) || (with_added_graph && pages.len() != 2) {
         return None;
     }
     let mut content = CopyContent::default();
     let mut all_references = BTreeSet::new();
+    let mut found_added_graph = false;
     for page in pages {
         if !graph_8_0::allowed_keys(
             page,
@@ -174,7 +193,23 @@ pub(super) fn supported_content(document: &Value) -> Option<CopyContent> {
             return None;
         }
         let widgets = page["widgets"].as_array()?;
-        if !(1..=2).contains(&widgets.len()) {
+        let item_page = with_added_graph && widgets.iter().any(|widget| widget["type"] == "item");
+        if item_page {
+            if found_added_graph
+                || !matches!(widgets.len(), 2 | 3)
+                || widgets
+                    .iter()
+                    .filter(|widget| widget["type"] == "svggraph")
+                    .count()
+                    != 1
+                || !widgets
+                    .iter()
+                    .all(|widget| matches!(widget["type"].as_str(), Some("item" | "svggraph")))
+            {
+                return None;
+            }
+            found_added_graph = true;
+        } else if !(1..=2).contains(&widgets.len()) {
             return None;
         }
         let mut providers = BTreeSet::new();
@@ -213,6 +248,11 @@ pub(super) fn supported_content(document: &Value) -> Option<CopyContent> {
                 return None;
             }
             match widget["type"].as_str()? {
+                "svggraph" if item_page => {
+                    let ids = graph_8_0::ordinary_explicit_item_ids(fields)?;
+                    content.items.extend(ids.iter().cloned());
+                    content.float_graph_items.extend(ids);
+                }
                 "svggraph" => {
                     let mut dataset = Vec::new();
                     let mut links = 0;
@@ -299,6 +339,24 @@ pub(super) fn supported_content(document: &Value) -> Option<CopyContent> {
             return None;
         }
     }
+    if with_added_graph {
+        let links = graph_8_0::ordinary_linked::validate_links(document)?;
+        if !found_added_graph
+            || links.definitions != 1
+            || links.edges != 1
+            || !plain_linked_copy(&content, document)
+        {
+            return None;
+        }
+        for id in content
+            .explicit_sets
+            .iter()
+            .flatten()
+            .chain(&content.item_value_ids)
+        {
+            content.float_graph_items.remove(id);
+        }
+    }
     if content.ordered_explicit
         && (content.explicit_sets.len() != 2
             || content.items.len() != 4
@@ -317,6 +375,14 @@ pub(super) fn supported_content(document: &Value) -> Option<CopyContent> {
         _ => return None,
     }
     Some(content)
+}
+
+fn plain_linked_copy(content: &CopyContent, document: &Value) -> bool {
+    content.explicit_sets.len() == 2
+        && content.patterns.is_empty()
+        && !content.ordered_explicit
+        && !content.default_clock
+        && number(&document["auto_start"]) == Some(1)
 }
 
 fn rotation_off_graph_shape(pages: &[Value], content: &CopyContent) -> Option<RotationOffGraphs> {
@@ -463,7 +529,13 @@ async fn evidence(
             item["itemid"] != id.as_str()
                 || item["key_"].as_str().is_none_or(str::is_empty)
                 || (edited_workcopy && !item["units"].is_string())
-                || number(&item["value_type"]) != Some(3)
+                || !(number(&item["value_type"]) == Some(3)
+                    || number(&item["value_type"]) == Some(0)
+                        && (content.float_graph_items.contains(id)
+                            || content
+                                .global_view
+                                .as_ref()
+                                .is_some_and(|scope| scope.permits_float(id))))
                 || number(&item["status"]) != Some(0)
                 || !matches!(number(&item["flags"]), Some(0 | 4))
         })
@@ -585,6 +657,14 @@ async fn evidence(
     {
         return Ok(None);
     }
+    let global_view = if let Some(scope) = &content.global_view {
+        let Some(proof) = scope.evidence(reader, &items).await? else {
+            return Ok(None);
+        };
+        Some(proof)
+    } else {
+        None
+    };
     if reader.eight_zero_sharing_role().await?.as_ref() != Some(&role) {
         return Ok(None);
     }
@@ -594,6 +674,7 @@ async fn evidence(
         hosts,
         discovered_origins,
         patterns,
+        global_view,
     }))
 }
 
@@ -674,6 +755,42 @@ impl ReadWriteGateway {
         .await
     }
 
+    /// Copy a verified composition with an ordinary Graph, a direct Item
+    /// value, or a separately verified combination of the two.
+    pub async fn verify_eight_zero_save_as_copy_with_widgets(
+        &self,
+        source: &VersionedDashboardSnapshot,
+        pageid: &str,
+        additions: Vec<(Value, Vec<BlueprintItemBinding>)>,
+        name: &str,
+        restore_access: bool,
+    ) -> Result<VerifiedDashboardCreate, CreateRejection> {
+        let (raw, bindings, scoped_additions) =
+            append_to_copy(source.raw_api_document(), pageid, additions)
+                .ok_or_else(|| shape("widget"))?;
+        let local = VersionedDashboardSnapshot::from_adapter_raw(
+            source.connection_id().to_owned(),
+            source.server_version().clone(),
+            raw,
+        )
+        .map_err(|_| shape("dashboard"))?;
+        self.verify_eight_zero_snapshot_copy(
+            source,
+            &local,
+            name,
+            if restore_access {
+                CopyAccess::Restore
+            } else {
+                CopyAccess::Private
+            },
+            CopyEdits::Append {
+                bindings: &bindings,
+                scoped_additions,
+            },
+        )
+        .await
+    }
+
     async fn verify_eight_zero_snapshot_copy(
         &self,
         source: &VersionedDashboardSnapshot,
@@ -696,7 +813,18 @@ impl ReadWriteGateway {
         {
             return Err(unverified());
         }
-        let scope = supported_content(local.raw_api_document()).ok_or_else(|| shape("widget"))?;
+        let scope = if matches!(
+            edits,
+            CopyEdits::Append {
+                scoped_additions: true,
+                ..
+            }
+        ) {
+            content_with_additions(local.raw_api_document())
+        } else {
+            supported_content(local.raw_api_document())
+        }
+        .ok_or_else(|| shape("widget"))?;
         let raw = source.raw_api_document();
         let rotation_off_source = number(&raw["auto_start"]) == Some(0)
             && supported_content(raw).is_some_and(|scope| scope.rotation_off_graphs.is_some());
@@ -718,9 +846,10 @@ impl ReadWriteGateway {
         } else {
             access
         };
-        let replacements = match edits {
-            CopyEdits::Clone => &[],
-            CopyEdits::Workcopy(replacements) => replacements,
+        let (replacements, appended_bindings) = match edits {
+            CopyEdits::Clone => (&[][..], &[][..]),
+            CopyEdits::Workcopy(replacements) => (replacements, &[][..]),
+            CopyEdits::Append { bindings, .. } => (&[][..], bindings),
         };
         if scope.default_clock {
             let [first, second, third] = replacements else {
@@ -738,13 +867,31 @@ impl ReadWriteGateway {
                 return Err(unverified());
             }
         }
-        let edited_workcopy = !replacements.is_empty();
+        let edited_workcopy = !replacements.is_empty() || !appended_bindings.is_empty();
         let proof = evidence(self.reader(), &scope, edited_workcopy)
             .await
             .ok()
             .flatten()
             .ok_or_else(unverified)?;
-        let original = if edited_workcopy
+        let items_by_id: BTreeMap<_, _> = proof
+            .items
+            .iter()
+            .filter_map(|item| Some((item["itemid"].as_str()?, item)))
+            .collect();
+        if !appended_bindings.iter().all(|binding| {
+            items_by_id
+                .get(binding.itemid.as_str())
+                .is_some_and(|item| {
+                    item["hostid"] == binding.hostid
+                        && item["key_"] == binding.key
+                        && item["units"] == binding.units
+                        && number(&item["value_type"]) == Some(u32::from(binding.value_type))
+                        && number(&item["flags"]) == Some(0)
+                })
+        }) {
+            return Err(unverified());
+        }
+        let original = if !replacements.is_empty()
             || proof.discovered_origins.iter().any(|set| !set.is_empty())
             || !proof.patterns.is_empty()
         {
@@ -777,7 +924,8 @@ impl ReadWriteGateway {
             None
         };
         let prepared = prepare(local, CreateScope::Dashboard, name)?;
-        let require_editable_source = access == CopyAccess::Restore && proof.role.super_admin;
+        let require_editable_source =
+            scope.global_view.is_some() || access == CopyAccess::Restore && proof.role.super_admin;
         if require_editable_source
             && !matches!(
                 self.reader()
@@ -839,6 +987,92 @@ struct ItemReplacement<'a> {
 enum CopyEdits<'a> {
     Clone,
     Workcopy(&'a [ItemReplacement<'a>]),
+    Append {
+        bindings: &'a [BlueprintItemBinding],
+        scoped_additions: bool,
+    },
+}
+
+fn append_to_copy(
+    source: &Value,
+    pageid: &str,
+    additions: Vec<(Value, Vec<BlueprintItemBinding>)>,
+) -> Option<(Value, Vec<BlueprintItemBinding>, bool)> {
+    object_ids(source)?;
+    if !matches!(additions.len(), 1 | 2) {
+        return None;
+    }
+    let global_view = global_view_source(source);
+    if !global_view {
+        let scope = supported_content(source)?;
+        let links = graph_8_0::ordinary_linked::validate_links(source)?;
+        if source["pages"].as_array()?.len() != 2
+            || links.definitions != 1
+            || links.edges != 1
+            || scope.item_value_ids.len() != 1
+            || !plain_linked_copy(&scope, source)
+        {
+            return None;
+        }
+    }
+    let mut raw = source.clone();
+    let page = raw["pages"]
+        .as_array_mut()?
+        .iter_mut()
+        .find(|page| page["dashboard_pageid"] == pageid)?;
+    let widgets = page["widgets"].as_array_mut()?;
+    if !global_view && !matches!(widgets.as_slice(), [item] if item["type"] == "item") {
+        return None;
+    }
+    let mut bindings = Vec::new();
+    let mut added_types = BTreeSet::new();
+    for (widget, selected) in additions {
+        let kind = widget["type"].as_str()?;
+        if !added_types.insert(kind.to_owned())
+            || !graph_8_0::allowed_keys(&widget, &WIDGET_KEYS, &["fields"])
+            || !is_valid_dashboard_name(widget["name"].as_str()?)
+        {
+            return None;
+        }
+        let fields = widget["fields"].as_array()?;
+        let ids = match (kind, fields.as_slice()) {
+            ("item", [field])
+                if field["name"] == "itemid.0" && number(&field["type"]) == Some(4) =>
+            {
+                vec![field["value"].as_str()?.to_owned()]
+            }
+            ("svggraph", fields) => graph_8_0::ordinary_explicit_item_ids(fields)?,
+            _ => return None,
+        };
+        let selected_ids: BTreeSet<_> = selected.iter().map(|binding| &binding.itemid).collect();
+        if ids.len() != selected.len()
+            || ids.len() != selected_ids.len()
+            || ids.iter().any(|id| !selected_ids.contains(id))
+            || selected.iter().any(|binding| {
+                !(binding.value_type == 3 || kind == "svggraph" && binding.value_type == 0)
+                    || binding.discovery.is_some()
+                    || !is_zabbix_id(&binding.itemid)
+                    || !is_zabbix_id(&binding.hostid)
+                    || binding.key.is_empty()
+            })
+        {
+            return None;
+        }
+        bindings.extend(selected);
+        widgets.push(widget);
+    }
+    if global_view {
+        // The source is already in grid order, so its relative order is kept.
+        widgets.sort_by_key(global_view::grid_position);
+    }
+    // Validate the combined placement and prove the existing links still close.
+    let scoped_additions = global_view || added_types.contains("svggraph");
+    if scoped_additions {
+        content_with_additions(&raw)?;
+    } else {
+        supported_content(&raw)?;
+    }
+    Some((raw, bindings, scoped_additions))
 }
 
 // Reconstruct the whole document with only the proven field changes.
@@ -922,9 +1156,127 @@ enum CopyAccess {
 #[cfg(test)]
 mod tests {
     use super::{
-        CopyContent, independent_graph_metrics, rotation_off_growth, supported_content,
-        workcopy_replacements,
+        BlueprintItemBinding, CopyContent, append_to_copy, content_with_additions,
+        independent_graph_metrics, rotation_off_growth, supported_content, workcopy_replacements,
     };
+
+    #[test]
+    fn copying_with_additions_keeps_both_pages_and_rejects_unproven_insertions() {
+        let graph = |id: &str, items: [&str; 2], x: &str, reference: serde_json::Value| {
+            json!({"widgetid":id,"type":"svggraph","name":"Graph","x":x,"y":"0","width":"24",
+            "height":"6","view_mode":"0","fields":[
+                {"type":"0","name":"ds.0.dataset_type","value":"0"},
+                    {"type":"4","name":"ds.0.itemids.0","value":items[0]},
+                {"type":"1","name":"ds.0.color.0","value":"00CC11"},
+                    {"type":"4","name":"ds.0.itemids.1","value":items[1]},
+                    {"type":"1","name":"ds.0.color.1","value":"0033FF"},
+                reference
+            ]})
+        };
+        let card = |item: &str, x: &str| {
+            json!({"type":"item","name":"Item value","x":x,"y":"0","width":"24","height":"6",
+                "view_mode":"0","fields":[{"type":"4","name":"itemid.0","value":item}]})
+        };
+        let mut existing = card("203", "0");
+        existing["widgetid"] = json!("13");
+        let source = json!({"dashboardid":"2","userid":"3","private":"1","users":[],
+        "userGroups":[],"name":"Original","display_period":"30","auto_start":"1","pages":[
+            {"dashboard_pageid":"4","name":"Graphs","display_period":"0","widgets":[
+                    graph("11",["201","202"],"0",json!({"type":"1","name":"reference","value":"ABCDE"})),
+                    graph("12",["202","201"],"24",json!({"type":"1","name":"time_period._reference","value":"ABCDE._timeperiod"}))
+            ]},
+            {"dashboard_pageid":"5","name":"Items","display_period":"60","widgets":[existing]}
+        ]});
+        let binding = BlueprintItemBinding {
+            itemid: "204".to_owned(),
+            hostid: "104".to_owned(),
+            key: "fixture.memory".to_owned(),
+            value_type: 3,
+            units: "B".to_owned(),
+            discovery: None,
+        };
+        let added = card("204", "24");
+        let append_card = |document: &Value, page: &str, widget: Value| {
+            append_to_copy(document, page, vec![(widget, vec![binding.clone()])])
+                .map(|(document, _, _)| document)
+        };
+        let result = append_card(&source, "5", added.clone());
+        let mut expected = source.clone();
+        expected["pages"][1]["widgets"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("target widgets"))
+            .push(added.clone());
+        assert_eq!(result, Some(expected));
+        assert!(append_card(&source, "4", added.clone()).is_none());
+        assert!(append_card(&source, "5", card("204", "23")).is_none());
+        assert!(append_card(&source, "5", card("204", "49")).is_none());
+        assert!(append_card(&source, "5", card("205", "24")).is_none());
+        let mut drift = source.clone();
+        drift["pages"][0]["widgets"][1]["fields"][5]["value"] = json!("FGHIJ._timeperiod");
+        assert!(append_card(&drift, "5", added.clone()).is_none());
+
+        let float = BlueprintItemBinding {
+            itemid: "205".to_owned(),
+            hostid: "105".to_owned(),
+            key: "fixture.cpu".to_owned(),
+            value_type: 0,
+            units: "%".to_owned(),
+            discovery: None,
+        };
+        let mut added_graph = graph("14", ["204", "205"], "48", Value::Null);
+        added_graph
+            .as_object_mut()
+            .unwrap_or_else(|| panic!("graph widget"))
+            .remove("widgetid");
+        added_graph["fields"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("graph fields"))
+            .pop();
+        let graph_entry = (added_graph.clone(), vec![binding.clone(), float]);
+        let (graph_only, _, has_graph) = append_to_copy(&source, "5", vec![graph_entry.clone()])
+            .unwrap_or_else(|| panic!("Graph addition"));
+        assert!(has_graph);
+        assert_eq!(graph_only["pages"][1]["widgets"][1], added_graph);
+        let (combined, _, has_graph) = append_to_copy(
+            &source,
+            "5",
+            vec![graph_entry.clone(), (added.clone(), vec![binding.clone()])],
+        )
+        .unwrap_or_else(|| panic!("Graph and Item value additions"));
+        assert!(has_graph);
+        assert_eq!(combined["pages"][0], source["pages"][0]);
+        assert_eq!(
+            combined["pages"][1]["widgets"],
+            json!([source["pages"][1]["widgets"][0], added_graph, added])
+        );
+        assert!(
+            content_with_additions(&combined)
+                .unwrap_or_else(|| panic!("combined read-back shape"))
+                .float_graph_items
+                .contains("205")
+        );
+        assert!(supported_content(&combined).is_none());
+        assert!(
+            append_to_copy(
+                &source,
+                "5",
+                vec![(added_graph.clone(), vec![binding.clone()])]
+            )
+            .is_none()
+        );
+        assert!(
+            append_to_copy(
+                &source,
+                "5",
+                vec![
+                    graph_entry.clone(),
+                    (card("204", "47"), vec![binding.clone()])
+                ]
+            )
+            .is_none()
+        );
+        assert!(append_to_copy(&drift, "5", vec![graph_entry]).is_none());
+    }
     use serde_json::{Value, json};
 
     #[test]
