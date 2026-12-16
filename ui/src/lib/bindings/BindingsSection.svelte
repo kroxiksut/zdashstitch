@@ -28,6 +28,9 @@
 
   const preview = $derived(store.preview);
   const calculated = $derived(preview !== null);
+  const compositionChanged = $derived(preview?.report.findings.some(
+    (finding) => finding.params.reason === 'replace_host_composition_changed'
+  ) ?? false);
 
   const STEP_LABEL: Readonly<Record<WizardStep, LocalizedText>> = {
     scope: { id: 'bindings.step.scope' },
@@ -104,7 +107,7 @@
           ? { id: 'bindings.action.next_mapping' }
           : store.step === 'new_host'
             ? null
-            : store.step === 'mapping'
+            : store.step === 'mapping' && !compositionChanged
               ? { id: 'bindings.action.next_summary' }
               : null
   );
@@ -128,6 +131,10 @@
   async function reset(): Promise<void> {
     resetOpen = false;
     if (await store.reset()) await go('scope');
+  }
+
+  async function recalculate(): Promise<void> {
+    if (await store.recalculate()) await go('mapping');
   }
 
   function toggleHistory(event: Event): void {
@@ -155,12 +162,29 @@
           {#if preview.checked_at !== null}· {i18n.t('bindings.checked_at', { time: preview.checked_at })}{/if}
         </p>
         <div class="actions">
-          <Button {i18n} label={{ id: 'bindings.action.check_all' }} disabled={!serverReads || store.busy !== null} busy={store.busy === 'check'} describedby={serverReads ? undefined : 'bindings-check-offline'} onclick={() => void store.revalidate()}>
-            {#snippet leadingIcon()}<Icon name="refresh" />{/snippet}
-          </Button>
+          {#if compositionChanged}
+            <Button {i18n} label={{ id: 'publication.fixed_graph.recalculate' }}
+              disabled={!serverReads || store.busy !== null || !preview.operation.target_host}
+              busy={store.busy === 'calculate'}
+              describedby={serverReads ? 'bindings-recalculate-required' : 'bindings-recalculate-required bindings-check-offline'}
+              onclick={() => void recalculate()}>
+              {#snippet leadingIcon()}<Icon name="refresh" />{/snippet}
+            </Button>
+          {:else}
+            <Button {i18n} label={{ id: 'bindings.action.check_all' }} disabled={!serverReads || store.busy !== null} busy={store.busy === 'check'} describedby={serverReads ? undefined : 'bindings-check-offline'} onclick={() => void store.revalidate()}>
+              {#snippet leadingIcon()}<Icon name="refresh" />{/snippet}
+            </Button>
+          {/if}
           <Button {i18n} variant="quiet" label={{ id: 'bindings.action.reset_all' }} disabled={store.busy !== null} onclick={() => (resetOpen = true)} />
         </div>
-        {#if !serverReads}<p id="bindings-check-offline" class="muted">{i18n.t('bindings.offline.check_all')}</p>{/if}
+        {#if compositionChanged}
+          <p id="bindings-recalculate-required" class="marker tone-warning" role="status">
+            <Icon name="alert-triangle" size={18} />{i18n.t('publication.fixed_graph.recalculate_required')}
+          </p>
+        {/if}
+        {#if !serverReads}
+          <p id="bindings-check-offline" class="muted">{i18n.t(compositionChanged ? 'bindings.offline.recalculate' : 'bindings.offline.check_all')}</p>
+        {/if}
       </div>
     {/if}
 
@@ -200,9 +224,9 @@
           <ScopeStep {i18n} {store} withDependencies={store.step === 'dependencies'} />
         {/if}
       {/if}
-    {:else if preview && store.step === 'mapping'}
+    {:else if preview && !compositionChanged && store.step === 'mapping'}
       <MappingStep {i18n} {store} {preview} />
-    {:else if preview && store.step === 'summary'}
+    {:else if preview && !compositionChanged && store.step === 'summary'}
       <SummaryStep {i18n} {store} {preview} {localId} />
     {/if}
 

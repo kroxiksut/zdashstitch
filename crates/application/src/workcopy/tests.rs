@@ -191,6 +191,78 @@ fn portable_inventory_reads_local_workcopy_without_mutating_base() {
 }
 
 #[test]
+fn fixed_graph_workcopy_reopens_but_refuses_a_lossy_portable_conversion() {
+    let root = temp_root();
+    let store = LocalStore::at(root.path().to_path_buf());
+    let mut raw = raw_dashboard("Synthetic");
+    raw["pages"][0]["widgets"][0] = json!({
+        "widgetid": "4200", "type": "svggraph", "name": "", "x": "0", "y": "0",
+        "width": "12", "height": "4", "view_mode": "0",
+        "fields": [
+            {"type": 1, "name": "ds.0.hosts.0", "value": "fixture-*"},
+            {"type": 1, "name": "ds.0.items.0", "value": "fixture metric *"},
+            {"type": 1, "name": "ds.0.color", "value": "123456"}
+        ]
+    });
+    let version = "8.0.0".parse().unwrap_or_else(|error| panic!("{error}"));
+    let base = snapshot_file_for_version(raw, version);
+    store
+        .put_snapshot(&base)
+        .unwrap_or_else(|error| panic!("snapshot: {error}"));
+    let mut workcopy = workcopy_file(&base, WORKCOPY);
+    workcopy.revision = 1;
+    workcopy.operations = vec![json!({
+        "seq": 1, "op": "fixed_graph", "op_version": 1, "recorded_at_ms": 10,
+        "base_fingerprint": base.fingerprint,
+        "selection": {"fingerprint": "a".repeat(64), "item_ids": ["201", "202"]}
+    })];
+    store
+        .create_workcopy(&workcopy)
+        .unwrap_or_else(|error| panic!("workcopy: {error}"));
+    let base_path = snapshot_path(root.path(), &base);
+    let copy_path = workcopy_path(root.path(), WORKCOPY);
+    let base_bytes = read(&base_path);
+    let copy_bytes = read(&copy_path);
+
+    let reopened = WorkcopyService::new(root.path().to_path_buf());
+    let (saved, snapshot, _) = reopened
+        .load_log(WORKCOPY)
+        .unwrap_or_else(|error| panic!("reopen: {error}"));
+    assert_eq!(saved.operations, workcopy.operations);
+    assert_eq!(snapshot.raw_api_document(), &base.raw_api_document);
+    assert_eq!(
+        reopened
+            .preview_portable_conversion(WORKCOPY)
+            .err()
+            .map(|error| error.code()),
+        Some("fixed_graph_unavailable")
+    );
+    assert_eq!(
+        reopened
+            .preview_dashboard_page_conversion(WORKCOPY, "420")
+            .err()
+            .map(|error| error.code()),
+        Some("fixed_graph_unavailable")
+    );
+    assert_eq!(
+        reopened
+            .make_portable(WORKCOPY)
+            .err()
+            .map(|error| error.code()),
+        Some("fixed_graph_unavailable")
+    );
+    assert_eq!(
+        reopened
+            .convert_dependency_free_dashboard_page(WORKCOPY, "420")
+            .err()
+            .map(|error| error.code()),
+        Some("fixed_graph_unavailable")
+    );
+    assert_eq!(read(&base_path), base_bytes);
+    assert_eq!(read(&copy_path), copy_bytes);
+}
+
+#[test]
 fn stored_workcopies_convert_without_changing_source_files() {
     let directory = temp_root();
     let store = LocalStore::at(directory.path().to_path_buf());

@@ -7,7 +7,7 @@ from validate import load, assert_valid, schema, validate_project
 
 ROOT=Path(__file__).resolve().parents[1]
 METRICS_SCHEMA=schema('metrics-v1.schema.json')
-PROJECT_SCHEMA=schema('project-v1.schema.json')
+PROJECT_SCHEMA=schema('project-v5.schema.json')
 BASE=load(ROOT/'examples/metrics/clickhouse.yaml')
 
 @pytest.mark.parametrize('origin_version', ['5.0', '5.4', '6.0', '7.0', '7.4', '7.4.3', '8.0', '8.0.0alpha1'])
@@ -22,15 +22,15 @@ def test_malformed_catalog_source_version_is_rejected(malformed_version):
     catalog['source']['zabbix_version']=malformed_version
     with pytest.raises(ValueError): assert_valid(catalog,METRICS_SCHEMA)
 
-def test_portable_project_v1_has_no_target_api_version():
+def test_portable_project_has_no_target_api_version():
     project=load(ROOT/'examples/db-pilot.yaml')
     assert 'zabbix_version' not in project
     assert_valid(project,PROJECT_SCHEMA)
-    assert validate_project(ROOT/'examples/db-pilot.yaml')['format']=='zdashstitch.project/v1'
+    assert validate_project(ROOT/'examples/db-pilot.yaml')['format']=='zdashstitch.project/v5'
 
 def test_db_pilot_covers_declared_reference_pages_and_clickhouse_sources():
     project=load(ROOT/'examples/db-pilot.yaml')
-    pages={page['id']: page for page in project['dashboards'][0]['pages']}
+    pages={page['id']: page for page in project['root']['pages']}
     assert set(pages)=={'postgresql','clickhouse','operating-system','backup'}
     clickhouse_catalogs={
         series['metric']['catalog']
@@ -52,4 +52,4 @@ def test_future_catalog_metadata_does_not_require_rewriting_project(tmp_path):
     data=load(ch)
     data['source']['zabbix_version']='6.0'
     ch.write_text(yaml.safe_dump(data,allow_unicode=True,sort_keys=False),encoding='utf8')
-    assert validate_project(project)['format']=='zdashstitch.project/v1'
+    assert validate_project(project)['format']=='zdashstitch.project/v5'

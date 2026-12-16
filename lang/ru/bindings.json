@@ -312,10 +312,8 @@
     }
   },
   "bindings.mapping.column.target": {
-    "message": "Цель ({host})",
-    "placeholders": {
-      "host": "text"
-    }
+    "message": "После замены",
+    "placeholders": {}
   },
   "bindings.mapping.column.match": {
     "message": "Совпадение",
@@ -653,6 +651,18 @@
     "message": "Изменение поля узла сети в виджете этого типа не поддерживается",
     "placeholders": {}
   },
+  "bindings.reason.top_hosts_columns_verified": {
+    "message": "Для каждого столбца значений в виджете «Топ узлов сети» найден ровно один соответствующий элемент данных на обоих узлах",
+    "placeholders": {}
+  },
+  "bindings.reason.top_hosts_columns_unverified": {
+    "message": "Для каждого столбца значений виджета «Топ узлов сети» нужен один подходящий активный элемент данных на каждом узле. Проверьте элементы данных на обоих узлах или оставьте исходный узел.",
+    "placeholders": {}
+  },
+  "bindings.reason.top_hosts_columns_unsupported": {
+    "message": "Замена не поддерживает тип или настройки элемента данных как минимум одного столбца виджета «Топ узлов сети». Можно оставить исходный узел.",
+    "placeholders": {}
+  },
   "bindings.reason.pattern_field_not_supported": {
     "message": "Изменение этого поля шаблона не поддерживается",
     "placeholders": {}
@@ -876,6 +886,10 @@
   },
   "bindings.offline.check_all": {
     "message": "Для «Проверить все» нужно подключение.",
+    "placeholders": {}
+  },
+  "bindings.offline.recalculate": {
+    "message": "Чтобы пересчитать замену, подключитесь к серверу Zabbix, связанному с черновиком.",
     "placeholders": {}
   },
   "bindings.load_failed": {

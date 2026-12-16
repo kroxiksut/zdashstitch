@@ -121,10 +121,10 @@ async fn mixed_projects_v2_and_v3_round_trip_locally_without_saved_server_state(
         copy["project"]["root"]["id"] = json!(restored_id);
         assert_eq!(restored["bundle"], copy);
         if legacy {
-            assert_eq!(copy["project"]["format"], "zdashstitch.project/v2");
+            assert_eq!(copy["project"]["format"], "zdashstitch.project/v5");
             assert!(copy["project"]["root"].get("rotation").is_none());
         } else {
-            assert_eq!(copy["project"]["format"], "zdashstitch.project/v3");
+            assert_eq!(copy["project"]["format"], "zdashstitch.project/v5");
             assert_eq!(copy["project"]["root"]["rotation"], rotation);
         }
         assert_eq!(
@@ -254,7 +254,7 @@ async fn import_legacy_source(app: &App, page: &Value, name: &str) -> Value {
     let mut legacy = page["bundle"].clone();
     let root_page = legacy["project"]["root"].clone();
     let project = &mut legacy["project"];
-    project["format"] = json!("zdashstitch.project/v2");
+    project["format"] = json!("zdashstitch.project/v5");
     project["kind"] = json!("dashboard");
     project["project_id"] = json!("portable-mixed-v2");
     project["root"] = json!({
@@ -443,7 +443,7 @@ async fn upload_and_import(app: &App, bytes: axum::body::Bytes, export: &Value) 
     assert_eq!(inspected[0]["entry_hashes"], export["entry_hashes"]);
     assert_eq!(inspected[0]["outcome"]["status"], "ready");
     // Both typed formats use the same import discriminator.
-    assert_eq!(inspected[0]["outcome"]["version"], "v2");
+    assert_eq!(inspected[0]["outcome"]["version"], "v5");
     assert_eq!(inspected[0]["outcome"]["kind"], "dashboard");
     assert_eq!(inspected[0]["outcome"]["widgets"], 2);
     let imported = call(
@@ -451,7 +451,7 @@ async fn upload_and_import(app: &App, bytes: axum::body::Bytes, export: &Value) 
         "POST",
         &format!("{root}/run"),
         Some(json!({
-            "selections":[{"file":file,"dashboard_id":null,"page_id":null}]
+            "selections":[{"file":file}]
         })),
         StatusCode::OK,
     )

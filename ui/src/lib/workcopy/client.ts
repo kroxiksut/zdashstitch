@@ -256,6 +256,7 @@ export interface PortableBindingSetup {
   items: Array<{ itemid: string; name: string | null; host: string | null; hostid: string | null; candidates: Array<{ catalog: string; catalog_name: string; metric: string; metric_name: string; lld_prototype?: boolean }> }>;
   hosts?: Array<{ hostid: string; name: string | null }>;
   unresolved_graphs?: number;
+  fixed_graph?: boolean;
   patterns?: Array<{ page_index: number; widget_index: number; field_name: string; value: string }>;
 }
 export interface PortableBindingChoice { itemid: string; catalog: string; metric: string; role: string; slot: string }
@@ -359,11 +360,30 @@ function unreachable(error: unknown): boolean {
 }
 
 /** Clients over the local server. The CSRF token is read from `/api/session` and kept in memory only. */
+export interface FixedGraphSelection {
+  fingerprint: string;
+  item_ids: string[];
+}
+
+export interface FixedGraphDraft {
+  revision: number;
+  saved_count: number;
+  selected_item_ids: string[];
+  review: null | {
+    fingerprint: string;
+    host_pattern: string;
+    item_pattern: string;
+    rows: Array<{ item_id: string; host_name: string; name: string; units: string; color: string }>;
+  };
+}
+
 export function createHttpWorkcopyClients(fetcher: typeof fetch = (...args) => fetch(...args)): {
   drafts: DraftsClient;
   server: ServerClient;
   portable: PortableClient;
   refreshGraphNames: (connectionId: string, localId: string) => Promise<void>;
+  fixedGraph: (connectionId: string, localId: string, signal?: AbortSignal) => Promise<FixedGraphDraft>;
+  saveFixedGraph: (connectionId: string, localId: string, revision: number, selection: FixedGraphSelection | null) => Promise<FixedGraphDraft>;
 } {
   let csrf: Promise<string> | null = null;
 
@@ -503,7 +523,16 @@ export function createHttpWorkcopyClients(fetcher: typeof fetch = (...args) => f
     }
   };
 
-  return { drafts, server, portable, refreshGraphNames: async (connectionId, localId) => {
-    await send('POST', `/api/server/${encodeURIComponent(connectionId)}/drafts/${encodeURIComponent(localId)}/refresh-graph-names`);
-  } };
+  const serverDraftPath = (connectionId: string, localId: string, action: string) =>
+    `/api/server/${encodeURIComponent(connectionId)}/drafts/${encodeURIComponent(localId)}/${action}`;
+  return {
+    drafts, server, portable,
+    refreshGraphNames: async (connectionId, localId) => {
+      await send('POST', serverDraftPath(connectionId, localId, 'refresh-graph-names'));
+    },
+    fixedGraph: (connectionId, localId, signal) =>
+      send('GET', serverDraftPath(connectionId, localId, 'fixed-graph'), undefined, signal),
+    saveFixedGraph: (connectionId, localId, revision, selection) =>
+      send('POST', serverDraftPath(connectionId, localId, 'fixed-graph'), { revision, selection })
+  };
 }

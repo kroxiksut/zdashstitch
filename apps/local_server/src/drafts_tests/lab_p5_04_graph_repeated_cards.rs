@@ -654,7 +654,7 @@ async fn graph_and_cards_draft_for_slots(
     let [graph_width, graph_height] = geometry.graph_size;
     let [card_width, card_height] = geometry.card_size;
     let bundle = serde_json::from_value(json!({"project":{
-        "format":"zdashstitch.project/v2","project_id":"graph-and-cards-fixture","kind":"dashboard",
+        "format":"zdashstitch.project/v5","project_id":"graph-and-cards-fixture","kind":"dashboard",
         "provenance":{"kind":"local"},"declared_compatibility":{"minimum":"8.0.0"},
         "catalogs":refs,"roles":{"targets":{"cardinality":"many","slots":slots}},
         "root":{"id":"graph-and-cards-fixture","kind":"global","name":name,"pages":[

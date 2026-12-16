@@ -48,6 +48,9 @@ type Shared = Arc<StdMutex<Script>>;
 #[path = "drafts_tests/clone_8_0.rs"]
 mod clone_8_0;
 
+#[path = "drafts_tests/fixed_graph.rs"]
+mod fixed_graph;
+
 #[path = "drafts_tests/portable_8_0.rs"]
 mod portable_8_0;
 
@@ -108,6 +111,12 @@ async fn rpc(
                 "code": -32602, "message": "Invalid params.", "data": "Not authorized."
             }}))
             .into_response();
+        }
+        "host.get" | "item.get"
+            if script.list["fixed_graph_fixture"] == true
+                && fixed_graph::is_inventory_request(&method, &body["params"]) =>
+        {
+            fixed_graph::inventory(&script.list, &method, &body["params"])
         }
         "host.get" if script.list["memory_fixture"] == true => {
             let requested = body["params"]["hostids"].as_array().cloned().unwrap_or_default();
@@ -1351,7 +1360,7 @@ async fn offline_page_with_33_rows_uses_v5_and_reopens() {
     assert_eq!(status, StatusCode::CREATED, "{page}");
     assert_eq!(
         page["bundle"]["project"]["format"],
-        "zdashstitch.project/v2"
+        "zdashstitch.project/v5"
     );
     let id = page["local_id"]
         .as_str()
@@ -5033,7 +5042,7 @@ async fn reusable_style_requires_session_confirmation_and_retains_local_sources(
         .nth(2)
         .unwrap_or_else(|| panic!("workspace"))
         .join("examples");
-    let bundle = load_typed_project_file(&root.join("page-v2.yaml"))
+    let bundle = load_typed_project_file(&root.join("page-v5.yaml"))
         .unwrap_or_else(|error| panic!("fixture: {error}"));
     let store = OfflinePageStore::new(app.storage.path().to_path_buf());
     let draft = store

@@ -36,6 +36,7 @@
 
 mod advance;
 pub(crate) mod blueprint;
+pub(crate) mod fixed_graph;
 pub(crate) mod formats;
 pub(crate) mod operations;
 pub(crate) mod reusable;
@@ -53,6 +54,7 @@ pub use blueprint::{
     BlueprintLldCandidate, BlueprintLldRequest, CopyBlueprintPreview, CopyBlueprintRequest,
     CopyBlueprintState,
 };
+pub use fixed_graph::{FixedGraphDraft, FixedGraphEdit};
 pub use formats::{
     DraftKind, ItemMetadataState, LocalMetadata, StoredItemMetadata, StoredValueMap,
     StoredValueMapping,

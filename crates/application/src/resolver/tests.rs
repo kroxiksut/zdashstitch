@@ -635,6 +635,37 @@ async fn b_direct_items_in_item_and_svggraph_resolve_by_exact_key() {
 }
 
 #[tokio::test]
+async fn fixed_graph_copy_filters_disabled_targets_without_filtering_out_source_items() {
+    let mut fixture = fixture();
+    for metric in &mut fixture.items {
+        metric.enabled = Some(metric.hostid != SOURCE);
+    }
+    let mut model = model();
+    let request = request(ResolveScope::Dashboard);
+    let ordinary = resolve_replace_host_with(&fixture, &model, &request)
+        .await
+        .unwrap_or_else(|error| panic!("ordinary replacement: {error}"));
+    assert!(row(&ordinary, "2000", "itemid.0").will_change());
+    model.fixed_graph_copy = true;
+    let enabled = resolve_replace_host_with(&fixture, &model, &request)
+        .await
+        .unwrap_or_else(|error| panic!("fixed copy replacement: {error}"));
+    assert!(row(&enabled, "2000", "itemid.0").will_change());
+    let target = fixture
+        .items
+        .iter_mut()
+        .find(|item| item.itemid == "201")
+        .unwrap_or_else(|| panic!("target metric"));
+    target.enabled = Some(false);
+    let disabled = resolve_replace_host_with(&fixture, &model, &request)
+        .await
+        .unwrap_or_else(|error| panic!("fixed copy replacement: {error}"));
+    let unavailable = row(&disabled, "2000", "itemid.0");
+    assert_eq!(unavailable.match_status, MatchStatus::Missing);
+    assert!(!unavailable.will_change());
+}
+
+#[tokio::test]
 async fn b_missing_item_is_missing_not_matched_by_name() {
     let mut fixture = fixture();
     // Same visible name on the target, different key: not evidence.

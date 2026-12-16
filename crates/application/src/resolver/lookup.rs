@@ -31,7 +31,8 @@ use std::future::Future;
 
 use zdashstitch_zabbix::{
     GraphDetails, GraphPrototypeDetails, HostDetails, HostObjects, ItemDetails,
-    ItemPrototypeDetails, ReadOnlyGateway, ZabbixError, ZabbixVersion, is_zabbix_id,
+    ItemPrototypeDetails, ReadOnlyGateway, TopHostsEvidence, ZabbixError, ZabbixVersion,
+    is_zabbix_id,
 };
 
 use super::ResolverError;
@@ -45,6 +46,18 @@ use super::pattern::{is_mask, same_visible_name};
 pub trait ResolverLookup {
     fn server_version(&self) -> Option<&ZabbixVersion> {
         None
+    }
+
+    fn identity_fingerprint(&self) -> Option<&str> {
+        None
+    }
+
+    fn top_hosts_replacement_evidence(
+        &self,
+        _widget: &zdashstitch_zabbix::FixedTopHosts,
+        _target: &str,
+    ) -> impl Future<Output = Result<TopHostsEvidence, ZabbixError>> + Send {
+        std::future::ready(Ok(TopHostsEvidence::Unverified))
     }
 
     fn hosts_by_ids(
@@ -69,6 +82,13 @@ pub trait ResolverLookup {
         hostid: &str,
     ) -> impl Future<Output = Result<HostObjects<ItemDetails>, ZabbixError>> + Send;
 
+    fn complete_host_items(
+        &self,
+        hostid: &str,
+    ) -> impl Future<Output = Result<HostObjects<ItemDetails>, ZabbixError>> + Send {
+        self.host_items(hostid)
+    }
+
     fn graphs_by_ids(
         &self,
         graphids: &[String],
@@ -91,6 +111,23 @@ pub trait ResolverLookup {
 }
 
 impl ResolverLookup for ReadOnlyGateway {
+    fn top_hosts_replacement_evidence(
+        &self,
+        widget: &zdashstitch_zabbix::FixedTopHosts,
+        target: &str,
+    ) -> impl Future<Output = Result<TopHostsEvidence, ZabbixError>> + Send {
+        widget.replacement_evidence(self, target)
+    }
+
+    fn identity_fingerprint(&self) -> Option<&str> {
+        Some(self.identity().fingerprint())
+    }
+    fn complete_host_items(
+        &self,
+        hostid: &str,
+    ) -> impl Future<Output = Result<HostObjects<ItemDetails>, ZabbixError>> + Send {
+        ReadOnlyGateway::portable_host_items(self, hostid)
+    }
     fn server_version(&self) -> Option<&ZabbixVersion> {
         Some(&self.capabilities().version)
     }
@@ -176,6 +213,7 @@ pub struct SourceFacts {
 /// (P2-02G).
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct TargetFacts {
+    pub(crate) top_hosts_evidence: TopHostsEvidence,
     pub source_host: Option<HostDetails>,
     /// `None`: missing or hidden; every row becomes `denied`.
     pub target_host: Option<HostDetails>,
@@ -370,6 +408,16 @@ pub async fn collect_target_facts<L: ResolverLookup>(
     source_hostid: &str,
     target_hostid: &str,
 ) -> Result<TargetFacts, ResolverError> {
+    collect_target_facts_checked(lookup, model, source_hostid, target_hostid, false).await
+}
+
+pub(super) async fn collect_target_facts_checked<L: ResolverLookup>(
+    lookup: &L,
+    model: &SourceModel,
+    source_hostid: &str,
+    target_hostid: &str,
+    verify_count: bool,
+) -> Result<TargetFacts, ResolverError> {
     check_host_pair(source_hostid, target_hostid)?;
     let hosts = lookup
         .hosts_by_ids(&[source_hostid.to_owned(), target_hostid.to_owned()])
@@ -389,12 +437,22 @@ pub async fn collect_target_facts<L: ResolverLookup>(
     if facts.target_host.is_none() {
         return Ok(facts);
     }
-    facts.target_items = complete(
-        lookup
-            .host_items(target_hostid)
+    if let Some(top) = &model.top_hosts
+        && top.hostid() == source_hostid
+    {
+        // Failure here blocks the Top hosts row. Other sources can still
+        // be reviewed and the user may explicitly keep this widget.
+        facts.top_hosts_evidence = lookup
+            .top_hosts_replacement_evidence(top, target_hostid)
             .await
-            .map_err(|error| lookup_error(&error))?,
-    )?;
+            .unwrap_or_default();
+    }
+    let target_items = if verify_count {
+        lookup.complete_host_items(target_hostid).await
+    } else {
+        lookup.host_items(target_hostid).await
+    };
+    facts.target_items = complete(target_items.map_err(|error| lookup_error(&error))?)?;
     let target_prototypeids: Vec<String> = facts
         .target_items
         .iter()

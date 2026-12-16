@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""Development-time JSON Schema and cross-file checks for ZDashstitch v1.
+"""Development-time JSON Schema and cross-file checks for ZDashstitch documents.
 
 This is NOT the production Rust import security boundary, API compatibility proof,
 verified publish-plan constructor or an external-data disclosure approval.
 """
 from __future__ import annotations
 
-import copy
 import json
 import math
 import os
@@ -29,8 +28,8 @@ MAX_COMPRESSION_RATIO = 300
 ARCHIVE_PROJECT = 'project.yaml'
 CATALOG_PATH = re.compile(r'^metrics/[a-z][a-z0-9_-]{1,63}\.ya?ml$')
 WIDGET_TYPE_PATTERN = re.compile(r'^[a-z][a-z0-9._-]{0,127}$')
-# Page limit of the project/v2 dashboard root, mirrored by Rust PROJECT_V2_MAX_PAGES.
-PROJECT_V2_MAX_PAGES = 50
+# Page limit of the portable dashboard root, mirrored by Rust.
+PROJECT_MAX_PAGES = 50
 FIELD_OBJECT_KINDS = {
     2: 'host_group', 3: 'host', 4: 'item', 5: 'item_prototype', 6: 'graph',
     7: 'graph_prototype', 8: 'map', 9: 'service', 10: 'sla', 11: 'user',
@@ -277,21 +276,6 @@ def validate_catalog(entry):
     return {m['id']: m for m in entry['metrics']}
 
 
-def project_schema_name(project):
-    fmt = project.get('format') if isinstance(project, dict) else None
-    if fmt == 'zdashstitch.project/v1':
-        return 'project-v1.schema.json'
-    if fmt == 'zdashstitch.project/v2':
-        return 'project-v2.schema.json'
-    if fmt == 'zdashstitch.project/v3':
-        return 'project-v3.schema.json'
-    if fmt == 'zdashstitch.project/v4':
-        return 'project-v4.schema.json'
-    if fmt == 'zdashstitch.project/v5':
-        return 'project-v5.schema.json'
-    raise ProjectValidationError('project_format', f'unsupported project format: {fmt!r}')
-
-
 def parsed_version(value):
     match = VERSION_PATTERN.fullmatch(value) if isinstance(value, str) else None
     if not match:
@@ -391,13 +375,10 @@ def validate_zabbix_widget_shape(project):
             raise ProjectValidationError('duplicate_widget_field', 'duplicate widget field name')
 
 
-def validate_project_shape(project, expected_format=None):
+def validate_project_shape(project):
     fmt = project.get('format') if isinstance(project, dict) else None
-    if expected_format is not None and fmt != expected_format:
-        raise ProjectValidationError('project_format', f'expected {expected_format}, got {fmt!r}')
-    project_schema_name(project)
-    if fmt == 'zdashstitch.project/v1':
-        return project
+    if fmt != 'zdashstitch.project/v5':
+        raise ProjectValidationError('project_format', f'expected zdashstitch.project/v5, got {fmt!r}')
     kind = project.get('kind')
     if kind not in {'dashboard', 'page'}:
         raise ProjectValidationError('unknown_project_kind', f'unknown project kind: {kind!r}')
@@ -417,8 +398,6 @@ def validate_project_shape(project, expected_format=None):
     if root_kind != kind:
         raise ProjectValidationError('project_kind_root', 'project kind does not match root object')
     if kind == 'dashboard':
-        if fmt not in {'zdashstitch.project/v4', 'zdashstitch.project/v5'} and ('rotation' in root) != (fmt == 'zdashstitch.project/v3'):
-            raise ProjectValidationError('dashboard_rotation', 'rotation is required in project/v3 and forbidden in project/v2')
         if 'rotation' in root:
             rotation = root['rotation']
             if (not isinstance(rotation, dict) or set(rotation) != {'auto_start', 'display_period'}
@@ -432,10 +411,9 @@ def validate_project_shape(project, expected_format=None):
             if not isinstance(page, dict) or 'display_period' not in page:
                 continue
             period = page['display_period']
-            if (fmt not in {'zdashstitch.project/v4', 'zdashstitch.project/v5'} or type(period) is not int
-                    or period not in {0, 10, 30, 60, 120, 600, 1800, 3600}):
+            if (type(period) is not int or period not in {0, 10, 30, 60, 120, 600, 1800, 3600}):
                 raise ProjectValidationError(
-                    'page_display_period', 'page display period must be a supported interval in project/v4 or later'
+                    'page_display_period', 'page display period must be a supported interval'
                 )
     if provenance_kind == 'migrated_v1':
         has_page = 'source_page_id' in provenance
@@ -459,18 +437,16 @@ def validate_project_shape(project, expected_format=None):
                     'maximum_exclusive must be greater than minimum',
                 )
     if kind == 'dashboard' and isinstance(root.get('pages'), list):
-        if not 1 <= len(root['pages']) <= PROJECT_V2_MAX_PAGES:
+        if not 1 <= len(root['pages']) <= PROJECT_MAX_PAGES:
             raise ProjectValidationError(
                 'page_count',
-                f'dashboard pages must contain 1..={PROJECT_V2_MAX_PAGES} entries',
+                f'dashboard pages must contain 1..={PROJECT_MAX_PAGES} entries',
             )
     validate_zabbix_widget_shape(project)
     return project
 
 
 def project_dashboards(project):
-    if project['format'] == 'zdashstitch.project/v1':
-        return project['dashboards']
     root = project['root']
     if project['kind'] == 'dashboard':
         return [root]
@@ -503,7 +479,7 @@ def validate_single_reference(hosts, roles):
 
 def validate_content(project, catalogs):
     validate_project_shape(project)
-    assert_valid(project, schema(project_schema_name(project)))
+    assert_valid(project, schema('project-v5.schema.json'))
     declared = [c['id'] for c in project['catalogs']]
     if len(declared) != len(set(declared)):
         raise ValueError('Duplicate catalog ID')
@@ -612,53 +588,11 @@ def validate_content(project, catalogs):
     return project
 
 
-def migrate_legacy_project(project, kind, dashboard_id, page_id=None):
-    """Explicit, lossless root selection from legacy multi-dashboard project/v1."""
-    assert_valid(project, schema('project-v1.schema.json'))
-    dashboard = next((d for d in project['dashboards'] if d['id'] == dashboard_id), None)
-    if dashboard is None:
-        raise ValueError(f'legacy_root_not_found: dashboard {dashboard_id}')
-    if kind == 'dashboard':
-        if page_id is not None:
-            raise ValueError('legacy_selection: page_id is not valid for dashboard migration')
-        root = copy.deepcopy(dashboard)
-        source_page_id = None
-    elif kind == 'page':
-        if page_id is None:
-            raise ValueError('legacy_selection: page migration requires page_id')
-        root = next((copy.deepcopy(p) for p in dashboard['pages'] if p['id'] == page_id), None)
-        if root is None:
-            raise ValueError(f'legacy_root_not_found: page {dashboard_id}/{page_id}')
-        source_page_id = page_id
-    else:
-        raise ValueError(f'unknown_project_kind: {kind}')
-    provenance = {
-        'kind': 'migrated_v1',
-        'legacy_format': 'zdashstitch.project/v1',
-        'source_project_id': project['project_id'],
-        'source_dashboard_id': dashboard_id,
-    }
-    if source_page_id is not None:
-        provenance['source_page_id'] = source_page_id
-    migrated = {
-        'format': 'zdashstitch.project/v2',
-        'project_id': project['project_id'],
-        'kind': kind,
-        'declared_compatibility': {'minimum': '7.4.0'},
-        'provenance': provenance,
-        'catalogs': copy.deepcopy(project['catalogs']),
-        'roles': copy.deepcopy(project['roles']),
-        'root': root,
-    }
-    assert_valid(migrated, schema('project-v2.schema.json'))
-    return migrated
-
-
 def validate_project(path):
     path = Path(path)
     project = load(path)
     validate_project_shape(project)
-    assert_valid(project, schema(project_schema_name(project)))
+    assert_valid(project, schema('project-v5.schema.json'))
     catalog_data = {}
     for spec in project['catalogs']:
         rel = spec['file']
@@ -718,7 +652,10 @@ def validate_deployment_state(data, project=None, bindings=None):
         for k in ('project_id', 'connection_id', 'deployment_id'):
             if data[k] != bindings[k]:
                 raise ValueError('Deployment/bindings identity mismatch')
-    project_dashes = {d['id']: d for d in project['dashboards']} if project else {}
+    project_dashes = {}
+    if project and project['kind'] == 'dashboard':
+        root = project['root']
+        project_dashes[root['id']] = root
     deployed_dashes, zabbix_dashes = set(), set()
     for dash in data['dashboards']:
         if dash['logical_id'] in deployed_dashes or dash['dashboardid'] in zabbix_dashes:
@@ -791,7 +728,7 @@ def validate_typed_deployment_state(data, project=None):
     return data
 
 
-def validate_package(path, expected_format=None):
+def validate_package(path):
     path = Path(path)
     # Read package without extraction. No executable files or arbitrary resources.
     if not zipfile.is_zipfile(path):
@@ -822,10 +759,10 @@ def validate_package(path, expected_format=None):
             if len(manifest_raw) != manifest_info.file_size:
                 raise ValueError('Inconsistent archive entry size')
             manifest = load_bytes(manifest_raw)
-            validate_project_shape(manifest, expected_format)
-            assert_valid(manifest, schema(project_schema_name(manifest)))
+            validate_project_shape(manifest)
+            assert_valid(manifest, schema('project-v5.schema.json'))
             needed = {entry['file'] for entry in manifest['catalogs']} | {ARCHIVE_PROJECT}
-            if manifest.get('format') != 'zdashstitch.project/v5' or set(names) != needed or len(names) != len(needed):
+            if set(names) != needed or len(names) != len(needed):
                 raise ValueError('Invalid expanded archive manifest')
         names, raw = set(), {}
         total = 0
@@ -857,8 +794,8 @@ def validate_package(path, expected_format=None):
         if ARCHIVE_PROJECT not in raw:
             raise ValueError('Package has no project.yaml')
         project = load_bytes(raw[ARCHIVE_PROJECT])
-        validate_project_shape(project, expected_format)
-        assert_valid(project, schema(project_schema_name(project)))
+        validate_project_shape(project)
+        assert_valid(project, schema('project-v5.schema.json'))
         needed = {c['file'] for c in project['catalogs']} | {ARCHIVE_PROJECT}
         if names != needed:
             raise ValueError('Missing or unexpected catalog entries')

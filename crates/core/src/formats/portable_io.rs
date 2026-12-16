@@ -20,10 +20,9 @@ use thiserror::Error;
 use zip::{CompressionMethod, DateTime, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 use super::{
-    CatalogReference, FormatError, LegacyRootSelection, MetricCatalog, PortableProject,
-    TypedProject, TypedProjectFormat, Validate, migrate_legacy_project,
+    FormatError, MetricCatalog, TypedProject, Validate,
     strict::{self, DocumentSyntax},
-    to_yaml_string, validate_project, validate_typed_project,
+    to_yaml_string, validate_typed_project,
 };
 
 pub const MAX_FILE_BYTES: usize = 2 * 1024 * 1024;
@@ -74,12 +73,6 @@ impl PortableIoError {
 
 pub type Result<T> = std::result::Result<T, PortableIoError>;
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct PortableBundle {
-    pub project: PortableProject,
-    pub catalogs: BTreeMap<String, MetricCatalog>,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, serde::Deserialize)]
 pub struct TypedPortableBundle {
     pub project: TypedProject,
@@ -93,86 +86,6 @@ impl TypedPortableBundle {
     }
 }
 
-impl PortableBundle {
-    pub fn validate(&self) -> Result<()> {
-        validate_project(&self.project, &self.catalogs)?;
-        Ok(())
-    }
-
-    /// Convert an explicitly selected legacy root without changing the source bundle.
-    pub fn migrate(&self, selection: &LegacyRootSelection) -> Result<TypedPortableBundle> {
-        self.validate()?;
-        let migrated = TypedPortableBundle {
-            project: migrate_legacy_project(&self.project, selection)?,
-            catalogs: self.catalogs.clone(),
-        };
-        migrated.validate()?;
-        Ok(migrated)
-    }
-}
-
-trait ProjectDocument: DeserializeOwned + Serialize + Validate {
-    const FORMAT: &'static str;
-
-    fn catalogs(&self) -> &[CatalogReference];
-
-    fn validate_with_catalogs(
-        &self,
-        catalogs: &BTreeMap<String, MetricCatalog>,
-    ) -> super::Result<()>;
-
-    fn prevalidate(value: &Value) -> super::Result<()> {
-        validate_project_format(value, Self::FORMAT)
-    }
-}
-
-impl ProjectDocument for PortableProject {
-    const FORMAT: &'static str = "zdashstitch.project/v1";
-
-    fn catalogs(&self) -> &[CatalogReference] {
-        &self.catalogs
-    }
-
-    fn validate_with_catalogs(
-        &self,
-        catalogs: &BTreeMap<String, MetricCatalog>,
-    ) -> super::Result<()> {
-        validate_project(self, catalogs)
-    }
-}
-
-impl ProjectDocument for TypedProject {
-    const FORMAT: &'static str = "zdashstitch.project/v2";
-
-    fn catalogs(&self) -> &[CatalogReference] {
-        &self.catalogs
-    }
-
-    fn validate_with_catalogs(
-        &self,
-        catalogs: &BTreeMap<String, MetricCatalog>,
-    ) -> super::Result<()> {
-        validate_typed_project(self, catalogs)
-    }
-
-    fn prevalidate(value: &Value) -> super::Result<()> {
-        if !matches!(
-            mapping_string(value, "format"),
-            Some("zdashstitch.project/v3" | "zdashstitch.project/v4" | "zdashstitch.project/v5")
-        ) {
-            validate_project_format(value, Self::FORMAT)?;
-        }
-        prevalidate_typed_project(value)
-    }
-}
-
-pub fn load_project_file(path: &Path) -> Result<PortableBundle> {
-    let (project, catalogs) = load_project_document(path)?;
-    let bundle = PortableBundle { project, catalogs };
-    bundle.validate()?;
-    Ok(bundle)
-}
-
 pub fn load_typed_project_file(path: &Path) -> Result<TypedPortableBundle> {
     let (project, catalogs) = load_project_document(path)?;
     let bundle = TypedPortableBundle { project, catalogs };
@@ -180,9 +93,7 @@ pub fn load_typed_project_file(path: &Path) -> Result<TypedPortableBundle> {
     Ok(bundle)
 }
 
-fn load_project_document<T: ProjectDocument>(
-    path: &Path,
-) -> Result<(T, BTreeMap<String, MetricCatalog>)> {
+fn load_project_document(path: &Path) -> Result<(TypedProject, BTreeMap<String, MetricCatalog>)> {
     let absolute =
         std::path::absolute(path).map_err(|error| PortableIoError::io("project path", error))?;
     let parent = absolute.parent().ok_or_else(|| {
@@ -194,10 +105,10 @@ fn load_project_document<T: ProjectDocument>(
     ensure_simple_file_name(project_name)?;
     let root = open_directory_nofollow(parent)?;
     let project_raw = read_relative_regular(&root, Path::new(project_name))?;
-    let project: T = parse_project_yaml(&project_raw)?;
+    let project = parse_project_yaml(&project_raw)?;
     let mut catalogs = BTreeMap::new();
     let mut total = project_raw.len();
-    for reference in project.catalogs() {
+    for reference in &project.catalogs {
         let raw = read_relative_regular(&root, Path::new(&reference.file))?;
         total = total
             .checked_add(raw.len())
@@ -210,13 +121,8 @@ fn load_project_document<T: ProjectDocument>(
         }
         catalogs.insert(reference.id.clone(), parse_yaml(&raw)?);
     }
-    project.validate_with_catalogs(&catalogs)?;
+    validate_typed_project(&project, &catalogs)?;
     Ok((project, catalogs))
-}
-
-pub fn read_package(path: &Path) -> Result<PortableBundle> {
-    let raw = read_absolute_regular(path, MAX_ARCHIVE_BYTES)?;
-    read_package_bytes(&raw)
 }
 
 pub fn read_typed_package(path: &Path) -> Result<TypedPortableBundle> {
@@ -416,9 +322,6 @@ fn validate_expanded_archive_manifest(archive: &mut ZipArchive<Cursor<&[u8]>>) -
     drop(entry);
     let project: TypedProject = parse_project_yaml(&raw)?;
     project.validate()?;
-    if project.format != TypedProjectFormat::V5 {
-        return Err(reject());
-    }
     let expected: HashSet<_> = std::iter::once("project.yaml")
         .chain(project.catalogs.iter().map(|catalog| catalog.file.as_str()))
         .collect();
@@ -438,16 +341,14 @@ pub fn package_entry_hashes(raw: &[u8]) -> Result<BTreeMap<String, String>> {
         .collect())
 }
 
-fn read_package_document<T: ProjectDocument>(
-    raw: &[u8],
-) -> Result<(T, BTreeMap<String, MetricCatalog>)> {
+fn read_package_document(raw: &[u8]) -> Result<(TypedProject, BTreeMap<String, MetricCatalog>)> {
     let entries = read_archive_entries(raw)?;
     let project_raw = entries
         .get("project.yaml")
         .ok_or_else(|| PortableIoError::policy("archive_project", "package has no project.yaml"))?;
-    let project: T = parse_project_yaml(project_raw)?;
+    let project = parse_project_yaml(project_raw)?;
     let needed: HashSet<&str> = std::iter::once("project.yaml")
-        .chain(project.catalogs().iter().map(|entry| entry.file.as_str()))
+        .chain(project.catalogs.iter().map(|entry| entry.file.as_str()))
         .collect();
     if needed.len() != entries.len() || !entries.keys().all(|name| needed.contains(name.as_str())) {
         return Err(PortableIoError::policy(
@@ -456,7 +357,7 @@ fn read_package_document<T: ProjectDocument>(
         ));
     }
     let mut catalogs = BTreeMap::new();
-    for reference in project.catalogs() {
+    for reference in &project.catalogs {
         let raw = entries.get(&reference.file).ok_or_else(|| {
             PortableIoError::policy(
                 "archive_contents",
@@ -465,7 +366,7 @@ fn read_package_document<T: ProjectDocument>(
         })?;
         catalogs.insert(reference.id.clone(), parse_yaml(raw)?);
     }
-    project.validate_with_catalogs(&catalogs)?;
+    validate_typed_project(&project, &catalogs)?;
     Ok((project, catalogs))
 }
 
@@ -487,22 +388,8 @@ fn build_archive(files: BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>> {
     Ok(writer.finish()?.into_inner())
 }
 
-pub fn read_package_bytes(raw: &[u8]) -> Result<PortableBundle> {
-    let (project, catalogs) = read_package_document(raw)?;
-    let bundle = PortableBundle { project, catalogs };
-    bundle.validate()?;
-    Ok(bundle)
-}
-
-pub fn build_package_bytes(bundle: &PortableBundle) -> Result<Vec<u8>> {
-    bundle.validate()?;
-    let raw = build_package_document(&bundle.project, &bundle.catalogs)?;
-    read_package_bytes(&raw)?;
-    Ok(raw)
-}
-
-fn build_package_document<T: ProjectDocument>(
-    project: &T,
+fn build_package_document(
+    project: &TypedProject,
     catalogs: &BTreeMap<String, MetricCatalog>,
 ) -> Result<Vec<u8>> {
     let mut files = BTreeMap::new();
@@ -510,7 +397,7 @@ fn build_package_document<T: ProjectDocument>(
         "project.yaml".to_owned(),
         to_yaml_string(project)?.into_bytes(),
     );
-    for reference in project.catalogs() {
+    for reference in &project.catalogs {
         let catalog = catalogs.get(&reference.id).ok_or_else(|| {
             PortableIoError::policy("catalog_set", format!("missing catalog {}", reference.id))
         })?;
@@ -520,11 +407,6 @@ fn build_package_document<T: ProjectDocument>(
         );
     }
     build_archive(files)
-}
-
-pub fn write_package(bundle: &PortableBundle, destination: &Path) -> Result<()> {
-    let raw = build_package_bytes(bundle)?;
-    write_package_raw(&raw, destination)
 }
 
 pub fn write_typed_package(bundle: &TypedPortableBundle, destination: &Path) -> Result<()> {
@@ -594,10 +476,12 @@ where
     Ok(parsed)
 }
 
-fn parse_project_yaml<T: ProjectDocument>(raw: &[u8]) -> Result<T> {
+fn parse_project_yaml(raw: &[u8]) -> Result<TypedProject> {
     let value = parse_yaml_value(raw)?;
-    T::prevalidate(&value)?;
-    let parsed: T = strict::decode(DocumentSyntax::Yaml, value).map_err(FormatError::from)?;
+    validate_project_format(&value, "zdashstitch.project/v5")?;
+    prevalidate_typed_project(&value)?;
+    let parsed: TypedProject =
+        strict::decode(DocumentSyntax::Yaml, value).map_err(FormatError::from)?;
     parsed.validate()?;
     Ok(parsed)
 }

@@ -3027,6 +3027,7 @@ impl ReadWriteGateway {
             ordinary_linked::LinkCounts::default()
         };
         Ok(VerifiedDashboardCreate {
+            scoped_portable_fixed: None,
             portable: true,
             access: None,
             scoped_graph: Some(ScopedGraphCreate {

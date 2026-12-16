@@ -412,7 +412,7 @@ async fn ordinary_graph_update(multi: bool, mixed: bool, lab: Option<Lab>) {
         json!([{"id":"page","name":"Graph","widgets":[first]}])
     };
     let draft = serde_json::from_value(json!({"project":{
-        "format":"zdashstitch.project/v2","project_id":"synthetic-graph","kind":"dashboard",
+        "format":"zdashstitch.project/v5","project_id":"synthetic-graph","kind":"dashboard",
         "provenance":{"kind":"local"},"declared_compatibility":{"minimum":"8.0.0"},
         "catalogs":[{"id":"fixture","file":"metrics/fixture.yaml"}],"roles":roles,
         "root":{"id":"synthetic-graph","kind":"global","name":name,"pages":pages}

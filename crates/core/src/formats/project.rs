@@ -5,10 +5,10 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::{FormatError, Result, Validate};
+use crate::VersionRange;
 use crate::formats::validation::{
     ensure, ensure_len, ensure_slug, ensure_unique, validate_color, validate_layout,
 };
-use crate::{Version, VersionRange};
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum ProjectFormat {
@@ -16,69 +16,10 @@ pub enum ProjectFormat {
     V1,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum TypedProjectFormat {
-    #[serde(rename = "zdashstitch.project/v2")]
-    V2,
-    #[serde(rename = "zdashstitch.project/v3")]
-    V3,
-    #[serde(rename = "zdashstitch.project/v4")]
-    V4,
     #[serde(rename = "zdashstitch.project/v5")]
     V5,
-}
-
-impl TypedProjectFormat {
-    /// Old portable formats allow at most 32 catalogs. Expanded catalog
-    /// lists require v5; package size and manifest checks remain independent.
-    #[must_use]
-    pub fn for_catalogs(catalogs: &[CatalogReference]) -> Self {
-        if catalogs.len() > 32 {
-            Self::V5
-        } else {
-            Self::V2
-        }
-    }
-
-    /// Old portable formats retain their fixed slot budget. Expanded roles
-    /// require the newer format; this does not authorize Zabbix publication.
-    #[must_use]
-    pub fn for_roles(roles: &BTreeMap<String, Role>) -> Self {
-        if roles.len() > 64
-            || roles
-                .values()
-                .any(|role| role.slots.as_ref().is_some_and(|slots| slots.len() > 256))
-        {
-            Self::V5
-        } else {
-            Self::V2
-        }
-    }
-
-    /// Select the oldest format that can represent a newly composed root.
-    #[must_use]
-    pub fn for_dashboard(rotation: Option<DashboardRotation>, pages: &[Page]) -> Self {
-        if pages.iter().any(Page::requires_expanded_graph_series) {
-            Self::V5
-        } else if pages.iter().any(|page| page.display_period.is_some()) {
-            Self::V4
-        } else if rotation.is_some() {
-            Self::V3
-        } else {
-            Self::V2
-        }
-    }
-
-    #[must_use]
-    pub fn for_page(page: &Page) -> Self {
-        if page.requires_expanded_graph_series() {
-            Self::V5
-        } else if page.display_period.is_some() {
-            Self::V4
-        } else {
-            Self::V2
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -168,17 +109,6 @@ pub struct TypedProject {
     pub catalogs: Vec<CatalogReference>,
     pub roles: BTreeMap<String, Role>,
     pub root: ProjectRoot,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum LegacyRootSelection {
-    Dashboard {
-        dashboard_id: String,
-    },
-    Page {
-        dashboard_id: String,
-        page_id: String,
-    },
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -319,10 +249,28 @@ pub enum Widget {
         id: String,
         widget_type: String,
         name: String,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_widget_header"
+        )]
+        header: Option<WidgetHeader>,
         registry_state: RegistryState,
         fields: Vec<ZabbixWidgetField>,
         layout: Layout,
     },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WidgetHeader {
+    Hidden,
+}
+
+fn deserialize_widget_header<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<WidgetHeader>, D::Error> {
+    WidgetHeader::deserialize(deserializer).map(Some)
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -517,23 +465,9 @@ impl Validate for TypedProject {
     fn validate(&self) -> Result<()> {
         ensure_slug(&self.project_id, "project_id")?;
         self.declared_compatibility.validate()?;
-        validate_catalogs_and_roles(
-            &self.catalogs,
-            &self.roles,
-            true,
-            self.format == TypedProjectFormat::V5,
-        )?;
-        let allow_page_period =
-            matches!(self.format, TypedProjectFormat::V4 | TypedProjectFormat::V5);
-        let expanded_series = self.format == TypedProjectFormat::V5;
+        validate_catalogs_and_roles(&self.catalogs, &self.roles, true, true)?;
         match (self.kind, &self.root) {
             (ProjectKind::Dashboard, ProjectRoot::Dashboard(dashboard)) => {
-                ensure(
-                    allow_page_period
-                        || dashboard.rotation.is_some() == (self.format == TypedProjectFormat::V3),
-                    "dashboard_rotation",
-                    "dashboard rotation is required in project/v3 and forbidden in project/v2",
-                )?;
                 if let Some(rotation) = dashboard.rotation {
                     ensure(
                         DashboardRotation::valid_period(rotation.display_period),
@@ -541,15 +475,14 @@ impl Validate for TypedProject {
                         "invalid dashboard display period",
                     )?;
                 }
-                dashboard
-                    .validate_with_page_and_series_limit(PROJECT_V2_MAX_PAGES, expanded_series)?;
+                dashboard.validate_with_page_and_series_limit(PROJECT_V2_MAX_PAGES, true)?;
                 for page in &dashboard.pages {
-                    page.validate_period(allow_page_period)?;
+                    page.validate_period(true)?;
                 }
             }
             (ProjectKind::Page, ProjectRoot::Page(page)) => {
-                page.validate_with_series_limit(expanded_series)?;
-                page.validate_period(allow_page_period)?;
+                page.validate_with_series_limit(true)?;
+                page.validate_period(true)?;
             }
             _ => {
                 return Err(FormatError::validation(
@@ -616,88 +549,6 @@ impl Validate for ProjectProvenance {
         }
         Ok(())
     }
-}
-
-pub fn migrate_legacy_project(
-    legacy: &PortableProject,
-    selection: &LegacyRootSelection,
-) -> Result<TypedProject> {
-    legacy.validate()?;
-    let (kind, root, source_dashboard_id, source_page_id) = match selection {
-        LegacyRootSelection::Dashboard { dashboard_id } => {
-            let dashboard = legacy
-                .dashboards
-                .iter()
-                .find(|dashboard| dashboard.id == *dashboard_id)
-                .ok_or_else(|| {
-                    FormatError::validation(
-                        "legacy_root_not_found",
-                        format!("legacy dashboard {dashboard_id} was not found"),
-                    )
-                })?
-                .clone();
-            (
-                ProjectKind::Dashboard,
-                ProjectRoot::Dashboard(dashboard),
-                dashboard_id.clone(),
-                None,
-            )
-        }
-        LegacyRootSelection::Page {
-            dashboard_id,
-            page_id,
-        } => {
-            let dashboard = legacy
-                .dashboards
-                .iter()
-                .find(|dashboard| dashboard.id == *dashboard_id)
-                .ok_or_else(|| {
-                    FormatError::validation(
-                        "legacy_root_not_found",
-                        format!("legacy dashboard {dashboard_id} was not found"),
-                    )
-                })?;
-            let page = dashboard
-                .pages
-                .iter()
-                .find(|page| page.id == *page_id)
-                .ok_or_else(|| {
-                    FormatError::validation(
-                        "legacy_root_not_found",
-                        format!("legacy page {dashboard_id}/{page_id} was not found"),
-                    )
-                })?
-                .clone();
-            (
-                ProjectKind::Page,
-                ProjectRoot::Page(page),
-                dashboard_id.clone(),
-                Some(page_id.clone()),
-            )
-        }
-    };
-    let migrated = TypedProject {
-        format: TypedProjectFormat::V2,
-        project_id: legacy.project_id.clone(),
-        kind,
-        declared_compatibility: VersionRange {
-            minimum: "7.4.0"
-                .parse::<Version>()
-                .map_err(|error| FormatError::validation("invalid_version", error.to_string()))?,
-            maximum_exclusive: None,
-        },
-        provenance: ProjectProvenance::MigratedV1 {
-            legacy_format: legacy.format,
-            source_project_id: legacy.project_id.clone(),
-            source_dashboard_id,
-            source_page_id,
-        },
-        catalogs: legacy.catalogs.clone(),
-        roles: legacy.roles.clone(),
-        root,
-    };
-    migrated.validate()?;
-    Ok(migrated)
 }
 
 fn validate_catalogs_and_roles(
@@ -815,15 +666,9 @@ impl Validate for Page {
 }
 
 impl Page {
-    fn requires_expanded_graph_series(&self) -> bool {
-        self.widgets
-            .iter()
-            .any(|widget| matches!(widget, Widget::Graph { series, .. } if series.len() > 32))
-    }
-
     fn validate_with_series_limit(&self, expanded_series: bool) -> Result<()> {
         ensure_slug(&self.id, "page id")?;
-        ensure_len(&self.name, 1, 200, "page_name", "page name")?;
+        ensure_len(&self.name, 0, 200, "page_name", "page name")?;
         ensure(
             self.widgets.len() <= 256,
             "widget_count",

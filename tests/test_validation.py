@@ -8,7 +8,7 @@ ROOT=Path(__file__).resolve().parents[1]
 EXAMPLE=ROOT/'examples/db-pilot.yaml'
 
 def test_main_example():
-    assert validate_project(EXAMPLE)['format']=='zdashstitch.project/v1'
+    assert validate_project(EXAMPLE)['format']=='zdashstitch.project/v5'
 
 def test_catalog_redacted():
     obj=load(ROOT/'examples/metrics/redacted_example.yaml')
@@ -21,13 +21,13 @@ def test_redacted_rejects_raw_key():
 
 def test_unknown_field_rejected():
     obj=load(EXAMPLE)
-    obj['dashboards'][0]['pages'][0]['widgets'][0]['free_css']='*{display:none}'
-    with pytest.raises(ValueError):assert_valid(obj,schema('project-v1.schema.json'))
+    obj['root']['pages'][0]['widgets'][0]['free_css']='*{display:none}'
+    with pytest.raises(ValueError):assert_valid(obj,schema('project-v5.schema.json'))
 
 def test_path_escape_rejected():
     obj=load(EXAMPLE)
     obj['catalogs'][0]['file']='../private/bindings.yaml'
-    with pytest.raises(ValueError):assert_valid(obj,schema('project-v1.schema.json'))
+    with pytest.raises(ValueError):assert_valid(obj,schema('project-v5.schema.json'))
 
 def test_duplicate_yaml_key_rejected(tmp_path):
     p=tmp_path/'bad.yaml';p.write_text('format: a\nformat: b\n',encoding='utf8')

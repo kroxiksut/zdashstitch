@@ -93,7 +93,7 @@ use crate::publisher::{
     CapabilityCheck, CompatibilityFinding, CompatibilityReport, FindingCode, FindingGroup,
     FindingSeverity, FindingSubject, JournalState, PlanInvalidReason, plan_nonce,
 };
-use crate::replace_host::{SessionContext, materialize_local_operations};
+use crate::replace_host::{SessionContext, materialize_local_operations, materialize_replacement};
 use crate::workcopy::blueprint::AddWidgetEntry;
 use crate::workcopy::formats::{CreatedDashboardRecord, WorkcopyFile};
 use crate::workcopy::operations::Operation;
@@ -151,10 +151,21 @@ impl WorkcopyService {
                 _ => None,
             })
             .collect();
+        let fixed_graph = operations.iter().find_map(|op| match op {
+            Operation::FixedGraph(entry) => Some(entry),
+            _ => None,
+        });
+        let replacement = operations.iter().find_map(|op| match op {
+            Operation::ReplaceHost(entry) => Some(entry),
+            _ => None,
+        });
+        let has_replacement = replacement.is_some();
         if operations
             .iter()
             .any(|op| matches!(op, Operation::Style(_)))
-            || (!blueprints.is_empty() && blueprints.len() != operations.len())
+            || (fixed_graph.is_none()
+                && !blueprints.is_empty()
+                && blueprints.len() != operations.len())
         {
             return Err(WorkcopyError::new("reusable_workcopy_publish_unsupported"));
         }
@@ -165,7 +176,15 @@ impl WorkcopyService {
             return Err(WorkcopyError::new("write_contract_unverified")
                 .with("contract", "clone_dashboard_8_0_0"));
         }
-        let (local, local_fingerprint) = if !blueprints.is_empty() {
+        let (local, local_fingerprint) = if let Some(entry) = fixed_graph {
+            let local = materialize_replacement(base.clone(), &operations)?;
+            let fingerprint = if has_replacement {
+                entry.replacement_copy_fingerprint(&operations)?
+            } else {
+                entry.copy_fingerprint(&blueprints)?
+            };
+            (local, fingerprint)
+        } else if !blueprints.is_empty() {
             // The adapter materializes the addition after validating its shape.
             // The operation digest also commits to the locally selected binding.
             (base.clone(), AddWidgetEntry::copy_fingerprint(&blueprints)?)
@@ -174,9 +193,6 @@ impl WorkcopyService {
             let fingerprint = local.fingerprint().to_owned();
             (local, fingerprint)
         };
-        let has_replacement = operations
-            .iter()
-            .any(|op| matches!(op, Operation::ReplaceHost(_)));
         Ok(EightZeroCopySource {
             file,
             base,
@@ -184,6 +200,9 @@ impl WorkcopyService {
             local_fingerprint,
             blueprints: blueprints.into_iter().cloned().collect(),
             has_replacement,
+            top_hosts_evidence: replacement
+                .and_then(|entry| entry.calculation.top_hosts_evidence.clone()),
+            fixed_graph: fixed_graph.cloned(),
         })
     }
 
@@ -207,6 +226,8 @@ struct EightZeroCopySource {
     local_fingerprint: String,
     blueprints: Vec<AddWidgetEntry>,
     has_replacement: bool,
+    top_hosts_evidence: Option<String>,
+    fixed_graph: Option<crate::workcopy::fixed_graph::FixedGraphEntry>,
 }
 
 impl EightZeroCopySource {
@@ -468,7 +489,9 @@ async fn plan_portable_create(
         && crate::portable_lld_review::linked_period_fields(&draft.bundle).is_some();
     let ordinary_linked =
         exact_eight_zero && crate::portable_lld_review::ordinary_linked_create(&draft.bundle);
-    if exact_eight_zero && shared_mixed.is_none() && !ordinary_linked {
+    let fixed_global_view =
+        exact_eight_zero && crate::portable_lld_review::has_fixed_global_view_graph(&draft.bundle);
+    if exact_eight_zero && shared_mixed.is_none() && !ordinary_linked && !fixed_global_view {
         crate::portable_lld_review::check_portable_item_create(&draft.bundle)
             .map_err(CreatePlanError::Workcopy)?;
     }
@@ -480,7 +503,8 @@ async fn plan_portable_create(
         || copied_graphs.is_some()
         || shared_mixed.is_some()
         || linked_period
-        || ordinary_linked)
+        || ordinary_linked
+        || fixed_global_view)
         && crate::portable_lld_review::bundle_fingerprint(&draft.bundle)
             .map_err(CreatePlanError::Workcopy)?
             != proof.draft_fingerprint()
@@ -490,14 +514,26 @@ async fn plan_portable_create(
         ));
     }
     let scoped_graph = reader.capabilities().version.major == 8;
-    let materialized = if shared_mixed.is_some() {
-        service.materialize_portable_shared_mixed_8_0(&proof)
+    let (materialized, fixed_bindings) = if fixed_global_view {
+        service
+            .materialize_portable_fixed_global_view(&proof)
+            .map(|(document, bindings)| (document, Some(bindings)))
+    } else if shared_mixed.is_some() {
+        service
+            .materialize_portable_shared_mixed_8_0(&proof)
+            .map(|document| (document, None))
     } else if ordinary_linked {
-        service.materialize_portable_ordinary_linked_8_0(&proof)
+        service
+            .materialize_portable_ordinary_linked_8_0(&proof)
+            .map(|document| (document, None))
     } else if scoped_graph {
-        service.materialize_portable_create_8_0(&proof)
+        service
+            .materialize_portable_create_8_0(&proof)
+            .map(|document| (document, None))
     } else {
-        service.materialize_portable_lld_dashboard(&proof)
+        service
+            .materialize_portable_lld_dashboard(&proof)
+            .map(|document| (document, None))
     }
     .map_err(CreatePlanError::Workcopy)?;
     let planned_deployment = exact_eight_zero
@@ -528,7 +564,17 @@ async fn plan_portable_create(
     let context = client.publication_context();
     let repeated_item = exact_eight_zero
         && crate::portable_lld_review::portable_repeated_item_count(&draft.bundle).is_some();
-    let create = if let Some(shape) = shared_mixed {
+    let create = if let Some(bindings) = fixed_bindings {
+        client
+            .verify_eight_zero_portable_fixed_global_view(
+                materialized.as_document(),
+                bindings,
+                &request.connection_id,
+                proof.draft_fingerprint(),
+                &request.target_name,
+            )
+            .await
+    } else if let Some(shape) = shared_mixed {
         client
             .verify_eight_zero_shared_mixed_create(
                 materialized.as_document(),
@@ -1193,9 +1239,15 @@ pub async fn plan_eight_zero_save_as_copy(
     };
     let context = gateway.publication_context();
     let compatibility = create_report(
-        &source.local,
+        if source.fixed_graph.is_some() {
+            &source.base
+        } else {
+            &source.local
+        },
         DraftKind::Dashboard,
-        Some(if source.blueprints.is_empty() {
+        Some(if source.fixed_graph.is_some() {
+            CreateReportScope::EightZeroFixedGraphCopy
+        } else if source.blueprints.is_empty() {
             CreateReportScope::EightZeroClone
         } else {
             CreateReportScope::EightZeroCopyAdditions
@@ -1207,6 +1259,11 @@ pub async fn plan_eight_zero_save_as_copy(
     )?;
     if !compatibility.allows_publication() {
         return Err(CreatePlanError::Incompatible(compatibility));
+    }
+    if source.fixed_graph.is_some() && restore_access {
+        return Err(CreatePlanError::Workcopy(WorkcopyError::new(
+            "fixed_graph_private_required",
+        )));
     }
     let create = if let Some(first) = source.blueprints.first() {
         let additions = source
@@ -1223,13 +1280,51 @@ pub async fn plan_eight_zero_save_as_copy(
                 Ok((widget, bindings))
             })
             .collect::<Result<Vec<_>, _>>()?;
+        if let Some(entry) = &source.fixed_graph {
+            if source.has_replacement {
+                gateway
+                    .verify_eight_zero_fixed_graph_replacement_copy(
+                        &source.base,
+                        &source.local,
+                        &entry.selection,
+                        (&first.page_id, additions),
+                        &request.target_name,
+                        source.top_hosts_evidence.as_deref(),
+                    )
+                    .await
+            } else {
+                gateway
+                    .verify_eight_zero_save_as_fixed_graph_copy_with_widgets(
+                        &source.base,
+                        &entry.selection,
+                        &first.page_id,
+                        additions,
+                        &request.target_name,
+                    )
+                    .await
+            }
+        } else {
+            gateway
+                .verify_eight_zero_save_as_copy_with_widgets(
+                    &source.base,
+                    &first.page_id,
+                    additions,
+                    &request.target_name,
+                    restore_access,
+                )
+                .await
+        }
+    } else if let Some(entry) = &source.fixed_graph {
+        if source.has_replacement {
+            return Err(CreatePlanError::Workcopy(WorkcopyError::new(
+                "fixed_graph_unavailable",
+            )));
+        }
         gateway
-            .verify_eight_zero_save_as_copy_with_widgets(
+            .verify_eight_zero_save_as_fixed_graph_copy(
                 &source.base,
-                &first.page_id,
-                additions,
+                &entry.selection,
                 &request.target_name,
-                restore_access,
             )
             .await
     } else {
@@ -1307,6 +1402,7 @@ enum CreateReportScope<'a> {
     CopiedPages(CreateScope<'a>),
     EightZeroClone,
     EightZeroCopyAdditions,
+    EightZeroFixedGraphCopy,
 }
 
 /// Capability checks and findings of a create (no prose; the UI renders
@@ -1358,6 +1454,9 @@ fn create_report(
             }
             CreateReportScope::EightZeroCopyAdditions => {
                 zdashstitch_zabbix::eight_zero_copy_additions_requirements(local, target_name)
+            }
+            CreateReportScope::EightZeroFixedGraphCopy => {
+                zdashstitch_zabbix::eight_zero_fixed_graph_copy_requirements(local, target_name)
             }
             CreateReportScope::CopiedPages(scope) => {
                 create_requirements_for(local, scope, target_name)

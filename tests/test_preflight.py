@@ -43,7 +43,7 @@ def test_layout_space_fails_before_publication():
 def test_failed_missing_slot():
     pr=copy.deepcopy(PROJECT)
     pr['roles']['keeper_nodes']['slots']=['keeper_a','keeper_b']
-    w=pr['dashboards'][0]['pages'][1]['widgets'][-1]
+    w=pr['root']['pages'][1]['widgets'][-1]
     w['expansion']='single'
     w['hosts']={'role':'keeper_nodes','selection':'slot','slot_id':'keeper_b'}
     with pytest.raises(ValueError,match='unresolved_slot'):

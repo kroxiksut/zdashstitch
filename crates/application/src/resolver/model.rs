@@ -166,6 +166,8 @@ pub struct SourceModel {
     pub dashboardid: String,
     pub(crate) profile: AdapterProfile,
     pub(crate) explicit_lld_choice: bool,
+    pub(crate) fixed_graph_copy: bool,
+    pub(crate) top_hosts: Option<zdashstitch_zabbix::FixedTopHosts>,
     /// Storage fingerprint of the Base snapshot the model was built from
     /// (`VersionedDashboardSnapshot::storage_fingerprint`): it is frozen
     /// into the operation log and checked against the workcopy's Base
@@ -287,10 +289,18 @@ pub(crate) fn workcopy_source_model(
     build_source_model(snapshot, registry, LocalBindingScope::Workcopy)
 }
 
+pub(crate) fn fixed_graph_copy_source_model(
+    snapshot: &VersionedDashboardSnapshot,
+    registry: &WidgetCapabilityRegistry,
+) -> Result<SourceModel, ResolverError> {
+    build_source_model(snapshot, registry, LocalBindingScope::FixedGraphCopy)
+}
+
 enum LocalBindingScope {
     Inspect,
     Clone,
     Workcopy,
+    FixedGraphCopy,
 }
 
 fn build_source_model(
@@ -305,9 +315,18 @@ fn build_source_model(
             &ZabbixError::UnsupportedVersion(snapshot.server_version().to_string()),
         ));
     }
-    let analysis = snapshot
-        .analyze()
-        .map_err(|error| ResolverError::from_zabbix(&error))?;
+    let fixed_copy = matches!(local_scope, LocalBindingScope::FixedGraphCopy);
+    let top_hosts = if fixed_copy {
+        zdashstitch_zabbix::FixedTopHosts::from_snapshot(snapshot)
+    } else {
+        None
+    };
+    let analysis = if fixed_copy {
+        snapshot.analyze_fixed_graph_copy()
+    } else {
+        snapshot.analyze()
+    }
+    .map_err(|error| ResolverError::from_zabbix(&error))?;
     let contracts = Contracts::of(snapshot);
     let raw = snapshot.raw_api_document();
     let pages = raw
@@ -333,6 +352,7 @@ fn build_source_model(
         let support = match registry.find(&classification.widget_type) {
             Some(capability) if capability.flags.edit => WidgetSupport::Editable,
             Some(_) => WidgetSupport::ReadOnly,
+            None if fixed_copy => WidgetSupport::ReadOnly,
             None => WidgetSupport::Unknown,
         };
         positions.insert(
@@ -376,6 +396,22 @@ fn build_source_model(
             &kind,
             contracts,
         );
+        if fixed_copy && widget.widget_type == "tophosts" && matches!(kind, SourceKind::Host { .. })
+        {
+            decision = if dependency.field_name == "hostids.0"
+                && widget.widget.page_index == 0
+                && top_hosts
+                    .as_ref()
+                    .is_some_and(|top| top.widget_index() == widget.widget.widget_index)
+            {
+                (Applicability::Editable, None)
+            } else {
+                (
+                    Applicability::ReadOnly,
+                    Some(ReasonCode::HostFieldNotSupported),
+                )
+            };
+        }
         if profile == AdapterProfile::V8_0
             && decision.1 == Some(ReasonCode::WidgetNotEditable)
             && match (&local_scope, &kind) {
@@ -393,6 +429,14 @@ fn build_source_model(
                                 dependency.field_name.as_str(),
                                 "ds.0.itemids.0" | "ds.0.itemids.1" | "ds.0.itemids.2"
                             ),
+                            _ => false,
+                        }
+                }
+                (LocalBindingScope::FixedGraphCopy, SourceKind::Item { .. }) => {
+                    snapshot.server_version().to_string() == "8.0.0"
+                        && match widget.widget_type.as_str() {
+                            "item" => dependency.field_name == "itemid.0",
+                            "svggraph" => is_svggraph_item_field(&dependency.field_name),
                             _ => false,
                         }
                 }
@@ -442,6 +486,8 @@ fn build_source_model(
         profile,
         explicit_lld_choice: profile == AdapterProfile::V8_0
             && matches!(local_scope, LocalBindingScope::Workcopy),
+        fixed_graph_copy: fixed_copy,
+        top_hosts,
         snapshot_fingerprint: snapshot.storage_fingerprint().to_owned(),
         page_count: analysis.page_count,
         widgets,

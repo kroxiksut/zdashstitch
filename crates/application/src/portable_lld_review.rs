@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Read-only target review. The result never grants publication authority.
+mod fixed_global_view;
 mod graph_8_0;
+pub(crate) use fixed_global_view::has_fixed_global_view_graph;
 pub(crate) use graph_8_0::layout::place as place_portable_layouts;
 mod sources;
 #[cfg(test)]
@@ -506,6 +508,7 @@ impl WorkcopyService {
                 let Widget::Zabbix {
                     widget_type,
                     name,
+                    header: None,
                     registry_state: RegistryState::Known,
                     fields,
                     layout: Layout::Fixed { x, y, w, h },
@@ -630,6 +633,9 @@ impl WorkcopyService {
         let version = &reader.capabilities().version;
         let strict = version.major == 8;
         let registry = strict.then(WidgetCapabilityRegistry::v8_0);
+        let fixed_global_view = version.to_string() == "8.0.0"
+            && scope.is_none()
+            && has_fixed_global_view_graph(&bundle);
         check_portable_version(reader).await?;
         let mut selections = Vec::new();
         let mut role_hosts = BTreeMap::new();
@@ -717,9 +723,12 @@ impl WorkcopyService {
                             };
                             if let Some(source) = source
                                 && (field_type != Some(source)
-                                    || !registry.find(widget_type).is_some_and(|widget| {
+                                    || !(registry.find(widget_type).is_some_and(|widget| {
                                         widget.knows_field(&field.name, source)
-                                    }))
+                                    }) || fixed_global_view
+                                        && widget_type == "tophosts"
+                                        && field.name == "hostids.0"
+                                        && source == WidgetFieldType::Host))
                             {
                                 return Err(WorkcopyError::new(
                                     "portable_materialization_unsupported",
@@ -1562,7 +1571,7 @@ mod transfer_tests {
     #[test]
     fn source_signature_keeps_selector_metric_and_logical_identity() {
         let mut raw = json!({
-            "project":{"format":"zdashstitch.project/v2","project_id":"sample","kind":"dashboard",
+            "project":{"format":"zdashstitch.project/v5","project_id":"sample","kind":"dashboard",
                 "provenance":{"kind":"local"},"declared_compatibility":{"minimum":"7.4.0"},
                 "catalogs":[{"id":"metrics","file":"metrics/metrics.yaml"}],
                 "roles":{"hosts":{"cardinality":"many","slots":["first","second"]}},

@@ -6,8 +6,7 @@
 use crate::compatibility::project_evaluation_profile;
 use serde::Serialize;
 use zdashstitch_core::formats::{
-    LegacyRootSelection, MAX_FILE_BYTES, PortableBundle, PortableIoError, PortableProject,
-    TypedPortableBundle, TypedProject, from_yaml_str, read_package_bytes, read_typed_package_bytes,
+    MAX_FILE_BYTES, TypedPortableBundle, TypedProject, from_yaml_str, read_typed_package_bytes,
 };
 
 #[derive(Serialize)]
@@ -81,71 +80,35 @@ pub fn compatibility(project: &TypedProject) -> ImportCompatibility {
     }
 }
 
-#[allow(clippy::large_enum_variant)]
-pub enum InspectedPackage {
-    Typed(TypedPortableBundle),
-    Legacy(PortableBundle),
-}
-
+#[derive(Debug)]
 pub struct PackageErrors {
     pub typed: &'static str,
-    pub legacy: &'static str,
 }
 
-/// Both readers enforce the same bounded ZIP, path and data validation policy.
-pub fn inspect_package(raw: &[u8]) -> Result<InspectedPackage, PackageErrors> {
+/// Inspect the current portable project in bounded ZIP or standalone YAML.
+pub fn inspect_package(raw: &[u8]) -> Result<TypedPortableBundle, PackageErrors> {
     if !raw.starts_with(b"PK") {
         return inspect_standalone(raw);
     }
-    match read_typed_package_bytes(raw) {
-        Ok(bundle) => Ok(InspectedPackage::Typed(bundle)),
-        Err(typed) => match read_package_bytes(raw) {
-            Ok(bundle) => Ok(InspectedPackage::Legacy(bundle)),
-            Err(legacy) => Err(PackageErrors {
-                typed: typed.code(),
-                legacy: legacy.code(),
-            }),
-        },
-    }
+    read_typed_package_bytes(raw).map_err(|error| PackageErrors {
+        typed: error.code(),
+    })
 }
 
-fn inspect_standalone(raw: &[u8]) -> Result<InspectedPackage, PackageErrors> {
+fn inspect_standalone(raw: &[u8]) -> Result<TypedPortableBundle, PackageErrors> {
     let invalid = || PackageErrors {
         typed: "standalone_invalid",
-        legacy: "standalone_invalid",
     };
     if raw.len() > MAX_FILE_BYTES {
         return Err(invalid());
     }
     let text = std::str::from_utf8(raw).map_err(|_| invalid())?;
-    if let Ok(project) = from_yaml_str::<TypedProject>(text) {
-        let bundle = TypedPortableBundle {
-            project,
-            catalogs: Default::default(),
-        };
-        bundle.validate().map_err(|_| invalid())?;
-        return Ok(InspectedPackage::Typed(bundle));
-    }
-    let project = from_yaml_str::<PortableProject>(text).map_err(|_| invalid())?;
-    let bundle = PortableBundle {
-        project,
+    let bundle = TypedPortableBundle {
+        project: from_yaml_str(text).map_err(|_| invalid())?,
         catalogs: Default::default(),
     };
     bundle.validate().map_err(|_| invalid())?;
-    Ok(InspectedPackage::Legacy(bundle))
-}
-
-impl InspectedPackage {
-    /// Legacy packages always require an explicit dashboard or page selection.
-    pub fn select_legacy(
-        &self,
-        selection: &LegacyRootSelection,
-    ) -> Option<Result<TypedPortableBundle, PortableIoError>> {
-        match self {
-            Self::Legacy(bundle) => Some(bundle.migrate(selection)),
-            Self::Typed(_) => None,
-        }
-    }
+    Ok(bundle)
 }
 
 #[cfg(test)]
@@ -158,37 +121,32 @@ mod tests {
     };
 
     #[test]
-    fn inspects_v1_and_v2_without_saving_and_requires_explicit_legacy_root() {
+    fn inspects_v5_and_rejects_experimental_packages() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .ancestors()
             .nth(2)
             .expect("workspace");
-        let raw = std::fs::read(root.join("examples/db-pilot-package.zip")).expect("fixture");
-        let legacy = inspect_package(&raw).ok().expect("valid v1");
-        assert!(matches!(&legacy, InspectedPackage::Legacy(_)));
-        let page = legacy
-            .select_legacy(&LegacyRootSelection::Page {
-                dashboard_id: "db-pilot".into(),
-                page_id: "clickhouse".into(),
-            })
-            .expect("legacy requires selection")
-            .expect("valid page");
-        assert!(matches!(&page.project.root, ProjectRoot::Page(_)));
-        assert!(
-            legacy
-                .select_legacy(&LegacyRootSelection::Dashboard {
-                    dashboard_id: "missing".into()
-                })
-                .expect("legacy")
-                .is_err()
-        );
+        let raw = std::fs::read(root.join("fixtures/formats/v1/legacy-db-pilot-package.zip"))
+            .expect("fixture");
+        assert!(inspect_package(&raw).is_err());
+        for version in [2, 3, 4] {
+            let raw = format!(
+                r#"format: zdashstitch.project/v{version}
+project_id: sample
+kind: page
+declared_compatibility: {{minimum: "8.0.0"}}
+provenance: {{kind: local}}
+catalogs: []
+roles: {{}}
+root: {{id: page, name: Overview, widgets: []}}
+"#
+            );
+            assert!(inspect_package(raw.as_bytes()).is_err());
+        }
         let original =
-            load_typed_project_file(&root.join("examples/page-v2.yaml")).expect("v2 fixture");
-        let bytes = build_typed_package_bytes(&original).expect("v2 package");
-        let InspectedPackage::Typed(reopened) = inspect_package(&bytes).ok().expect("valid v2")
-        else {
-            panic!("expected v2");
-        };
+            load_typed_project_file(&root.join("examples/page-v5.yaml")).expect("v5 fixture");
+        let bytes = build_typed_package_bytes(&original).expect("v5 package");
+        let reopened = inspect_package(&bytes).expect("valid v5");
         assert_eq!(reopened, original);
         assert!(inspect_package(b"not a zip").is_err());
     }
@@ -199,12 +157,9 @@ mod tests {
             .ancestors()
             .nth(2)
             .expect("workspace");
-        let raw = std::fs::read(root.join("examples/clock-page-v2.yaml")).expect("fixture");
-        assert!(matches!(
-            inspect_package(&raw).ok(),
-            Some(InspectedPackage::Typed(_))
-        ));
-        let with_catalog = std::fs::read(root.join("examples/page-v2.yaml")).expect("fixture");
+        let raw = std::fs::read(root.join("examples/clock-page-v5.yaml")).expect("fixture");
+        assert!(inspect_package(&raw).is_ok());
+        let with_catalog = std::fs::read(root.join("examples/page-v5.yaml")).expect("fixture");
         assert!(inspect_package(&with_catalog).is_err());
         assert!(inspect_package(b"format: a\nformat: b\n").is_err());
         assert!(inspect_package(&vec![b'x'; MAX_FILE_BYTES + 1]).is_err());
@@ -219,11 +174,8 @@ mod tests {
       pages:
         - name: Overview
 "#;
-        let error = inspect_package(native)
-            .err()
-            .expect("native configuration export refused");
+        let error = inspect_package(native).expect_err("native configuration export refused");
         assert_eq!(error.typed, "standalone_invalid");
-        assert_eq!(error.legacy, "standalone_invalid");
     }
 
     #[test]
@@ -233,7 +185,7 @@ mod tests {
             .nth(2)
             .expect("workspace");
         let bundle =
-            load_typed_project_file(&root.join("fixtures/formats/v2/positive/unknown-widget.yaml"))
+            load_typed_project_file(&root.join("fixtures/formats/v5/positive/unknown-widget.yaml"))
                 .expect("fixture");
         let report = compatibility(&bundle.project);
         assert_eq!(report.knowledge, "unknown");
@@ -247,7 +199,7 @@ mod tests {
             .nth(2)
             .expect("workspace");
         let mut bundle =
-            load_typed_project_file(&root.join("examples/clock-page-v2.yaml")).expect("fixture");
+            load_typed_project_file(&root.join("examples/clock-page-v5.yaml")).expect("fixture");
         let baseline = compatibility(&bundle.project);
         assert_eq!(baseline.knowledge, "known");
         let calculated = baseline.calculated.expect("range");
@@ -291,13 +243,13 @@ mod tests {
             (AdapterProfile::V8_0, "unknown"),
         ] {
             let mut source =
-                load_typed_project_file(&workspace.join("examples/clock-page-v2.yaml"))
+                load_typed_project_file(&workspace.join("examples/clock-page-v5.yaml"))
                     .expect("fixture");
             source.project.declared_compatibility = profile.widget_version_range();
             if profile == AdapterProfile::V8_0 {
                 source.project.declared_compatibility.minimum = Version::new(8, 0, 2);
                 let catalog: MetricCatalog = from_yaml_str(include_str!(
-                    "../../../fixtures/formats/v2/positive/json-mixed-catalog.yaml"
+                    "../../../fixtures/formats/v5/positive/json-mixed-catalog.yaml"
                 ))
                 .expect("8.0 catalog");
                 source.project.catalogs.push(CatalogReference {
@@ -307,10 +259,7 @@ mod tests {
                 source.catalogs.insert(catalog.catalog_id.clone(), catalog);
             }
             let bytes = build_typed_package_bytes(&source).expect("typed package");
-            let InspectedPackage::Typed(imported) = inspect_package(&bytes).ok().expect("import")
-            else {
-                panic!("typed package");
-            };
+            let imported = inspect_package(&bytes).expect("import");
             assert_eq!(imported, source);
             assert_eq!(compatibility(&imported.project).knowledge, knowledge);
             let saved = store.save_imported(imported).expect("save draft");
@@ -353,11 +302,7 @@ mod tests {
                 .export_package(&copy.local_id)
                 .expect("export")
                 .expect("draft");
-            let InspectedPackage::Typed(exported) =
-                inspect_package(&reexport).ok().expect("read export")
-            else {
-                panic!("typed package");
-            };
+            let exported = inspect_package(&reexport).expect("read export");
             assert_eq!(exported, copy.bundle);
             let redacted = preview(
                 &exported,
@@ -424,15 +369,7 @@ mod tests {
             .nth(2)
             .expect("workspace");
         let local = tempfile::tempdir().expect("local storage");
-        let legacy = std::fs::read(root.join("examples/db-pilot-package.zip")).expect("fixture");
-        let source = inspect_package(&legacy).ok().expect("legacy");
-        let page = source
-            .select_legacy(&LegacyRootSelection::Page {
-                dashboard_id: "db-pilot".into(),
-                page_id: "clickhouse".into(),
-            })
-            .expect("legacy")
-            .expect("page");
+        let page = load_typed_project_file(&root.join("examples/page-v5.yaml")).expect("page");
         let expected = page.catalogs.clone();
         let store = OfflinePageStore::new(local.path().to_owned());
         let saved = store.save_imported(page).expect("save page");
@@ -458,12 +395,8 @@ mod tests {
             &reopened.embedded_catalogs,
             &reopened.bundle
         ));
-        let dashboard = source
-            .select_legacy(&LegacyRootSelection::Dashboard {
-                dashboard_id: "db-pilot".into(),
-            })
-            .expect("legacy")
-            .expect("dashboard");
+        let dashboard =
+            load_typed_project_file(&root.join("examples/dashboard-v5.yaml")).expect("dashboard");
         let expected = dashboard.catalogs.clone();
         let store = OfflineDashboardStore::new(local.path().to_owned());
         let saved = store.save_imported(dashboard).expect("save dashboard");
@@ -491,16 +424,8 @@ mod tests {
             .nth(2)
             .expect("workspace");
         let local = tempfile::tempdir().expect("storage");
-        let bytes =
-            std::fs::read(workspace.join("examples/db-pilot-package.zip")).expect("fixture");
-        let source = inspect_package(&bytes).ok().expect("legacy");
-        let bundle = source
-            .select_legacy(&LegacyRootSelection::Page {
-                dashboard_id: "db-pilot".into(),
-                page_id: "clickhouse".into(),
-            })
-            .expect("legacy")
-            .expect("page");
+        let bundle =
+            load_typed_project_file(&workspace.join("examples/page-v5.yaml")).expect("page");
         let store = OfflinePageStore::new(local.path().to_owned());
         let saved = store.save_imported(bundle).expect("save");
         let ProjectRoot::Page(page) = &saved.bundle.project.root else {

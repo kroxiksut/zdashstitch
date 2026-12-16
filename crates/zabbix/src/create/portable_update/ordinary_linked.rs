@@ -202,6 +202,7 @@ impl ReadWriteGateway {
         links: &[LinkedGraphPage],
         local_fingerprint: &str,
     ) -> Result<Option<VerifiedPortableUpdate>, CreateRejection> {
+        target.check_portable_update_scope()?;
         let raw = target.raw_api_document();
         let Some(changes) = changed_graphs(raw, desired, links) else {
             return Ok(None);

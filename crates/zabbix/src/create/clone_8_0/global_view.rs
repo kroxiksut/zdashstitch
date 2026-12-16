@@ -2,6 +2,7 @@
 
 //! The one-page 8.0.0 Global view composition, with verified exact sources.
 
+use super::fixed_graph::{FixedGraphReview, FixedGraphSelection, Mask};
 use super::{BTreeMap, BTreeSet, CopyContent, ReadMethod, ReadOnlyGateway, Value};
 use super::{WIDGET_KEYS, graph_8_0, is_zabbix_id, json, number, reference};
 use crate::SvgGraphItemTagFilter;
@@ -9,22 +10,67 @@ use crate::create::graph_8_0::patterns::{self, PatternInputs, PatternSpec};
 use crate::create::portable_update::{has_room, rect};
 
 #[derive(Eq, PartialEq)]
+enum Graph {
+    Dynamic(PatternSpec),
+    Fixed {
+        mask: Mask,
+        selection: Option<(String, FixedGraphSelection)>,
+    },
+    FixedRows(Vec<String>),
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum GraphShape {
+    Dynamic,
+    FixedSource,
+    FixedCopy,
+}
+
+#[derive(Eq, PartialEq)]
+enum GraphEvidence {
+    Dynamic(PatternInputs),
+    Fixed(FixedGraphReview),
+}
+
+#[derive(Eq, PartialEq)]
 pub(super) struct Scope {
     hostid: String,
     itemid: String,
     top_items: Vec<String>,
-    graph: PatternSpec,
+    graph: Graph,
 }
 
 #[derive(Eq, PartialEq)]
 pub(super) struct Evidence {
-    graph: PatternInputs,
+    graph: GraphEvidence,
     matched_items: Vec<Value>,
 }
 
 impl Scope {
     pub(super) fn permits_float(&self, itemid: &str) -> bool {
         self.itemid == itemid
+    }
+
+    pub(super) fn fixed_mask(&self) -> Option<&Mask> {
+        match &self.graph {
+            Graph::Fixed { mask, .. } => Some(mask),
+            Graph::Dynamic(_) | Graph::FixedRows(_) => None,
+        }
+    }
+
+    pub(super) fn bind_fixed(&mut self, base: String, choice: FixedGraphSelection) -> Option<()> {
+        let Graph::Fixed { selection, .. } = &mut self.graph else {
+            return None;
+        };
+        *selection = Some((base, choice));
+        Some(())
+    }
+
+    pub(super) fn fixed_review(evidence: &Evidence) -> Option<&FixedGraphReview> {
+        match &evidence.graph {
+            GraphEvidence::Fixed(review) => Some(review),
+            GraphEvidence::Dynamic(_) => None,
+        }
     }
 
     pub(super) async fn evidence(
@@ -40,14 +86,36 @@ impl Scope {
         }) {
             return Ok(None);
         }
-        let Some(graph) = patterns::read_clone_inputs(reader, &self.graph).await? else {
-            return Ok(None);
-        };
-        let Some((graph_id, graph_name)) = self.graph.exact_single_item(&graph, &self.hostid)
-        else {
-            return Ok(None);
-        };
         let mut ids = BTreeMap::new();
+        let graph = match &self.graph {
+            Graph::Dynamic(spec) => {
+                let Some(graph) = patterns::read_clone_inputs(reader, spec).await? else {
+                    return Ok(None);
+                };
+                let Some((id, name)) = spec.exact_single_item(&graph, &self.hostid) else {
+                    return Ok(None);
+                };
+                ids.insert(id.to_owned(), name.to_owned());
+                GraphEvidence::Dynamic(graph)
+            }
+            Graph::Fixed {
+                mask,
+                selection: Some((base, choice)),
+            } => {
+                let Some(review) = mask.read(reader, base).await? else {
+                    return Ok(None);
+                };
+                if !review.contains_selection(choice) {
+                    return Ok(None);
+                }
+                GraphEvidence::Fixed(review)
+            }
+            Graph::Fixed {
+                selection: None, ..
+            }
+            | Graph::FixedRows(_) => return Ok(None),
+        };
+        let mut top_ids = BTreeSet::new();
         for name in &self.top_items {
             let found = reader
                 .portable_svggraph_item_matches(
@@ -62,16 +130,13 @@ impl Scope {
             if found.truncated
                 || item.hostid != self.hostid
                 || item.name != *name
-                || ids.insert(item.itemid.clone(), name.as_str()).is_some()
+                || !top_ids.insert(item.itemid.clone())
+                || ids
+                    .insert(item.itemid.clone(), name.clone())
+                    .is_some_and(|existing| existing != *name)
             {
                 return Ok(None);
             }
-        }
-        if ids
-            .insert(graph_id.to_owned(), graph_name)
-            .is_some_and(|name| name != graph_name)
-        {
-            return Ok(None);
         }
         let mut matched_items = reader
             .read_inventory_rows(
@@ -106,43 +171,97 @@ impl Scope {
 }
 
 pub(super) fn content(document: &Value, with_additions: bool) -> Option<CopyContent> {
-    if !graph_8_0::allowed_keys(
-        document,
-        &[
-            "name",
-            "display_period",
-            "auto_start",
-            "pages",
-            "dashboardid",
-        ],
-        &["private", "userid", "users", "userGroups", "uuid"],
-    ) || number(&document["display_period"]) != Some(30)
+    content_with_graph(document, with_additions, GraphShape::Dynamic, false)
+}
+
+pub(super) fn fixed_source(document: &Value, with_additions: bool) -> Option<CopyContent> {
+    content_with_graph(document, with_additions, GraphShape::FixedSource, false)
+}
+
+pub(super) fn fixed_copy(document: &Value) -> bool {
+    content_with_graph(document, false, GraphShape::FixedCopy, false).is_some()
+        || content_with_graph(document, true, GraphShape::FixedCopy, false).is_some()
+}
+
+pub(super) struct PortableFixedSources {
+    pub item_value: String,
+    pub graph_items: [String; 2],
+    pub top_host: String,
+    pub top_names: Vec<String>,
+}
+
+pub(super) fn portable_fixed_sources(document: &Value) -> Option<PortableFixedSources> {
+    let content = content_with_graph(document, false, GraphShape::FixedCopy, true)?;
+    let scope = content.global_view?;
+    let Graph::FixedRows(rows) = scope.graph else {
+        return None;
+    };
+    Some(PortableFixedSources {
+        item_value: scope.itemid,
+        graph_items: rows.try_into().ok()?,
+        top_host: scope.hostid,
+        top_names: scope.top_items,
+    })
+}
+
+pub(super) fn portable_fixed_readback_shape(document: &Value) -> bool {
+    content_with_graph(document, false, GraphShape::FixedCopy, false).is_some_and(|content| {
+        content
+            .global_view
+            .is_some_and(|scope| matches!(scope.graph, Graph::FixedRows(rows) if rows.len() == 2))
+    })
+}
+
+fn content_with_graph(
+    document: &Value,
+    with_additions: bool,
+    graph_shape: GraphShape,
+    portable: bool,
+) -> Option<CopyContent> {
+    let dashboard_keys = [
+        "name",
+        "display_period",
+        "auto_start",
+        "pages",
+        "dashboardid",
+    ];
+    let page_keys = ["name", "display_period", "widgets", "dashboard_pageid"];
+    let valid_dashboard = if portable {
+        graph_8_0::allowed_keys(document, &dashboard_keys[..4], &[])
+    } else {
+        graph_8_0::allowed_keys(
+            document,
+            &dashboard_keys,
+            &["private", "userid", "users", "userGroups", "uuid"],
+        ) && document["dashboardid"].as_str().is_some_and(is_zabbix_id)
+    };
+    if !valid_dashboard
+        || number(&document["display_period"]) != Some(30)
         || number(&document["auto_start"]) != Some(1)
-        || !document["dashboardid"].as_str().is_some_and(is_zabbix_id)
     {
         return None;
     }
     let [page] = document["pages"].as_array()?.as_slice() else {
         return None;
     };
-    if !graph_8_0::allowed_keys(
-        page,
-        &["dashboard_pageid", "name", "display_period", "widgets"],
-        &[],
-    ) || !page["dashboard_pageid"].as_str().is_some_and(is_zabbix_id)
-        || page["name"] != ""
-        || number(&page["display_period"]) != Some(0)
-    {
+    let valid_page = if portable {
+        graph_8_0::allowed_keys(page, &page_keys[..3], &[])
+    } else {
+        graph_8_0::allowed_keys(page, &page_keys, &[])
+            && page["dashboard_pageid"].as_str().is_some_and(is_zabbix_id)
+    };
+    if !valid_page || page["name"] != "" || number(&page["display_period"]) != Some(0) {
         return None;
     }
     let widgets = page["widgets"].as_array()?;
-    if !matches!((with_additions, widgets.len()), (false, 8) | (true, 9 | 10)) || !layout(widgets)?
+    if !matches!((with_additions, widgets.len()), (false, 8) | (true, 9 | 10))
+        || !layout(widgets, portable)?
     {
         return None;
     }
     let (additions, mut original): (Vec<_>, Vec<_>) =
         widgets.iter().partition(|widget| is_addition(widget));
-    if with_additions {
+    if with_additions || graph_shape == GraphShape::FixedCopy {
         // dashboard.get orders pages but does not order the widget rows.
         // The layout defines the original sequence in a copy read-back.
         original.sort_by_key(|widget| grid_position(widget));
@@ -179,7 +298,7 @@ pub(super) fn content(document: &Value, with_additions: bool) -> Option<CopyCont
         ("show.1", 3),
     ])?;
     clock.finish()?;
-    let graph = existing_graph(graph, &mut references)?;
+    let graph = existing_graph(graph, &mut references, graph_shape)?;
     let mut availability = Fields::widget(availability, "hostavail", 0)?;
     availability.integer("interface_type.0", 1)?;
     availability.finish()?;
@@ -242,7 +361,7 @@ pub(super) fn grid_position(widget: &Value) -> Option<(u32, u32)> {
     Some((y, x))
 }
 
-fn layout(widgets: &[Value]) -> Option<bool> {
+fn layout(widgets: &[Value], portable: bool) -> Option<bool> {
     let mut ids = BTreeSet::new();
     for (index, widget) in widgets.iter().enumerate() {
         if !graph_8_0::allowed_keys(widget, &WIDGET_KEYS, &["widgetid", "fields"])
@@ -251,10 +370,12 @@ fn layout(widgets: &[Value]) -> Option<bool> {
             return Some(false);
         }
         match widget.get("widgetid") {
+            None if portable => {}
             Some(id)
-                if id
-                    .as_str()
-                    .is_some_and(|id| is_zabbix_id(id) && ids.insert(id)) => {}
+                if !portable
+                    && id
+                        .as_str()
+                        .is_some_and(|id| is_zabbix_id(id) && ids.insert(id)) => {}
             None if is_addition(widget) => {}
             _ => return Some(false),
         }
@@ -262,7 +383,7 @@ fn layout(widgets: &[Value]) -> Option<bool> {
     Some(true)
 }
 
-fn top_hosts<'a>(
+pub(super) fn top_hosts<'a>(
     widget: &'a Value,
     references: &mut BTreeSet<&'a str>,
 ) -> Option<(&'a str, Vec<String>)> {
@@ -333,13 +454,46 @@ fn existing_item(widget: &Value) -> Option<&str> {
 fn existing_graph<'a>(
     widget: &'a Value,
     references: &mut BTreeSet<&'a str>,
-) -> Option<PatternSpec> {
+    shape: GraphShape,
+) -> Option<Graph> {
     let mut fields = Fields::widget(widget, "svggraph", 1)?;
-    let spec = PatternSpec::exact_single_host(
-        fields.string("ds.0.hosts.0")?,
-        fields.string("ds.0.items.0")?,
-    )?;
-    fields.color("ds.0.color")?;
+    let graph = match shape {
+        GraphShape::Dynamic | GraphShape::FixedSource => {
+            let host = fields.string("ds.0.hosts.0")?;
+            let item = fields.string("ds.0.items.0")?;
+            let color = fields.color("ds.0.color")?;
+            if shape == GraphShape::FixedSource {
+                Graph::Fixed {
+                    mask: Mask::new(widget["widgetid"].as_str()?, host, item, color)?,
+                    selection: None,
+                }
+            } else {
+                Graph::Dynamic(PatternSpec::exact_single_host(host, item)?)
+            }
+        }
+        GraphShape::FixedCopy => {
+            fields.integer("ds.0.dataset_type", 0)?;
+            let count = fields
+                .0
+                .keys()
+                .filter(|name| name.starts_with("ds.0.itemids."))
+                .count();
+            if !(1..=super::fixed_graph::PATTERN_RENDER_LIMIT).contains(&count) {
+                return None;
+            }
+            let mut item_ids = BTreeSet::new();
+            let mut rows = Vec::with_capacity(count);
+            for index in 0..count {
+                let id = fields.id(&format!("ds.0.itemids.{index}"), 4)?;
+                if !item_ids.insert(id) {
+                    return None;
+                }
+                rows.push(id.to_owned());
+                fields.color(&format!("ds.0.color.{index}"))?;
+            }
+            Graph::FixedRows(rows)
+        }
+    };
     fields.integers(&[
         ("lefty", 0),
         ("righty", 0),
@@ -352,7 +506,7 @@ fn existing_graph<'a>(
     }
     fields.reference(references)?;
     fields.finish()?;
-    Some(spec)
+    Some(graph)
 }
 
 struct Fields<'a>(BTreeMap<&'a str, (u32, &'a Value)>);
@@ -404,9 +558,9 @@ impl<'a> Fields<'a> {
             .filter(|id| is_zabbix_id(id))
     }
 
-    fn color(&mut self, field: &str) -> Option<()> {
+    fn color(&mut self, field: &str) -> Option<&'a str> {
         let color = self.string(field)?;
-        (color.len() == 6 && color.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(())
+        (color.len() == 6 && color.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(color)
     }
 
     fn decimal(&mut self, field: &str) -> Option<f64> {
@@ -450,8 +604,8 @@ mod tests {
     fn adjacent_graph_requires_a_complete_supported_shape_and_unique_reference() {
         let graph = adjacent_graph();
         let mut references = BTreeSet::new();
-        assert!(existing_graph(&graph, &mut references).is_some());
-        assert!(existing_graph(&graph, &mut references).is_none());
+        assert!(existing_graph(&graph, &mut references, GraphShape::Dynamic).is_some());
+        assert!(existing_graph(&graph, &mut references, GraphShape::Dynamic).is_none());
         for (index, key, value) in [
             (0, "value", json!("Fixture *")),
             (1, "value", json!("{HOST.NAME}")),
@@ -463,7 +617,32 @@ mod tests {
         ] {
             let mut changed = graph.clone();
             changed["fields"][index][key] = value;
-            assert!(existing_graph(&changed, &mut BTreeSet::new()).is_none());
+            assert!(existing_graph(&changed, &mut BTreeSet::new(), GraphShape::Dynamic).is_none());
+        }
+    }
+
+    #[test]
+    fn fixed_graph_accepts_the_proven_mask_shape_without_accepting_dynamic_copy() {
+        let mut graph = adjacent_graph();
+        graph["widgetid"] = json!("101");
+        graph["fields"][0]["value"] = json!("Fixture *");
+        graph["fields"][1]["value"] = json!("Test CPU *");
+        assert!(existing_graph(&graph, &mut BTreeSet::new(), GraphShape::FixedSource).is_some());
+        assert!(existing_graph(&graph, &mut BTreeSet::new(), GraphShape::Dynamic).is_none());
+        for field in [
+            json!({"type":0,"name":"ds.0.type","value":2}),
+            json!({"type":1,"name":"or.0.items.0","value":"*"}),
+            json!({"type":1,"name":"ds.0.items.1","value":"Other metric"}),
+            json!({"type":1,"name":"unexpected","value":"synthetic-sensitive-marker"}),
+        ] {
+            let mut altered = graph.clone();
+            altered["fields"]
+                .as_array_mut()
+                .unwrap_or_else(|| panic!("fixture Graph fields"))
+                .push(field);
+            assert!(
+                existing_graph(&altered, &mut BTreeSet::new(), GraphShape::FixedSource).is_none()
+            );
         }
     }
 
@@ -544,6 +723,194 @@ mod tests {
             "pages":[{"dashboard_pageid":"40","name":"","display_period":0,"widgets":widgets}]})
     }
 
+    #[test]
+    fn top_hosts_scope_refuses_groups_other_hosts_links_and_name_patterns() {
+        let source = source_dashboard();
+        let top = &source["pages"][0]["widgets"][0];
+        assert!(top_hosts(top, &mut BTreeSet::new()).is_some());
+        for field in [
+            json!({"name":"groupids.0", "type":2, "value":"71"}),
+            json!({"name":"hostids.1", "type":3, "value":"81"}),
+            json!({"name":"hostids._reference", "type":1, "value":"ABCDE._hostids"}),
+            json!({"name":"columns.1.time_period._reference", "type":1, "value":"ABCDE._timeperiod"}),
+            json!({"name":"unverified", "type":0, "value":"0"}),
+        ] {
+            let mut changed = top.clone();
+            changed["fields"]
+                .as_array_mut()
+                .unwrap_or_else(|| panic!("Top hosts fields"))
+                .push(field);
+            assert!(top_hosts(&changed, &mut BTreeSet::new()).is_none());
+        }
+        for name in ["Metric *", "{HOST.NAME}"] {
+            let mut changed = top.clone();
+            let field = changed["fields"]
+                .as_array_mut()
+                .unwrap_or_else(|| panic!("Top hosts fields"))
+                .iter_mut()
+                .find(|field| field["name"] == "columns.1.item")
+                .unwrap_or_else(|| panic!("first metric column"));
+            field["value"] = json!(name);
+            assert!(top_hosts(&changed, &mut BTreeSet::new()).is_none());
+        }
+    }
+
+    fn fixed_rows_dashboard() -> Value {
+        let mut document = source_dashboard();
+        let fields = document["pages"][0]["widgets"][4]["fields"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("fixture Graph fields"));
+        fields.drain(0..3);
+        fields.extend([
+            json!({"name":"ds.0.dataset_type","type":0,"value":"0"}),
+            json!({"name":"ds.0.itemids.0","type":4,"value":"201"}),
+            json!({"name":"ds.0.itemids.1","type":4,"value":"202"}),
+            json!({"name":"ds.0.color.0","type":1,"value":"ABCDEF"}),
+            json!({"name":"ds.0.color.1","type":1,"value":"414243"}),
+        ]);
+        document
+    }
+
+    #[test]
+    fn portable_append_clock_candidate_preserves_whole_fixed_dashboard() {
+        crate::create::portable_update::fixed_clock_append::run_candidate_checks(
+            fixed_rows_dashboard(),
+        );
+    }
+
+    #[test]
+    fn fixed_graph_readback_keeps_indexed_row_ids_colors_and_full_dashboard() {
+        use super::super::fixed_graph::readback_fingerprint;
+        let mut document = fixed_rows_dashboard();
+        let before = readback_fingerprint(&document)
+            .unwrap_or_else(|| panic!("fixture fixed Graph fingerprint"));
+        assert!(portable_fixed_readback_shape(&document));
+        assert!(portable_fixed_sources(&document).is_none());
+        let mut portable = document.clone();
+        portable
+            .as_object_mut()
+            .unwrap_or_else(|| panic!("dashboard"))
+            .remove("dashboardid");
+        portable["pages"][0]
+            .as_object_mut()
+            .unwrap_or_else(|| panic!("page"))
+            .remove("dashboard_pageid");
+        for widget in portable["pages"][0]["widgets"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("widgets"))
+        {
+            widget
+                .as_object_mut()
+                .unwrap_or_else(|| panic!("widget"))
+                .remove("widgetid");
+        }
+        let sources =
+            portable_fixed_sources(&portable).unwrap_or_else(|| panic!("exact portable sources"));
+        assert_eq!(sources.graph_items, ["201", "202"]);
+        assert_eq!(sources.item_value, "91");
+        assert_eq!(sources.top_host, "80");
+        assert_eq!(sources.top_names.len(), 5);
+        assert!(!portable_fixed_readback_shape(&portable));
+        for index in [1, 3, 4] {
+            let mut shown = portable.clone();
+            shown["pages"][0]["widgets"][index]["view_mode"] = json!(0);
+            assert!(portable_fixed_sources(&shown).is_none());
+        }
+        document["pages"][0]["widgets"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("fixture page widgets"))
+            .reverse();
+        assert_eq!(
+            readback_fingerprint(&document).as_deref(),
+            Some(before.as_str())
+        );
+        let fields = document["pages"][0]["widgets"][3]["fields"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("fixture Graph fields"));
+        let first = fields.len() - 4;
+        fields[first]["value"] = json!("202");
+        fields[first + 1]["value"] = json!("201");
+        assert_ne!(
+            readback_fingerprint(&document).as_deref(),
+            Some(before.as_str())
+        );
+        document["pages"][0]["widgets"][3]["fields"][first]["value"] = json!("201");
+        assert!(readback_fingerprint(&document).is_none());
+        document["pages"][0]["widgets"][3]["fields"][first]["value"] = json!("202");
+        let fields = document["pages"][0]["widgets"][3]["fields"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("fixture Graph fields"));
+        let limit = super::super::fixed_graph::PATTERN_RENDER_LIMIT;
+        for index in 2..limit {
+            fields.push(json!({"name":format!("ds.0.itemids.{index}"),"type":4,
+                "value":(index + 201).to_string()}));
+            fields.push(json!({"name":format!("ds.0.color.{index}"),"type":1,"value":"ABCDEF"}));
+        }
+        assert!(readback_fingerprint(&document).is_some());
+        assert!(!portable_fixed_readback_shape(&document));
+        let fields = document["pages"][0]["widgets"][3]["fields"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("fixture Graph fields"));
+        fields.push(json!({"name":format!("ds.0.itemids.{limit}"),"type":4,"value":"999"}));
+        fields.push(json!({"name":format!("ds.0.color.{limit}"),"type":1,"value":"ABCDEF"}));
+        assert!(readback_fingerprint(&document).is_none());
+    }
+
+    #[test]
+    fn portable_update_fixed_graph_readback_preserves_every_id_and_other_widget() {
+        use crate::{PortableUpdateReadback, VersionedDashboardSnapshot};
+
+        let snapshot = |raw| {
+            VersionedDashboardSnapshot::from_adapter_raw(
+                "connection".into(),
+                "8.0.0".parse().unwrap_or_else(|_| panic!("version")),
+                raw,
+            )
+            .unwrap_or_else(|error| panic!("snapshot: {error}"))
+        };
+        let mut raw = fixed_rows_dashboard();
+        raw["private"] = json!("1");
+        raw["userid"] = json!("3");
+        raw["users"] = json!([]);
+        raw["userGroups"] = json!([]);
+        let readback = PortableUpdateReadback::UpdatedFixedGlobalViewGraph;
+        let expected = readback
+            .fingerprint(&snapshot(raw.clone()))
+            .unwrap_or_else(|| panic!("complete fixed Global view"));
+
+        let mut reordered = raw.clone();
+        let widgets = reordered["pages"][0]["widgets"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("widgets"));
+        widgets.reverse();
+        for widget in widgets {
+            widget["fields"]
+                .as_array_mut()
+                .unwrap_or_else(|| panic!("fields"))
+                .reverse();
+        }
+        assert!(readback.matches_fingerprint(&snapshot(reordered), &expected));
+        for (path, value) in [
+            ("/dashboardid", json!("31")),
+            ("/userid", json!("5")),
+            ("/private", json!("0")),
+            ("/users", json!([{"userid":"20","permission":"2"}])),
+            ("/pages/0/dashboard_pageid", json!("42")),
+            ("/pages/0/widgets/0/widgetid", json!("109")),
+            ("/pages/0/widgets/1/fields/0/value", json!("92")),
+            ("/pages/0/widgets/4/fields/10/value", json!("203")),
+        ] {
+            let mut changed = raw.clone();
+            *changed
+                .pointer_mut(path)
+                .unwrap_or_else(|| panic!("fixture path {path}")) = value;
+            assert!(
+                !readback.matches_fingerprint(&snapshot(changed), &expected),
+                "{path}"
+            );
+        }
+    }
+
     fn binding(id: &str, host: &str) -> BlueprintItemBinding {
         BlueprintItemBinding {
             itemid: id.into(),
@@ -553,6 +920,59 @@ mod tests {
             value_type: 3,
             discovery: None,
         }
+    }
+
+    #[test]
+    fn fixed_copy_addition_requires_the_explicit_path_and_preserves_readback() {
+        use super::super::fixed_graph::readback_fingerprint;
+        let mut source = source_dashboard();
+        let graph_fields = &mut source["pages"][0]["widgets"][4]["fields"];
+        graph_fields[0]["value"] = json!("fixture-host-*");
+        graph_fields[1]["value"] = json!("fixture metric *");
+        let card = (
+            json!({"type":"item","name":"New card","view_mode":0,
+            "x":24,"y":6,"width":24,"height":6,"fields":[
+                {"name":"itemid.0","type":4,"value":"94"},
+            ]}),
+            vec![binding("94", "83")],
+        );
+        assert!(append_to_copy(&source, "40", vec![card.clone()], false).is_none());
+        let (mut combined, _, _) = append_to_copy(&source, "40", vec![card], true)
+            .unwrap_or_else(|| panic!("fixed Graph source with Item value addition"));
+        assert!(readback_fingerprint(&combined).is_none());
+        let fields = combined["pages"][0]["widgets"]
+            .as_array_mut()
+            .and_then(|widgets| {
+                widgets
+                    .iter_mut()
+                    .find(|widget| widget["type"] == "svggraph")
+            })
+            .and_then(|graph| graph["fields"].as_array_mut())
+            .unwrap_or_else(|| panic!("fixture Graph fields"));
+        fields.splice(
+            0..3,
+            [
+                json!({"name":"ds.0.dataset_type","type":0,"value":"0"}),
+                json!({"name":"ds.0.itemids.0","type":4,"value":"201"}),
+                json!({"name":"ds.0.color.0","type":1,"value":"ABCDEF"}),
+            ],
+        );
+        let expected = readback_fingerprint(&combined)
+            .unwrap_or_else(|| panic!("fixed copy fingerprint including addition"));
+        assert!(content(&combined, true).is_none());
+        let added = combined["pages"][0]["widgets"]
+            .as_array_mut()
+            .and_then(|widgets| {
+                widgets
+                    .iter_mut()
+                    .find(|widget| widget["name"] == "New card")
+            })
+            .unwrap_or_else(|| panic!("added Item value"));
+        added["fields"][0]["value"] = json!("95");
+        assert_ne!(
+            readback_fingerprint(&combined).as_deref(),
+            Some(expected.as_str())
+        );
     }
 
     #[test]
@@ -577,14 +997,14 @@ mod tests {
             vec![binding("94", "83")],
         );
         assert!(content(&source, false).is_some());
-        assert!(append_to_copy(&source, "40", vec![]).is_none());
+        assert!(append_to_copy(&source, "40", vec![], false).is_none());
         for additions in [
             vec![graph.clone()],
             vec![card.clone()],
             vec![graph.clone(), card.clone()],
         ] {
             let count = additions.len();
-            let (planned, _, scoped) = append_to_copy(&source, "40", additions)
+            let (planned, _, scoped) = append_to_copy(&source, "40", additions, false)
                 .unwrap_or_else(|| panic!("valid copy additions"));
             assert!(scoped);
             assert!(content(&planned, false).is_none());
@@ -622,7 +1042,7 @@ mod tests {
                 observed["pages"][0]["widgets"][1]["widgetid"].clone();
             assert!(content(&observed, true).is_none());
         }
-        assert!(append_to_copy(&source, "40", vec![graph.clone(), graph.clone()]).is_none());
+        assert!(append_to_copy(&source, "40", vec![graph.clone(), graph.clone()], false).is_none());
         let mut wrong_row = graph.clone();
         wrong_row.1[0].itemid = "99".into();
         let mut unknown = graph.clone();
@@ -638,12 +1058,12 @@ mod tests {
         let mut bottom_corner = card.clone();
         bottom_corner.0["x"] = json!(48);
         bottom_corner.0["y"] = json!(58);
-        assert!(append_to_copy(&source, "40", vec![bottom_corner]).is_some());
-        assert!(append_to_copy(&source, "40", vec![wrong_row]).is_none());
-        assert!(append_to_copy(&source, "40", vec![unknown]).is_none());
-        assert!(append_to_copy(&source, "40", vec![outside]).is_none());
-        assert!(append_to_copy(&source, "40", vec![graph.clone(), wrong_card]).is_none());
-        assert!(append_to_copy(&source, "40", vec![graph, overlap]).is_none());
-        assert!(append_to_copy(&source, "41", vec![card]).is_none());
+        assert!(append_to_copy(&source, "40", vec![bottom_corner], false).is_some());
+        assert!(append_to_copy(&source, "40", vec![wrong_row], false).is_none());
+        assert!(append_to_copy(&source, "40", vec![unknown], false).is_none());
+        assert!(append_to_copy(&source, "40", vec![outside], false).is_none());
+        assert!(append_to_copy(&source, "40", vec![graph.clone(), wrong_card], false).is_none());
+        assert!(append_to_copy(&source, "40", vec![graph, overlap], false).is_none());
+        assert!(append_to_copy(&source, "41", vec![card], false).is_none());
     }
 }

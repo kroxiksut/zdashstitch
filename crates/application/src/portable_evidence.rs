@@ -5,7 +5,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
-use zdashstitch_zabbix::{AdapterRegistry, ItemFlags, ReadOnlyGateway, VersionedDashboardSnapshot};
+use zdashstitch_core::formats::{Metric, MetricCatalog, MetricOrigin};
+use zdashstitch_zabbix::{
+    AdapterRegistry, ItemDetails, ItemFlags, ReadOnlyGateway, VersionedDashboardSnapshot,
+};
 
 use crate::{
     PortableConversionOutcome,
@@ -20,8 +23,10 @@ use crate::{
         convert_page_bound, with_preview_evidence,
     },
     replace_host::materialize_existing_widgets,
-    resolver::{SourceFacts, SourceKind, collect_source_facts, source_model},
-    workcopy::{DraftKind, WorkcopyError, WorkcopyService},
+    resolver::{
+        SourceFacts, SourceKind, collect_source_facts, fixed_graph_copy_source_model, source_model,
+    },
+    workcopy::{DraftKind, WorkcopyError, WorkcopyService, operations::Operation},
 };
 
 /// Counts only: identifiers, item names, and keys are never returned here.
@@ -64,6 +69,8 @@ pub struct PortableBindingSetup {
     pub unresolved_graphs: usize,
     pub patterns: Vec<PortableBindingPattern>,
     pub catalogs: BTreeMap<String, zdashstitch_core::formats::MetricCatalog>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub fixed_graph: bool,
 }
 
 #[derive(Serialize)]
@@ -80,6 +87,69 @@ pub struct PortableBindingPattern {
     pub value: String,
 }
 
+async fn fixed_item_identity(
+    reader: &ReadOnlyGateway,
+    item: &ItemDetails,
+) -> Result<Option<(String, String)>, WorkcopyError> {
+    if item.flags != ItemFlags::Plain || item.templateid.is_none() {
+        return Ok(None);
+    }
+    reader
+        .portable_item_identity_for(item)
+        .await
+        .map_err(|_| binding_required())
+}
+
+fn matches_fixed_item(
+    item: &ItemDetails,
+    metric: &Metric,
+    catalog: &MetricCatalog,
+    identity: Option<&(String, String)>,
+) -> bool {
+    item.flags == ItemFlags::Plain
+        && metric.units == item.units
+        && match (metric.origin, item.templateid.as_ref(), identity) {
+            (MetricOrigin::HostItem, None, None) => true,
+            (MetricOrigin::TemplateItem, Some(_), Some((template, item))) => {
+                catalog
+                    .source
+                    .template_uuid
+                    .as_ref()
+                    .is_some_and(|expected| template.eq_ignore_ascii_case(expected))
+                    && metric
+                        .uuid
+                        .as_ref()
+                        .is_some_and(|expected| item.eq_ignore_ascii_case(expected))
+            }
+            _ => false,
+        }
+}
+
+async fn verify_fixed_item_choices(
+    reader: &ReadOnlyGateway,
+    facts: &SourceFacts,
+    catalogs: &BTreeMap<String, MetricCatalog>,
+    choices: &[PortableItemChoice],
+) -> Result<(), WorkcopyError> {
+    for choice in choices {
+        let item = facts
+            .items
+            .get(&choice.itemid)
+            .ok_or_else(binding_required)?;
+        let catalog = catalogs.get(&choice.catalog).ok_or_else(binding_required)?;
+        let metric = catalog
+            .metrics
+            .iter()
+            .find(|metric| metric.id == choice.metric)
+            .ok_or_else(binding_required)?;
+        let identity = fixed_item_identity(reader, item).await?;
+        if !matches_fixed_item(item, metric, catalog, identity.as_ref()) {
+            return Err(binding_required());
+        }
+    }
+    Ok(())
+}
+
 impl WorkcopyService {
     /// Candidates are suggestions from exact key/type matches, never automatic choices.
     pub async fn portable_binding_setup(
@@ -92,7 +162,10 @@ impl WorkcopyService {
         if file.source.connection_id != connection_id {
             return Err(WorkcopyError::new("workcopy_other_connection"));
         }
-        let local = materialize_existing_widgets(base, &operations)?;
+        let fixed = fixed_selection(&operations)?;
+        let local = self
+            .portable_binding_snapshot(reader, local_id, &file, &base, &operations, fixed)
+            .await?;
         if local.server_version() != &reader.capabilities().version {
             return Err(WorkcopyError::new("clone_intent_server_changed"));
         }
@@ -123,8 +196,12 @@ impl WorkcopyService {
         };
         let registry = AdapterRegistry::widget_capabilities(scoped.server_version())
             .map_err(|_| WorkcopyError::new("clone_preview_adapter_missing"))?;
-        let model = source_model(&scoped, &registry)
-            .map_err(|error| WorkcopyError::from_resolver(&error))?;
+        let model = if fixed.is_some() {
+            fixed_graph_copy_source_model(&scoped, &registry)
+        } else {
+            source_model(&scoped, &registry)
+        }
+        .map_err(|error| WorkcopyError::from_resolver(&error))?;
         let facts = collect_source_facts(reader, &model)
             .await
             .map_err(|error| WorkcopyError::from_resolver(&error))?;
@@ -148,12 +225,17 @@ impl WorkcopyService {
             if let Some(item) =
                 item.filter(|i| i.itemid == itemid && host.is_some_and(|h| h.hostid == i.hostid))
             {
+                let identity = if fixed.is_some() {
+                    fixed_item_identity(reader, item).await?
+                } else {
+                    None
+                };
                 for (name, catalog) in &available {
-                    for metric in catalog
-                        .metrics
-                        .iter()
-                        .filter(|m| metric_matches(item, m, &facts))
-                    {
+                    for metric in catalog.metrics.iter().filter(|metric| {
+                        metric_matches(item, metric, &facts)
+                            && (fixed.is_none()
+                                || matches_fixed_item(item, metric, catalog, identity.as_ref()))
+                    }) {
                         candidates.push(PortableBindingCandidate {
                             catalog: catalog.catalog_id.clone(),
                             catalog_name: name.clone(),
@@ -174,9 +256,13 @@ impl WorkcopyService {
                 candidates,
             });
         }
-        let (current, base, operations) = self.load_log(local_id)?;
+        let (current, current_base, current_operations) = self.load_log(local_id)?;
         if current.revision != file.revision
-            || materialize_existing_widgets(base, &operations)?.storage_fingerprint() != fingerprint
+            || current_base.storage_fingerprint() != base.storage_fingerprint()
+            || (fixed.is_none()
+                && materialize_existing_widgets(current_base, &current_operations)?
+                    .storage_fingerprint()
+                    != fingerprint)
         {
             return Err(WorkcopyError::new("workcopy_revision_conflict"));
         }
@@ -215,6 +301,7 @@ impl WorkcopyService {
             unresolved_graphs: model.graphids().len() + model.graph_prototype_ids().len(),
             patterns,
             catalogs,
+            fixed_graph: fixed.is_some(),
         })
     }
     /// Create a separate local draft from explicit, verified item choices.
@@ -238,7 +325,10 @@ impl WorkcopyService {
         if file.revision != expected_revision {
             return Err(WorkcopyError::new("workcopy_revision_conflict"));
         }
-        let local = materialize_existing_widgets(base.clone(), &operations)?;
+        let fixed = fixed_selection(&operations)?;
+        let local = self
+            .portable_binding_snapshot(reader, local_id, &file, &base, &operations, fixed)
+            .await?;
         if local.server_version() != &reader.capabilities().version {
             return Err(WorkcopyError::new("clone_intent_server_changed"));
         }
@@ -274,12 +364,19 @@ impl WorkcopyService {
         };
         let registry = AdapterRegistry::widget_capabilities(scoped.server_version())
             .map_err(|_| WorkcopyError::new("clone_preview_adapter_missing"))?;
-        let model = source_model(&scoped, &registry)
-            .map_err(|error| WorkcopyError::from_resolver(&error))?;
+        let model = if fixed.is_some() {
+            fixed_graph_copy_source_model(&scoped, &registry)
+        } else {
+            source_model(&scoped, &registry)
+        }
+        .map_err(|error| WorkcopyError::from_resolver(&error))?;
         let facts = collect_source_facts(reader, &model)
             .await
             .map_err(|error| WorkcopyError::from_resolver(&error))?;
         let mut bindings = validate_choices(&model.itemids(), &facts, catalogs, choices)?;
+        if fixed.is_some() {
+            verify_fixed_item_choices(reader, &facts, catalogs, choices).await?;
+        }
         add_host_choices(&mut bindings, &model.host_field_ids(), &facts, host_choices)?;
         add_graphs(
             &mut bindings,
@@ -309,10 +406,38 @@ impl WorkcopyService {
         };
         append_converted_blueprints(&mut bundle, &scoped, page_id.as_deref(), &operations)?;
         apply_workcopy_name(&mut bundle, &file.name)?;
+        if let Some(selection) = fixed {
+            let verified = self
+                .portable_binding_snapshot(
+                    reader,
+                    local_id,
+                    &file,
+                    &base,
+                    &operations,
+                    Some(selection),
+                )
+                .await?;
+            if verified.storage_fingerprint() != fingerprint {
+                return Err(WorkcopyError::new("fixed_graph_selection_changed"));
+            }
+            let fresh_facts = collect_source_facts(reader, &model)
+                .await
+                .map_err(|error| WorkcopyError::from_resolver(&error))?;
+            validate_choices(&model.itemids(), &fresh_facts, catalogs, choices)?;
+            verify_fixed_item_choices(reader, &fresh_facts, catalogs, choices).await?;
+            if choices.iter().any(|choice| {
+                facts.items.get(&choice.itemid) != fresh_facts.items.get(&choice.itemid)
+            }) {
+                return Err(binding_required());
+            }
+        }
         let (current, current_base, current_operations) = self.load_log(local_id)?;
-        let current_local = materialize_existing_widgets(current_base, &current_operations)?;
         if current.revision != expected_revision
-            || current_local.storage_fingerprint() != fingerprint
+            || current_base.storage_fingerprint() != base.storage_fingerprint()
+            || (fixed.is_none()
+                && materialize_existing_widgets(current_base, &current_operations)?
+                    .storage_fingerprint()
+                    != fingerprint)
         {
             return Err(WorkcopyError::new("workcopy_revision_conflict"));
         }
@@ -356,6 +481,47 @@ impl WorkcopyService {
             local_id: saved_id,
             kind: file.kind,
         })
+    }
+
+    async fn portable_binding_snapshot(
+        &self,
+        reader: &ReadOnlyGateway,
+        local_id: &str,
+        file: &crate::workcopy::formats::WorkcopyFile,
+        base: &VersionedDashboardSnapshot,
+        operations: &[Operation],
+        fixed: Option<&zdashstitch_zabbix::FixedGraphSelection>,
+    ) -> Result<VersionedDashboardSnapshot, WorkcopyError> {
+        let Some(selection) = fixed else {
+            return materialize_existing_widgets(base.clone(), operations);
+        };
+        let changed = || WorkcopyError::new("fixed_graph_selection_changed");
+        if file.kind != DraftKind::Dashboard
+            || base.server_version().to_string() != "8.0.0"
+            || !file.source.matches_publication_identity(reader)
+        {
+            return Err(WorkcopyError::new("fixed_graph_unavailable"));
+        }
+        if !reader.matches_live_version().await.unwrap_or(false)
+            || !crate::source_check::check_snapshot_source(reader, local_id, base)
+                .await?
+                .is_current()
+        {
+            return Err(changed());
+        }
+        let snapshot = reader
+            .fixed_graph_conversion_snapshot(base, selection)
+            .await
+            .map_err(|_| changed())?
+            .ok_or_else(changed)?;
+        if !crate::source_check::check_snapshot_source(reader, local_id, base)
+            .await?
+            .is_current()
+            || !reader.matches_live_version().await.unwrap_or(false)
+        {
+            return Err(changed());
+        }
+        Ok(snapshot)
     }
     /// Read current source facts through the read-only gateway. This is not a
     /// conversion plan and does not authorize a save or any Zabbix write.
@@ -416,6 +582,27 @@ impl WorkcopyService {
         }
         Ok(summarize(file.revision, &model.itemids(), &facts))
     }
+}
+
+pub(crate) fn fixed_selection(
+    operations: &[Operation],
+) -> Result<Option<&zdashstitch_zabbix::FixedGraphSelection>, WorkcopyError> {
+    let fixed = operations.iter().find_map(|op| match op {
+        Operation::FixedGraph(entry) => Some(&entry.selection),
+        _ => None,
+    });
+    if fixed.is_some()
+        && operations
+            .iter()
+            .any(|op| !matches!(op, Operation::FixedGraph(_) | Operation::AddWidget(_)))
+    {
+        return Err(WorkcopyError::new("fixed_graph_unavailable"));
+    }
+    Ok(fixed)
+}
+
+fn binding_required() -> WorkcopyError {
+    WorkcopyError::new("portable_conversion_binding_required")
 }
 
 fn summarize(

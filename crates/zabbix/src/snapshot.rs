@@ -166,7 +166,20 @@ impl VersionedDashboardSnapshot {
     }
 
     pub fn analyze(&self) -> Result<DashboardSnapshotAnalysis> {
-        analyze(&self.raw_api_document, self.profile)
+        analyze(&self.raw_api_document, self.profile, false)
+    }
+
+    /// Reference analysis for the fully recognized 8.0.0 fixed Graph copy.
+    #[doc(hidden)]
+    pub fn analyze_fixed_graph_copy(&self) -> Result<DashboardSnapshotAnalysis> {
+        if self.server_version.to_string() != "8.0.0"
+            || !crate::create::has_fixed_global_view_shape(&self.raw_api_document)
+        {
+            return Err(ZabbixError::SnapshotShape(
+                "unrecognized fixed Graph copy".into(),
+            ));
+        }
+        analyze(&self.raw_api_document, self.profile, true)
     }
 }
 
@@ -333,10 +346,15 @@ fn name_chars(value: &Value) -> usize {
         .map_or(0, |name| name.chars().count())
 }
 
-fn analyze(dashboard: &Value, profile: AdapterProfile) -> Result<DashboardSnapshotAnalysis> {
+fn analyze(
+    dashboard: &Value,
+    profile: AdapterProfile,
+    proven_fixed_copy: bool,
+) -> Result<DashboardSnapshotAnalysis> {
     let dashboardid = require_string(dashboard, "dashboardid", "dashboard")?.to_owned();
     let pages = require_array(dashboard, "pages", "dashboard")?;
-    let read_fields = (profile == AdapterProfile::V8_0).then(WidgetCapabilityRegistry::v8_0);
+    let read_fields = (profile == AdapterProfile::V8_0 && !proven_fixed_copy)
+        .then(WidgetCapabilityRegistry::v8_0);
     let mut widgets_out = Vec::new();
     let mut dependencies = Vec::new();
     let mut widget_count = 0usize;
@@ -354,11 +372,12 @@ fn analyze(dashboard: &Value, profile: AdapterProfile) -> Result<DashboardSnapsh
             let capability = read_fields
                 .as_ref()
                 .and_then(|registry| registry.find(&widget_type));
-            let known_widget = if read_fields.is_some() {
-                capability.is_some()
-            } else {
-                matches!(widget_type.as_str(), "item" | "svggraph" | "graph")
-            };
+            let known_widget = proven_fixed_copy
+                || if read_fields.is_some() {
+                    capability.is_some()
+                } else {
+                    matches!(widget_type.as_str(), "item" | "svggraph" | "graph")
+                };
             let widget_state = if known_widget {
                 DependencyState::DiscoveredReadOnly
             } else {
@@ -957,7 +976,7 @@ mod tests {
                 ]
             }]}]
         });
-        let analysis = analyze(&dashboard, AdapterProfile::V7_4)
+        let analysis = analyze(&dashboard, AdapterProfile::V7_4, false)
             .unwrap_or_else(|error| panic!("analysis must succeed: {error}"));
         let kinds: Vec<_> = analysis
             .dependencies
@@ -991,7 +1010,7 @@ mod tests {
                 "fields": [{"type": "1", "name": "ds.0.hosts.0", "value": "x"}]
             }]}]
         });
-        let analysis = analyze(&dashboard, AdapterProfile::V7_4)
+        let analysis = analyze(&dashboard, AdapterProfile::V7_4, false)
             .unwrap_or_else(|error| panic!("analysis must succeed: {error}"));
         assert!(analysis.dependencies.is_empty());
     }

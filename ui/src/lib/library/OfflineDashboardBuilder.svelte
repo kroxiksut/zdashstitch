@@ -309,7 +309,7 @@
     <ol class="page-list">
       {#each existing as page, index (page.id)}
         <li>
-          {#if opened}<a href={dashboardPagePath(opened.local_id, page.id)}><bdi>{page.name}</bdi></a>{:else}<bdi>{page.name}</bdi>{/if}
+          {#if opened}<a href={dashboardPagePath(opened.local_id, page.id)}><bdi>{page.name || i18n.t('object.page.unnamed', { number: index + 1 })}</bdi></a>{:else}<bdi>{page.name || i18n.t('object.page.unnamed', { number: index + 1 })}</bdi>{/if}
           <span class="muted">{i18n.t('offline_dashboard.widget_count', { count: page.widgets })}</span>
           <button type="button" disabled={locked || conflict || index === 0} onclick={() => move(index, -1)} aria-label={i18n.t('offline_dashboard.move_up')}>{i18n.t('offline_dashboard.move_up')}</button>
           <button type="button" disabled={locked || conflict || index === existing.length - 1} onclick={() => move(index, 1)} aria-label={i18n.t('offline_dashboard.move_down')}>{i18n.t('offline_dashboard.move_down')}</button>

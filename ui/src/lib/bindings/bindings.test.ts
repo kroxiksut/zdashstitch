@@ -18,7 +18,7 @@ import {
   reasonText,
   replaceHostCodeText
 } from './messages';
-import { matchCounts, referencesInScope } from './model';
+import { keyId, matchCounts, referencesInScope, type BindingRow, type Finding } from './model';
 import PublicationSection from './PublicationSection.svelte';
 import { ReplaceHostStore } from './store.svelte';
 
@@ -208,9 +208,64 @@ describe('ReplaceHost screens (09-03, 11-03)', () => {
     expect(body).toContain('Не найдено (LLD)');
     expect(body).toContain('С отличиями');
     expect(body).toContain('Останется на старом');
+    expect(body).toContain('После замены');
+    const keptRows = (body.match(/<tr\b[^>]*>[\s\S]*?<\/tr>/g) ?? [])
+      .filter((row) => row.includes('Останется на старом'));
+    expect(keptRows).toHaveLength(2);
+    for (const row of keptRows) {
+      expect(row).toContain('<span class="technical">Демо-узел А</span>');
+      expect(row).not.toContain('нет цели');
+    }
     expect(body).toContain('Для «Проверить все» нужно подключение.');
     expect(body).not.toMatch(/\{[a-z_]+\}/);
   });
+
+  it('explains why a composition change needs recalculation in both bindings and publication', async () => {
+    const finding: Finding = {
+      code: 'binding_stale', severity: 'blocks_publication', group: 'bindings', subject: null, reason: null,
+      params: { reason: 'replace_host_composition_changed' }
+    };
+    const store = new ReplaceHostStore(createMemoryReplaceHostClient({
+      stale: {
+        preview: { ...preview, rows: [], report: { ...preview.report, findings: [finding] } },
+        calculated: true
+      }
+    }));
+    store.open('stale');
+    await store.load();
+    const props = { i18n, store, localId: 'stale', serverReads: false };
+    const { body: mapping } = render(BindingsSection, { props });
+    expect(mapping).toContain(i18n.t('publication.fixed_graph.recalculate_required'));
+    expect(mapping).toContain(i18n.t('bindings.offline.recalculate'));
+    expect(mapping).not.toContain(i18n.t('bindings.offline.check_all'));
+    expect(mapping).not.toContain(i18n.t('bindings.mapping.no_rows'));
+    store.step = 'summary';
+    const { body: summary } = render(BindingsSection, { props });
+    expect(summary).not.toContain(i18n.t('bindings.summary.title'));
+    expect(findingText(i18n, finding, 'host-a').id).toBe('publication.fixed_graph.recalculate_required');
+  });
+
+  it.each(['top_hosts_columns_unverified', 'top_hosts_columns_unsupported'] as const)(
+    'explains %s without attributing it to a lack of permissions',
+    async (reason) => {
+      const original = preview.rows.find((row) => row.widget_type === 'tophosts')!;
+      const row: BindingRow = {
+        ...original, applicability: 'editable', match: 'denied', state: 'unresolved', reasons: [reason],
+        kept_reason: null, allowed_decisions: ['keep_on_source']
+      };
+      const store = new ReplaceHostStore(createMemoryReplaceHostClient({
+        'top-hosts': { preview: { ...preview, rows: [row] }, calculated: true }
+      }));
+      store.open('top-hosts');
+      await store.load();
+      store.selectedRow = keyId(row.key);
+      const { body } = render(BindingsSection, { props: { i18n, store, localId: 'top-hosts', serverReads: true } });
+      expect(body).toContain(resolveText(i18n, reasonText(reason)));
+      expect(body).toContain(i18n.t('bindings.decision.keep_on_source'));
+      expect(body).not.toContain(i18n.t('bindings.match_short.denied'));
+      expect(body).not.toContain(i18n.t('bindings.match.denied'));
+    }
+  );
 
   it('shows the summary with the list to confirm', async () => {
     const store = await loaded();

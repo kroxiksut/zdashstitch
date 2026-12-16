@@ -13,12 +13,12 @@ use zdashstitch_zabbix::{
 
 use super::*;
 use crate::resolver::tests::{Fixture, SOURCE, TARGET, dashboard, field, fixture, widget};
-use crate::resolver::{ReasonCode, ReplaceHostRequest, ResolveScope};
+use crate::resolver::{Applicability, MatchStatus, ReasonCode, ReplaceHostRequest, ResolveScope};
 use crate::workcopy::formats::{
     BaseReference, DraftKind, ItemMetadataState, LOCAL_ONLY, LocalMetadata, PageSelector,
     SNAPSHOT_FORMAT, SnapshotFile, SnapshotScope, WORKCOPY_FORMAT, WorkcopyFile, WorkcopySource,
 };
-use crate::workcopy::operations::{parse_log, to_log};
+use crate::workcopy::operations::{DecisionEntry, Operation, ReplaceHostEntry, parse_log, to_log};
 use crate::workcopy::store::LocalStore;
 use crate::workcopy::{WorkcopyError, WorkcopyService};
 use crate::{CompatibilityFinding, FindingCode, FindingSeverity};
@@ -197,6 +197,106 @@ fn code<T>(result: Result<T, WorkcopyError>) -> &'static str {
         Ok(_) => panic!("expected an error"),
         Err(error) => error.code(),
     }
+}
+
+#[test]
+fn reopened_top_hosts_workcopy_preserves_the_intent_but_rejects_changed_evidence() {
+    use super::state::{Freshness, ReplaceHostLog, changes, rows};
+
+    let base = "d".repeat(64);
+    let source = FieldValue::Host {
+        hostid: "30".to_owned(),
+    };
+    let target = FieldValue::Host {
+        hostid: "31".to_owned(),
+    };
+    let binding = Binding {
+        page_index: 0,
+        dashboard_pageid: Some("10".to_owned()),
+        widget_index: 0,
+        widgetid: Some("20".to_owned()),
+        field: "hostids.0".to_owned(),
+        widget_type: "tophosts".to_owned(),
+        source: source.clone(),
+        target: Some(target.clone()),
+        match_status: MatchStatus::Exact,
+        applicability: Applicability::Editable,
+        reasons: vec![ReasonCode::TopHostsColumnsVerified],
+        differences: Vec::new(),
+        kept_reason: None,
+        source_item: None,
+        target_item: None,
+        candidates: Vec::new(),
+        pattern_coverage: Vec::new(),
+    };
+    let mut calculation = Calculation {
+        base_fingerprint: base.clone(),
+        server_version: "8.0.0".to_owned(),
+        calculated_at_ms: 10,
+        source_host: HostRef {
+            hostid: "30".to_owned(),
+            name: "Synthetic source".to_owned(),
+        },
+        target_host: Some(HostRef {
+            hostid: "31".to_owned(),
+            name: "Synthetic target".to_owned(),
+        }),
+        bindings: vec![binding.clone()],
+        unverified: Vec::new(),
+        out_of_scope: 0,
+        scope_crossings: Vec::new(),
+        top_hosts_evidence: Some("a".repeat(64)),
+    };
+    let entry = Operation::ReplaceHost(ReplaceHostEntry {
+        seq: 1,
+        op: "replace_host".to_owned(),
+        op_version: 1,
+        recorded_at_ms: 10,
+        source_hostid: "30".to_owned(),
+        target_hostid: "31".to_owned(),
+        scope: ReplaceScope::Dashboard,
+        calculation: calculation.clone(),
+        composition_fingerprint: None,
+    });
+    let persisted = ok(to_log(std::slice::from_ref(&entry)));
+    let reopened = ok(parse_log(&persisted, &base));
+    let log = ReplaceHostLog::of(&reopened).unwrap_or_else(|| panic!("reopened operation"));
+
+    // The adapter's per-process key changes the fingerprint on the next read.
+    calculation.top_hosts_evidence = Some("b".repeat(64));
+    let fresh = Freshness {
+        server_version: Some("8.0.0"),
+        fresh: Some(&calculation),
+    };
+    let observed = rows(&log, &fresh);
+    assert_eq!(observed[0].check, RowCheck::Stale);
+    assert_eq!(
+        observed[0].check_reason,
+        Some(CheckReason::ResolutionChanged)
+    );
+    assert_eq!(observed[0].target.as_ref(), Some(&target));
+    assert_eq!(changes(&observed)[0].target, target);
+    assert_eq!(ok(to_log(&reopened)), persisted);
+
+    let keep = Operation::Decision(DecisionEntry {
+        seq: 2,
+        op: "replace_host_decision".to_owned(),
+        op_version: 1,
+        recorded_at_ms: 11,
+        replace_seq: 1,
+        key: binding.key(),
+        source,
+        decision: RowDecision::KeepOnSource,
+        chosen: None,
+    });
+    let persisted_keep = ok(to_log(&[entry, keep]));
+    let reopened_keep = ok(parse_log(&persisted_keep, &base));
+    let log =
+        ReplaceHostLog::of(&reopened_keep).unwrap_or_else(|| panic!("reopened keep decision"));
+    let observed_keep = rows(&log, &fresh);
+    assert_eq!(observed_keep[0].check, RowCheck::Checked);
+    assert_eq!(observed_keep[0].state, ChangeState::KeptOnSource);
+    assert!(changes(&observed_keep).is_empty());
 }
 
 fn key(page_index: usize, widget_index: usize, field: &str) -> FieldKey {

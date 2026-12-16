@@ -12,7 +12,7 @@ use zdashstitch_zabbix::{
     DashboardPublishOutcome, LinkedGraphCompositionPage, LinkedGraphPage,
     MAX_PORTABLE_APPEND_WIDGETS, MAX_PORTABLE_GRAPH_PAGES, PortableGraphChange,
     PortableUpdateDifference, PortableUpdateReadback, ReadOnlyGateway, ReadWriteGateway,
-    VerifiedPortableUpdate, is_valid_dashboard_name,
+    VerifiedPortableUpdate, VersionedDashboardSnapshot, is_valid_dashboard_name,
 };
 
 use crate::portable_deployment;
@@ -28,6 +28,7 @@ use crate::{
     workcopy::{WorkcopyError, WorkcopyService},
 };
 
+mod fixed_global_view;
 mod linked_period;
 mod mixed_repeated_title;
 mod repeated_growth;
@@ -35,6 +36,24 @@ mod shared_graph_growth;
 mod shared_mixed_growth;
 
 const MAX_AGE: Duration = Duration::from_secs(15 * 60);
+
+async fn read_update_target(
+    reader: &ReadOnlyGateway,
+    connection_id: &str,
+    dashboardid: &str,
+) -> Result<VersionedDashboardSnapshot, CreatePlanError> {
+    let target = reader
+        .dashboard_snapshot(connection_id, dashboardid)
+        .await
+        .map_err(|error| CreatePlanError::Read(error.failure()))?
+        .ok_or(CreatePlanError::Invalidated(
+            PlanInvalidReason::TargetChanged,
+        ))?;
+    target
+        .check_portable_update_scope()
+        .map_err(CreatePlanError::Adapter)?;
+    Ok(target)
+}
 
 fn target_geometry(page: &Value) -> Option<Vec<[u16; 4]>> {
     let number = |value: &Value| {
@@ -325,6 +344,7 @@ impl PortableUpdateRecord {
                 "update_created",
                 PortableUpdateReadback::Exact
                 | PortableUpdateReadback::UpdatedGraph
+                | PortableUpdateReadback::UpdatedFixedGlobalViewGraph
                 | PortableUpdateReadback::UpdatedOrdinaryLinkedGraph
                 | PortableUpdateReadback::UpdatedGraphAndItemReferences
                 | PortableUpdateReadback::UpdatedGraphAndItemGeometry
@@ -700,15 +720,13 @@ impl VerifiedPortableUpdatePlan {
                                 target,
                             )
                         }))
-                    && (self.metadata.readback != PortableUpdateReadback::UpdatedLinkedPeriod
-                        || self.metadata.deployment_id.as_deref().is_some_and(|id| {
-                            linked_period::still_current_deployment(
-                                service,
-                                &self.request,
-                                id,
-                                target,
-                            )
-                        }))
+                    && (!matches!(
+                        self.metadata.readback,
+                        PortableUpdateReadback::UpdatedLinkedPeriod
+                            | PortableUpdateReadback::UpdatedFixedGlobalViewGraph
+                    ) || self.metadata.deployment_id.as_deref().is_some_and(|id| {
+                        linked_period::still_current_deployment(service, &self.request, id, target)
+                    }))
                     && handle.admit_send()
             })
             .await;
@@ -948,6 +966,15 @@ pub async fn plan_portable_update(
                 return Err(stale());
             }
             let linked_pages = &state.dashboard.pages;
+            if client.portable_fixed_update_contract_ready()
+                && matches!(&request.intent, PortableUpdateIntent::UpdateCreated { .. })
+                && crate::portable_lld_review::has_fixed_global_view_graph(&bundle)
+            {
+                return fixed_global_view::plan(
+                    service, journal, session, client, request, &bundle, &entry,
+                )
+                .await;
+            }
             if matches!(&request.intent, PortableUpdateIntent::UpdateCreated { .. })
                 && let Some(growth) = shared_graph_growth::candidate(&bundle, &entry)
             {
@@ -1147,11 +1174,7 @@ pub async fn plan_portable_update(
             &dashboardid,
         ))
         .map_err(CreatePlanError::Journal)?;
-    let target = reader
-        .dashboard_snapshot(&request.connection_id, &dashboardid)
-        .await
-        .map_err(|error| CreatePlanError::Read(error.failure()))?
-        .ok_or_else(stale)?;
+    let target = read_update_target(reader, &request.connection_id, &dashboardid).await?;
     if let Some(layouts) = auto_layouts {
         let PortableGraphChange::AppendWidgets { pageid, placements } = &mut change else {
             return Err(stale());

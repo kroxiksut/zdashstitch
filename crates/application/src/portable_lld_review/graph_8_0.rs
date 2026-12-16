@@ -185,6 +185,17 @@ impl WorkcopyService {
             ProjectRoot::Dashboard(dashboard) => (&dashboard.name, dashboard.pages.as_slice()),
             ProjectRoot::Page(page) => (&page.name, std::slice::from_ref(page)),
         };
+        if pages.iter().flat_map(|page| &page.widgets).any(|widget| {
+            matches!(
+                widget,
+                Widget::Zabbix {
+                    header: Some(_),
+                    ..
+                }
+            )
+        }) {
+            return Err(unsupported());
+        }
         let shared_mixed = (mode == Materialization::SharedMixed)
             .then(|| shared_mixed_shape(&bundle).ok_or_else(unsupported))
             .transpose()?;
@@ -1892,7 +1903,7 @@ pub(crate) mod repeated_item_tests {
     fn repeated_draft(slots: &[&str], width: u16, height: u16) -> Value {
         json!({
             "project":{
-                "format":"zdashstitch.project/v3","project_id":"demo","kind":"dashboard",
+                "format":"zdashstitch.project/v5","project_id":"demo","kind":"dashboard",
                 "declared_compatibility":{"minimum":"8.0.0"},"provenance":{"kind":"local"},
                 "roles":{"hosts":{"cardinality":"many","slots":slots}},
                 "catalogs":[{"id":"metrics","file":"metrics/metrics.yaml"}],
@@ -2010,6 +2021,8 @@ pub(crate) mod repeated_item_tests {
         let mut unknown_input = input.clone();
         unknown_input["project"]["root"]["pages"][1]["widgets"][0]["registry_state"] =
             json!("unknown");
+        let mut hidden_input = input.clone();
+        hidden_input["project"]["root"]["pages"][1]["widgets"][0]["header"] = json!("hidden");
         let bundle: TypedPortableBundle = serde_json::from_value(input)?;
         let draft = store.save_imported(bundle)?;
         let sources = service.portable_source_entries(&draft.local_id, draft.revision)?;
@@ -2035,6 +2048,16 @@ pub(crate) mod repeated_item_tests {
             service
                 .materialize_portable_ordinary_linked_8_0(&proof)
                 .is_err()
+        );
+        let hidden = store.save_imported(serde_json::from_value(hidden_input)?)?;
+        let sources = service.portable_source_entries(&hidden.local_id, hidden.revision)?;
+        let proof = mixed_proof(&hidden, &sources)?;
+        assert_eq!(
+            service
+                .materialize_portable_ordinary_linked_8_0(&proof)
+                .err()
+                .map(|error| error.code()),
+            Some("portable_materialization_unsupported")
         );
         Ok(())
     }

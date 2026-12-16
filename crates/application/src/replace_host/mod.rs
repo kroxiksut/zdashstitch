@@ -56,7 +56,10 @@ pub use report::{
     capability_state_str,
 };
 pub use service::{OperationRecord, ReplaceHostOperation, ReplaceHostPreview};
-pub(crate) use service::{materialize_existing_widgets, materialize_local_operations};
+pub(crate) use service::{
+    materialize_existing_widgets, materialize_local_operations, materialize_replacement,
+    replacement_input,
+};
 pub use state::{
     ChangeState, CheckReason, DecisionState, FieldChange, KeptEntry, KeptList, RowCheck, RowView,
 };

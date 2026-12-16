@@ -1493,7 +1493,7 @@ mod tests {
             .nth(2)
             .expect("workspace");
         let mut source =
-            load_typed_project_file(&root.join("examples/clock-page-v2.yaml")).expect("fixture");
+            load_typed_project_file(&root.join("examples/clock-page-v5.yaml")).expect("fixture");
         let original = source.clone();
         let remove = || RedactionChange {
             target: RedactionTarget::RemoveWidget {
@@ -1569,7 +1569,7 @@ mod tests {
             .nth(2)
             .expect("workspace");
         let mut source =
-            load_typed_project_file(&root.join("examples/page-v2.yaml")).expect("fixture");
+            load_typed_project_file(&root.join("examples/page-v5.yaml")).expect("fixture");
         source
             .project
             .roles
@@ -1617,7 +1617,7 @@ mod tests {
             .ancestors()
             .nth(2)
             .expect("workspace");
-        let source = load_typed_project_file(&root.join("examples/page-v2.yaml")).expect("fixture");
+        let source = load_typed_project_file(&root.join("examples/page-v5.yaml")).expect("fixture");
         let before = source.catalogs.values().next().expect("catalog").metrics[0]
             .selector
             .clone();
@@ -1656,7 +1656,7 @@ mod tests {
             .nth(2)
             .expect("workspace");
         let mut source =
-            load_typed_project_file(&root.join("examples/page-v2.yaml")).expect("fixture");
+            load_typed_project_file(&root.join("examples/page-v5.yaml")).expect("fixture");
         let catalog = source.catalogs.values_mut().next().expect("catalog");
         catalog.source.template_uuid = Some("0123456789abcdef0123456789abcdef".into());
         catalog.metrics[0].uuid = Some("abcdef0123456789abcdef0123456789".into());
@@ -1698,7 +1698,7 @@ mod tests {
             .ancestors()
             .nth(2)
             .expect("workspace");
-        let source = load_typed_project_file(&root.join("examples/page-v2.yaml")).expect("fixture");
+        let source = load_typed_project_file(&root.join("examples/page-v5.yaml")).expect("fixture");
         let original = source.clone();
         let result = preview(
             &source,
@@ -1734,7 +1734,7 @@ mod tests {
             .ancestors()
             .nth(2)
             .expect("workspace");
-        let source = load_typed_project_file(&root.join("examples/page-v2.yaml")).expect("fixture");
+        let source = load_typed_project_file(&root.join("examples/page-v5.yaml")).expect("fixture");
         let index = source
             .catalogs
             .values()
@@ -1778,7 +1778,7 @@ mod tests {
             .nth(2)
             .expect("workspace");
         let mut source =
-            load_typed_project_file(&root.join("examples/page-v2.yaml")).expect("fixture");
+            load_typed_project_file(&root.join("examples/page-v5.yaml")).expect("fixture");
         source
             .project
             .roles
@@ -1840,7 +1840,7 @@ mod tests {
             .nth(2)
             .expect("workspace");
         let source = load_typed_project_file(
-            &root.join("fixtures/formats/v2/positive/dynamic-pattern.yaml"),
+            &root.join("fixtures/formats/v5/positive/dynamic-pattern.yaml"),
         )
         .expect("fixture");
         let original = source.clone();
@@ -1894,7 +1894,7 @@ mod tests {
             .nth(2)
             .expect("workspace");
         let mut source =
-            load_typed_project_file(&root.join("examples/page-v2.yaml")).expect("fixture");
+            load_typed_project_file(&root.join("examples/page-v5.yaml")).expect("fixture");
         let rename = || RedactionChange {
             target: RedactionTarget::RoleAlias { role_index: 0 },
             replacement: "alias".into(),
@@ -1913,6 +1913,7 @@ mod tests {
             panic!("page")
         };
         page.widgets.push(Widget::Zabbix {
+            header: None,
             id: "opaque".into(),
             widget_type: "clock".into(),
             name: "Clock".into(),
@@ -1942,7 +1943,7 @@ mod tests {
             .nth(2)
             .expect("workspace");
         let source =
-            load_typed_project_file(&root.join("examples/clock-page-v2.yaml")).expect("fixture");
+            load_typed_project_file(&root.join("examples/clock-page-v5.yaml")).expect("fixture");
         let original = source.clone();
         let changes = [RedactionChange {
             target: RedactionTarget::PageName { page_index: 0 },
@@ -1974,7 +1975,7 @@ mod tests {
             .nth(2)
             .expect("workspace");
         let source =
-            load_typed_project_file(&root.join("fixtures/formats/v2/positive/unknown-widget.yaml"))
+            load_typed_project_file(&root.join("fixtures/formats/v5/positive/unknown-widget.yaml"))
                 .expect("fixture");
         let removed = preview(
             &source,
@@ -2049,10 +2050,10 @@ mod tests {
             .nth(2)
             .expect("workspace");
         let mut source =
-            load_typed_project_file(&root.join("fixtures/formats/v2/positive/unknown-widget.yaml"))
+            load_typed_project_file(&root.join("fixtures/formats/v5/positive/unknown-widget.yaml"))
                 .expect("fixture");
         let clock =
-            load_typed_project_file(&root.join("examples/clock-page-v2.yaml")).expect("clock");
+            load_typed_project_file(&root.join("examples/clock-page-v5.yaml")).expect("clock");
         let ProjectRoot::Page(clock_page) = clock.project.root else {
             panic!("clock")
         };
@@ -2102,9 +2103,9 @@ mod tests {
             .nth(2)
             .expect("workspace");
         let mut source =
-            load_typed_project_file(&root.join("examples/dashboard-v2.yaml")).expect("dashboard");
+            load_typed_project_file(&root.join("examples/dashboard-v5.yaml")).expect("dashboard");
         let opaque =
-            load_typed_project_file(&root.join("fixtures/formats/v2/positive/unknown-widget.yaml"))
+            load_typed_project_file(&root.join("fixtures/formats/v5/positive/unknown-widget.yaml"))
                 .expect("opaque");
         let ProjectRoot::Page(unknown_page) = opaque.project.root else {
             panic!("page")
@@ -2146,6 +2147,7 @@ mod tests {
             panic!("dashboard")
         };
         dashboard.pages[0].widgets.push(Widget::Zabbix {
+            header: None,
             id: "consumer".into(),
             widget_type: "item".into(),
             name: "consumer".into(),
@@ -2177,7 +2179,7 @@ mod tests {
             .ancestors()
             .nth(2)
             .expect("workspace");
-        let source = load_typed_project_file(&root.join("examples/page-v2.yaml")).expect("fixture");
+        let source = load_typed_project_file(&root.join("examples/page-v5.yaml")).expect("fixture");
         let before = source.clone();
         let changes = [
             RedactionChange {
@@ -2214,7 +2216,7 @@ mod tests {
             result.bundle
         );
         let mut opaque =
-            load_typed_project_file(&root.join("fixtures/formats/v2/positive/unknown-widget.yaml"))
+            load_typed_project_file(&root.join("fixtures/formats/v5/positive/unknown-widget.yaml"))
                 .expect("opaque");
         assert!(matches!(
             preview(&opaque, &changes[..1]),
@@ -2249,7 +2251,7 @@ mod tests {
             .ancestors()
             .nth(2)
             .expect("workspace");
-        let source = load_typed_project_file(&root.join("examples/page-v2.yaml")).expect("fixture");
+        let source = load_typed_project_file(&root.join("examples/page-v5.yaml")).expect("fixture");
         let ProjectRoot::Page(original_page) = &source.project.root else {
             panic!("page")
         };
@@ -2306,7 +2308,7 @@ mod tests {
             .nth(2)
             .expect("workspace");
         let mut source =
-            load_typed_project_file(&root.join("examples/page-v2.yaml")).expect("fixture");
+            load_typed_project_file(&root.join("examples/page-v5.yaml")).expect("fixture");
         let ProjectRoot::Page(page) = &source.project.root else {
             panic!("page")
         };
@@ -2347,6 +2349,7 @@ mod tests {
             layout: Layout::Auto { w: 12, h: 4 },
         });
         page.widgets.push(Widget::Zabbix {
+            header: None,
             id: "zabbix-item".into(),
             widget_type: "item".into(),
             name: "Item".into(),
@@ -2419,13 +2422,10 @@ mod tests {
             .ancestors()
             .nth(2)
             .expect("workspace");
-        let source =
-            zdashstitch_core::formats::read_package(&root.join("examples/db-pilot-package.zip"))
-                .expect("legacy")
-                .migrate(&zdashstitch_core::formats::LegacyRootSelection::Dashboard {
-                    dashboard_id: "db-pilot".into(),
-                })
-                .expect("migrate");
+        let source = zdashstitch_core::formats::read_typed_package(
+            &root.join("examples/db-pilot-package.zip"),
+        )
+        .expect("portable dashboard");
         let original = source.clone();
         let request = [
             RedactionChange {
@@ -2480,7 +2480,7 @@ mod tests {
             .nth(2)
             .expect("workspace");
         let mut source =
-            load_typed_project_file(&root.join("examples/clock-page-v2.yaml")).expect("fixture");
+            load_typed_project_file(&root.join("examples/clock-page-v5.yaml")).expect("fixture");
         let ProjectRoot::Page(page) = &mut source.project.root else {
             panic!("page")
         };
@@ -2493,6 +2493,7 @@ mod tests {
             },
         };
         page.widgets[0] = Widget::Zabbix {
+            header: None,
             id: "graph".into(),
             widget_type: "svggraph".into(),
             name: "Graph".into(),
@@ -2610,7 +2611,7 @@ mod tests {
             .nth(2)
             .expect("workspace");
         let mut source =
-            load_typed_project_file(&root.join("examples/clock-page-v2.yaml")).expect("fixture");
+            load_typed_project_file(&root.join("examples/clock-page-v5.yaml")).expect("fixture");
         let ProjectRoot::Page(page) = &mut source.project.root else {
             panic!("page")
         };

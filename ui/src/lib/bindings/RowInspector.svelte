@@ -10,6 +10,7 @@
     MATCH_LONG,
     checkReasonText,
     differencesText,
+    hasTopHostsColumnIssue,
     reasonText,
     sourceKindText,
     valueTypeText
@@ -82,12 +83,15 @@
       <span class="muted technical">{i18n.t('bindings.inspector.field', { field: row.key.field })}</span>
       <span class="muted">{resolveText(i18n, sourceKindText(row.source.kind))}</span>
     </p>
-    <p class="technical">{sourceText(preview, row)} → {row.state === 'changed' ? targetText(preview, row) : '—'}</p>
+    <p class="technical">
+      {sourceText(preview, row)}
+      {#if row.state === 'changed'}→ {targetText(preview, row)}{/if}
+    </p>
 
     <p class="marker">
       <Icon name={CHANGE_ICON[row.state]} size={18} />{resolveText(i18n, CHANGE_LABEL[row.state])}
     </p>
-    {#if row.match}
+    {#if row.match && !hasTopHostsColumnIssue(row)}
       <p class="marker"><Icon name={MATCH_ICON[row.match]} size={18} />{resolveText(i18n, MATCH_LONG[row.match])}</p>
     {/if}
     {#if row.applicability}<p class="muted">{resolveText(i18n, FITNESS_LABEL[row.applicability])}</p>{/if}

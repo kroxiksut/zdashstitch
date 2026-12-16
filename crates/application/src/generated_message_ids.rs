@@ -202,6 +202,7 @@ impl MessageId {
     pub const BINDINGS_NEW_HOST_VISIBLE_ONLY: Self = Self("bindings.new_host.visible_only");
     pub const BINDINGS_OFFLINE_BODY: Self = Self("bindings.offline.body");
     pub const BINDINGS_OFFLINE_CHECK_ALL: Self = Self("bindings.offline.check_all");
+    pub const BINDINGS_OFFLINE_RECALCULATE: Self = Self("bindings.offline.recalculate");
     pub const BINDINGS_OFFLINE_TITLE: Self = Self("bindings.offline.title");
     pub const BINDINGS_OUTCOME_CHANGES: Self = Self("bindings.outcome.changes");
     pub const BINDINGS_OUTCOME_KEPT: Self = Self("bindings.outcome.kept");
@@ -227,6 +228,9 @@ impl MessageId {
     pub const BINDINGS_REASON_PROTOTYPE_OWNER_UNKNOWN: Self = Self("bindings.reason.prototype_owner_unknown");
     pub const BINDINGS_REASON_SEVERAL_TARGET_CANDIDATES: Self = Self("bindings.reason.several_target_candidates");
     pub const BINDINGS_REASON_TARGET_NAME_IS_MASK: Self = Self("bindings.reason.target_name_is_mask");
+    pub const BINDINGS_REASON_TOP_HOSTS_COLUMNS_UNSUPPORTED: Self = Self("bindings.reason.top_hosts_columns_unsupported");
+    pub const BINDINGS_REASON_TOP_HOSTS_COLUMNS_UNVERIFIED: Self = Self("bindings.reason.top_hosts_columns_unverified");
+    pub const BINDINGS_REASON_TOP_HOSTS_COLUMNS_VERIFIED: Self = Self("bindings.reason.top_hosts_columns_verified");
     pub const BINDINGS_REASON_UNITS_DIFFER: Self = Self("bindings.reason.units_differ");
     pub const BINDINGS_REASON_UNKNOWN: Self = Self("bindings.reason.unknown");
     pub const BINDINGS_REASON_UNKNOWN_FIELD: Self = Self("bindings.reason.unknown_field");
@@ -910,6 +914,7 @@ impl MessageId {
     pub const DRAFTS_LIST_OPEN_HINT: Self = Self("drafts.list.open_hint");
     pub const DRAFTS_LOAD_FAILED: Self = Self("drafts.load_failed");
     pub const DRAFTS_NAME_SOURCE_CONNECTION: Self = Self("drafts.name.source_connection");
+    pub const DRAFTS_PORTABLE_BINDINGS_FIXED_GRAPH: Self = Self("drafts.portable.bindings.fixed_graph");
     pub const DRAFTS_PORTABLE_BINDINGS_GRAPHS_UNRESOLVED: Self = Self("drafts.portable.bindings.graphs_unresolved");
     pub const DRAFTS_PORTABLE_BINDINGS_HELP: Self = Self("drafts.portable.bindings.help");
     pub const DRAFTS_PORTABLE_BINDINGS_LLD_INSTANCE: Self = Self("drafts.portable.bindings.lld_instance");
@@ -925,6 +930,7 @@ impl MessageId {
     pub const DRAFTS_PORTABLE_BLOCKER_DASHBOARD_PERIOD_UNSUPPORTED: Self = Self("drafts.portable.blocker.dashboard_period_unsupported");
     pub const DRAFTS_PORTABLE_BLOCKER_DASHBOARD_ROTATION_UNSUPPORTED: Self = Self("drafts.portable.blocker.dashboard_rotation_unsupported");
     pub const DRAFTS_PORTABLE_BLOCKER_FIELD_UNSUPPORTED: Self = Self("drafts.portable.blocker.field_unsupported");
+    pub const DRAFTS_PORTABLE_BLOCKER_FIXED_GRAPH: Self = Self("drafts.portable.blocker.fixed_graph");
     pub const DRAFTS_PORTABLE_BLOCKER_GRAPH_BINDING_REQUIRED: Self = Self("drafts.portable.blocker.graph_binding_required");
     pub const DRAFTS_PORTABLE_BLOCKER_HOST_BINDING_REQUIRED: Self = Self("drafts.portable.blocker.host_binding_required");
     pub const DRAFTS_PORTABLE_BLOCKER_ITEM_BINDING_REQUIRED: Self = Self("drafts.portable.blocker.item_binding_required");
@@ -1601,6 +1607,7 @@ impl MessageId {
     pub const PUBLICATION_BLOCKER_COMPOSITION: Self = Self("publication.blocker.composition");
     pub const PUBLICATION_BLOCKER_CONNECTION: Self = Self("publication.blocker.connection");
     pub const PUBLICATION_BLOCKER_COPY_CONNECTION: Self = Self("publication.blocker.copy_connection");
+    pub const PUBLICATION_BLOCKER_COPY_GRAPH_INVENTORY: Self = Self("publication.blocker.copy_graph_inventory");
     pub const PUBLICATION_BLOCKER_DETAILS: Self = Self("publication.blocker.details");
     pub const PUBLICATION_BLOCKER_GRAPH_TITLE_NEXT: Self = Self("publication.blocker.graph_title_next");
     pub const PUBLICATION_BLOCKER_NEWER_DRAFT: Self = Self("publication.blocker.newer_draft");
@@ -1783,6 +1790,21 @@ impl MessageId {
     pub const PUBLICATION_FINDING_UNKNOWN: Self = Self("publication.finding.unknown");
     pub const PUBLICATION_FINDING_WRITE_CONTRACT_UNVERIFIED: Self = Self("publication.finding.write_contract_unverified");
     pub const PUBLICATION_FINDING_WRITE_MODE_REQUIRED: Self = Self("publication.finding.write_mode_required");
+    pub const PUBLICATION_FIXED_GRAPH_CHANGED: Self = Self("publication.fixed_graph.changed");
+    pub const PUBLICATION_FIXED_GRAPH_DYNAMIC: Self = Self("publication.fixed_graph.dynamic");
+    pub const PUBLICATION_FIXED_GRAPH_HELP: Self = Self("publication.fixed_graph.help");
+    pub const PUBLICATION_FIXED_GRAPH_PATTERNS: Self = Self("publication.fixed_graph.patterns");
+    pub const PUBLICATION_FIXED_GRAPH_PRIVATE_REQUIRED: Self = Self("publication.fixed_graph.private_required");
+    pub const PUBLICATION_FIXED_GRAPH_RECALCULATE: Self = Self("publication.fixed_graph.recalculate");
+    pub const PUBLICATION_FIXED_GRAPH_RECALCULATE_REQUIRED: Self = Self("publication.fixed_graph.recalculate_required");
+    pub const PUBLICATION_FIXED_GRAPH_RELOAD: Self = Self("publication.fixed_graph.reload");
+    pub const PUBLICATION_FIXED_GRAPH_REPLACEMENT_SCOPE: Self = Self("publication.fixed_graph.replacement_scope");
+    pub const PUBLICATION_FIXED_GRAPH_SAVE: Self = Self("publication.fixed_graph.save");
+    pub const PUBLICATION_FIXED_GRAPH_SAVED: Self = Self("publication.fixed_graph.saved");
+    pub const PUBLICATION_FIXED_GRAPH_SELECTED: Self = Self("publication.fixed_graph.selected");
+    pub const PUBLICATION_FIXED_GRAPH_TITLE: Self = Self("publication.fixed_graph.title");
+    pub const PUBLICATION_FIXED_GRAPH_UNAVAILABLE: Self = Self("publication.fixed_graph.unavailable");
+    pub const PUBLICATION_FIXED_GRAPH_VISIBLE: Self = Self("publication.fixed_graph.visible");
     pub const PUBLICATION_HISTORY_DAMAGED: Self = Self("publication.history.damaged");
     pub const PUBLICATION_HISTORY_EMPTY: Self = Self("publication.history.empty");
     pub const PUBLICATION_HISTORY_LOAD_FAILED: Self = Self("publication.history.load_failed");
@@ -2703,6 +2725,7 @@ impl MessageId {
         Self::BINDINGS_NEW_HOST_VISIBLE_ONLY,
         Self::BINDINGS_OFFLINE_BODY,
         Self::BINDINGS_OFFLINE_CHECK_ALL,
+        Self::BINDINGS_OFFLINE_RECALCULATE,
         Self::BINDINGS_OFFLINE_TITLE,
         Self::BINDINGS_OUTCOME_CHANGES,
         Self::BINDINGS_OUTCOME_KEPT,
@@ -2728,6 +2751,9 @@ impl MessageId {
         Self::BINDINGS_REASON_PROTOTYPE_OWNER_UNKNOWN,
         Self::BINDINGS_REASON_SEVERAL_TARGET_CANDIDATES,
         Self::BINDINGS_REASON_TARGET_NAME_IS_MASK,
+        Self::BINDINGS_REASON_TOP_HOSTS_COLUMNS_UNSUPPORTED,
+        Self::BINDINGS_REASON_TOP_HOSTS_COLUMNS_UNVERIFIED,
+        Self::BINDINGS_REASON_TOP_HOSTS_COLUMNS_VERIFIED,
         Self::BINDINGS_REASON_UNITS_DIFFER,
         Self::BINDINGS_REASON_UNKNOWN,
         Self::BINDINGS_REASON_UNKNOWN_FIELD,
@@ -3411,6 +3437,7 @@ impl MessageId {
         Self::DRAFTS_LIST_OPEN_HINT,
         Self::DRAFTS_LOAD_FAILED,
         Self::DRAFTS_NAME_SOURCE_CONNECTION,
+        Self::DRAFTS_PORTABLE_BINDINGS_FIXED_GRAPH,
         Self::DRAFTS_PORTABLE_BINDINGS_GRAPHS_UNRESOLVED,
         Self::DRAFTS_PORTABLE_BINDINGS_HELP,
         Self::DRAFTS_PORTABLE_BINDINGS_LLD_INSTANCE,
@@ -3426,6 +3453,7 @@ impl MessageId {
         Self::DRAFTS_PORTABLE_BLOCKER_DASHBOARD_PERIOD_UNSUPPORTED,
         Self::DRAFTS_PORTABLE_BLOCKER_DASHBOARD_ROTATION_UNSUPPORTED,
         Self::DRAFTS_PORTABLE_BLOCKER_FIELD_UNSUPPORTED,
+        Self::DRAFTS_PORTABLE_BLOCKER_FIXED_GRAPH,
         Self::DRAFTS_PORTABLE_BLOCKER_GRAPH_BINDING_REQUIRED,
         Self::DRAFTS_PORTABLE_BLOCKER_HOST_BINDING_REQUIRED,
         Self::DRAFTS_PORTABLE_BLOCKER_ITEM_BINDING_REQUIRED,
@@ -4102,6 +4130,7 @@ impl MessageId {
         Self::PUBLICATION_BLOCKER_COMPOSITION,
         Self::PUBLICATION_BLOCKER_CONNECTION,
         Self::PUBLICATION_BLOCKER_COPY_CONNECTION,
+        Self::PUBLICATION_BLOCKER_COPY_GRAPH_INVENTORY,
         Self::PUBLICATION_BLOCKER_DETAILS,
         Self::PUBLICATION_BLOCKER_GRAPH_TITLE_NEXT,
         Self::PUBLICATION_BLOCKER_NEWER_DRAFT,
@@ -4284,6 +4313,21 @@ impl MessageId {
         Self::PUBLICATION_FINDING_UNKNOWN,
         Self::PUBLICATION_FINDING_WRITE_CONTRACT_UNVERIFIED,
         Self::PUBLICATION_FINDING_WRITE_MODE_REQUIRED,
+        Self::PUBLICATION_FIXED_GRAPH_CHANGED,
+        Self::PUBLICATION_FIXED_GRAPH_DYNAMIC,
+        Self::PUBLICATION_FIXED_GRAPH_HELP,
+        Self::PUBLICATION_FIXED_GRAPH_PATTERNS,
+        Self::PUBLICATION_FIXED_GRAPH_PRIVATE_REQUIRED,
+        Self::PUBLICATION_FIXED_GRAPH_RECALCULATE,
+        Self::PUBLICATION_FIXED_GRAPH_RECALCULATE_REQUIRED,
+        Self::PUBLICATION_FIXED_GRAPH_RELOAD,
+        Self::PUBLICATION_FIXED_GRAPH_REPLACEMENT_SCOPE,
+        Self::PUBLICATION_FIXED_GRAPH_SAVE,
+        Self::PUBLICATION_FIXED_GRAPH_SAVED,
+        Self::PUBLICATION_FIXED_GRAPH_SELECTED,
+        Self::PUBLICATION_FIXED_GRAPH_TITLE,
+        Self::PUBLICATION_FIXED_GRAPH_UNAVAILABLE,
+        Self::PUBLICATION_FIXED_GRAPH_VISIBLE,
         Self::PUBLICATION_HISTORY_DAMAGED,
         Self::PUBLICATION_HISTORY_EMPTY,
         Self::PUBLICATION_HISTORY_LOAD_FAILED,

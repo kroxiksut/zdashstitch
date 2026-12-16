@@ -18,10 +18,7 @@ use crate::{
     offline_preview::{
         ConvertedDraft, PreviewEvidence, PreviewMap, WithPreviews, decode_preview_map,
     },
-    workcopy::{
-        WorkcopyError, WorkcopyService,
-        store::{LocalStore, read_bounded, write_atomic},
-    },
+    workcopy::{WorkcopyError, WorkcopyService, store::LocalStore},
 };
 
 const PATH: &[&str] = &["library", "pages"];
@@ -113,10 +110,18 @@ impl PageLibrary {
         let Some(dir) = LocalStore::at(self.root.clone()).path(PATH, false)? else {
             return Ok(PageFile::default());
         };
-        let Some(raw) = read_bounded(&dir, FILE, MAX_BYTES)? else {
-            return Ok(PageFile::default());
-        };
-        let mut file: PageFile = serde_json::from_slice(&raw).map_err(|_| corrupt())?;
+        Ok(crate::project_storage_upgrade::read_project_store(
+            &dir,
+            FILE,
+            MAX_BYTES,
+            "pages",
+            Self::parse_store,
+        )?
+        .unwrap_or_default())
+    }
+
+    fn parse_store(raw: &[u8]) -> Result<PageFile, WorkcopyError> {
+        let mut file: PageFile = serde_json::from_slice(raw).map_err(|_| corrupt())?;
         if file.pages.len() > MAX_PAGES {
             return Err(corrupt());
         }
@@ -286,7 +291,7 @@ impl PageLibrary {
         let dir = LocalStore::at(self.root.clone())
             .path(PATH, true)?
             .ok_or_else(|| WorkcopyError::new("storage_unavailable"))?;
-        write_atomic(&dir, FILE, &raw)
+        crate::project_storage_upgrade::write_project_store(&dir, FILE, &raw)
     }
 
     pub fn save_draft(&self, source_id: &str) -> Result<LibraryPageSummary, WorkcopyError> {

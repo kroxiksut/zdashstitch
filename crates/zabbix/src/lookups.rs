@@ -401,25 +401,43 @@ impl ReadOnlyGateway {
         &self,
         prototype_id: &str,
     ) -> Result<Option<(String, String)>> {
-        self.portable_template_item_identity(prototype_id, ReadMethod::ItemPrototypeGet)
+        self.portable_template_item_identity(prototype_id, ReadMethod::ItemPrototypeGet, None)
             .await
     }
 
     /// Follow an inherited ordinary item to the UUIDs of its template and item.
     pub async fn portable_item_identity(&self, item_id: &str) -> Result<Option<(String, String)>> {
-        self.portable_template_item_identity(item_id, ReadMethod::ItemGet)
+        self.portable_template_item_identity(item_id, ReadMethod::ItemGet, None)
             .await
+    }
+
+    /// Require the ancestry read to begin at the same host and parent item
+    /// as the ordinary item observation used for conversion.
+    pub async fn portable_item_identity_for(
+        &self,
+        item: &ItemDetails,
+    ) -> Result<Option<(String, String)>> {
+        let Some(parent) = item.templateid.as_deref() else {
+            return Ok(None);
+        };
+        self.portable_template_item_identity(
+            &item.itemid,
+            ReadMethod::ItemGet,
+            Some((&item.hostid, parent)),
+        )
+        .await
     }
 
     async fn portable_template_item_identity(
         &self,
         item_id: &str,
         method: ReadMethod,
+        first_hop: Option<(&str, &str)>,
     ) -> Result<Option<(String, String)>> {
         check_ids(&[item_id.to_owned()], "itemid")?;
         let mut current = item_id.to_owned();
         let mut seen = std::collections::HashSet::new();
-        for _ in 0..16 {
+        for depth in 0..16 {
             if !seen.insert(current.clone()) {
                 return Ok(None);
             }
@@ -439,6 +457,12 @@ impl ReadOnlyGateway {
                 return Ok(None);
             }
             let parent = string_field(row, "templateid", "item prototype")?;
+            if depth == 0
+                && let Some((expected_host, expected_parent)) = first_hop
+                && (id_field(row, "hostid", "item")? != expected_host || parent != expected_parent)
+            {
+                return Ok(None);
+            }
             if parent != "0" {
                 if !is_zabbix_id(parent) {
                     return Ok(None);
@@ -727,6 +751,16 @@ impl ReadOnlyGateway {
             .await
     }
 
+    /// Full enumeration of matches visible to the authenticated account,
+    /// bounded by the response budget. This does not prove access to all hosts.
+    pub(crate) async fn fixed_svggraph_visible_hosts(
+        &self,
+        pattern: &str,
+    ) -> Result<HostObjects<HostDetails>> {
+        self.svggraph_host_matches_with_count(pattern, None, true)
+            .await
+    }
+
     /// Exact Clone inventory. Keep the complete role and list/count proof
     /// beyond the host selector page; transport still enforces a byte budget.
     pub async fn clone_svggraph_host_matches(
@@ -966,7 +1000,7 @@ impl ReadOnlyGateway {
         Ok(HostObjects { objects, truncated })
     }
 
-    async fn bounded_inventory_rows(
+    pub(crate) async fn bounded_inventory_rows(
         &self,
         method: ReadMethod,
         mut params: Value,
@@ -978,7 +1012,14 @@ impl ReadOnlyGateway {
             let query = params.as_object_mut().ok_or_else(|| {
                 ZabbixError::SnapshotShape("Invalid inventory count parameters".to_owned())
             })?;
-            for field in ["output", "limit", "sortfield", "selectDiscoveryData"] {
+            for field in [
+                "output",
+                "limit",
+                "sortfield",
+                "sortorder",
+                "selectDiscoveryData",
+                "selectPreprocessing",
+            ] {
                 query.remove(field);
             }
             query.insert("countOutput".to_owned(), json!(true));

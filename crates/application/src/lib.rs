@@ -44,6 +44,7 @@ pub mod portable_pattern_review;
 pub mod portable_redaction;
 mod portable_save;
 pub mod portable_scan;
+mod project_storage_upgrade;
 mod snapshot_guard;
 pub mod snapshot_library;
 pub use portable_save::PortableConversionOutcome;

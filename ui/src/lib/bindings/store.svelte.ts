@@ -257,6 +257,21 @@ export class ReplaceHostStore {
     return ok;
   }
 
+  async recalculate(): Promise<boolean> {
+    const operation = this.preview?.operation;
+    const target = operation?.target_host;
+    if (!operation || !target) return false;
+    return this.#command(
+      'calculate',
+      (localId) => this.client.calculate(localId, {
+        source_hostid: operation.source_host.hostid,
+        target_hostid: target.hostid,
+        scope: operation.scope
+      }),
+      { id: 'bindings.calculated.done' }
+    );
+  }
+
   decide(key: FieldKey, decision: RowDecision): Promise<boolean> {
     return this.#command('decide', (localId) => this.client.decide(localId, key, decision), { id: 'bindings.decision.done' });
   }

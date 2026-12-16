@@ -34,9 +34,9 @@ use zdashstitch_application::{
     AppSettings, PublishJournal, SettingsStore,
     connections::ConnectionService,
     workcopy::{
-        AccessFilter, DraftDetail, DraftList, DraftSummary, ExistingCopy, ImportOutcome,
-        ImportPreview, ImportRequest, ImportScope, ServerDashboardList, ServerDashboardQuery,
-        StaticWidgetAppearance, WorkcopyError, WorkcopyService,
+        AccessFilter, DraftDetail, DraftList, DraftSummary, ExistingCopy, FixedGraphEdit,
+        ImportOutcome, ImportPreview, ImportRequest, ImportScope, ServerDashboardList,
+        ServerDashboardQuery, StaticWidgetAppearance, WorkcopyError, WorkcopyService,
     },
 };
 
@@ -136,6 +136,10 @@ pub(crate) fn routes(
             "/server/{connection}/drafts/{local_id}/refresh-graph-names",
             post(refresh_graph_names),
         )
+        .route(
+            "/server/{connection}/drafts/{local_id}/fixed-graph",
+            get(review_fixed_graph).post(change_fixed_graph),
+        )
         .route("/drafts/{local_id}/portable-preview", get(portable_preview))
         .route(
             "/drafts/{local_id}/pages/{page_id}/portable-preview",
@@ -189,6 +193,11 @@ fn workcopy_status(code: &str) -> StatusCode {
         "reusable_conflict"
         | "reusable_builtin_read_only"
         | "reusable_workcopy_publish_unsupported"
+        | "fixed_graph_unavailable"
+        | "fixed_graph_selection_changed"
+        | "fixed_graph_private_required"
+        | "replace_host_composition_changed"
+        | "draft_other_connection"
         | "workcopy_changed_concurrently"
         | "source_identity_changed" => StatusCode::CONFLICT,
         "source_binding_required" | "catalog_missing" => StatusCode::UNPROCESSABLE_ENTITY,
@@ -1142,6 +1151,56 @@ async fn refresh_graph_names(
                 .refresh_graph_names(reader, &connection_id, &local_id)
                 .await?;
             Ok(RefreshGraphNamesBody { updated })
+        },
+    )
+    .await;
+    respond(StatusCode::OK, result)
+}
+
+async fn review_fixed_graph(
+    Extension(connections): Extension<ConnectionsHandle>,
+    Extension(drafts): Extension<DraftsHandle>,
+    PathParams((connection_id, local_id)): PathParams<(String, String)>,
+) -> Response {
+    fixed_graph(connections, drafts, connection_id, local_id, None).await
+}
+
+async fn change_fixed_graph(
+    Extension(connections): Extension<ConnectionsHandle>,
+    Extension(drafts): Extension<DraftsHandle>,
+    PathParams((connection_id, local_id)): PathParams<(String, String)>,
+    body: Bytes,
+) -> Response {
+    let Some(input) = std::str::from_utf8(&body)
+        .ok()
+        .and_then(|input| zdashstitch_core::formats::strict::json_from_str(input).ok())
+    else {
+        return request_invalid().into_response();
+    };
+    fixed_graph(connections, drafts, connection_id, local_id, Some(input)).await
+}
+
+async fn fixed_graph(
+    connections: ConnectionsHandle,
+    drafts: DraftsHandle,
+    connection_id: String,
+    local_id: String,
+    edit: Option<FixedGraphEdit>,
+) -> Response {
+    let result = with_reader(
+        connections,
+        drafts,
+        connection_id,
+        move |workcopies, service, connection_id| async move {
+            let guard = service.lock().await;
+            ensure_active(&guard, &connection_id)?;
+            if workcopies.draft_connection_id(&local_id)? != connection_id {
+                return Err(not_connected());
+            }
+            let reader = guard.reader().ok_or_else(not_connected)?;
+            Ok(workcopies
+                .fixed_graph_draft(&local_id, reader, edit)
+                .await?)
         },
     )
     .await;

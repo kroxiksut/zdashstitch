@@ -55,6 +55,7 @@ impl ReadWriteGateway {
         role_len: usize,
         draft_fingerprint: &str,
     ) -> Result<VerifiedPortableUpdate, CreateRejection> {
+        target.check_portable_update_scope()?;
         let unverified = || {
             CreateRejection::new(CreateRejectionCode::ContractUnverified).with("contract", CONTRACT)
         };

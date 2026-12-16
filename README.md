@@ -20,7 +20,7 @@
 
 [Русский](README.ru.md) · [Roadmap](ROADMAP.md) · [Documentation](docs/README.md) · [Architecture](docs/architecture/ARCHITECTURE_MAP.md) · [Contributing](CONTRIBUTING.md)
 
-> **Project status (17 November 2026):** `project/v2`, offline editing and parts of the protected local HTTP publication flow have been implemented; the complete user-facing workflow and acceptance are unfinished. Narrow transport and write contracts were tested on laboratory Zabbix 7.4.16. **Zabbix 8.0 is the target, not yet an implemented or accepted adapter.**
+> **Project status (15 December 2026):** offline editing and parts of the protected publication flow have been implemented; the complete user-facing workflow and acceptance remain unfinished. Narrow contracts were tested on laboratory Zabbix 7.4.16 and 8.0.0. **Zabbix 8.0 is the priority; full support has not been accepted.** ADR-015 transitions the project to one experimental `project/v5` format.
 
 ## Why ZDashstitch?
 
@@ -44,7 +44,7 @@ The first release prioritizes **global dashboards on Zabbix 8.0**. Existing 7.4 
 | Area | MVP result |
 |---|---|
 | Offline import | Normalize supported YAML/JSON/XML template exports into metric catalogs with explicit diagnostics. The 7.4 profile retains its existing checks. The 8.0 profile has been tested against synthetic files based on the official format. |
-| Typed offline drafts | A dashboard or page opens on another computer without Zabbix or internet access. `project/v3` preserves dashboard slideshow settings. `project/v2` remains readable, and migrating a multi-dashboard `project/v1` requires selecting a root. |
+| Typed offline drafts | A dashboard or page opens on another computer without Zabbix or internet access. The single experimental `project/v5` format preserves supported dashboard and page display settings. Internal-draft migration has automated coverage; user acceptance is pending. |
 | Authentication | API token or username/password where server policy permits `user.login`; no MFA bypasses. Credentials are stored in the OS credential store only if the user chooses to save them. |
 | Dashboard operations | CreateDashboard, SaveAsCopy, UpdateDashboard, AppendPage, AppendWidgets, CloneDashboard and ReplaceHost for global dashboards (full list in ADR-006) |
 | Initial widgets | Create modern Graph (`svggraph`) and Item value (`item`); other widget changes require separate proof |
@@ -120,7 +120,7 @@ P0-02 and P0-03 now provide equivalent Rust models, semantic validators and a sa
 | [`docs/architecture/`](docs/architecture/) | Adapter and portable-format contracts |
 | [`schemas/`](schemas/) | Generated JSON Schemas |
 | [`examples/`](examples/) | Synthetic dashboard, metric catalogs, local-state examples |
-| [`fixtures/formats/v1/`](fixtures/formats/v1/) | Positive and negative fixtures shared by Python and Rust |
+| [`fixtures/formats/v5/`](fixtures/formats/v5/) | Current project-format fixtures shared by Python and Rust; legacy fixtures exercise rejection |
 | [`tools/` and `tests/`](tools/) | Python reference validators and tests; not the product runtime |
 | [`assets/`](assets/) | Target visual direction and Stezhik concept art; not product screenshots |
 | [`LICENSING.md`](LICENSING.md) | Software/documentation license split and boundaries |

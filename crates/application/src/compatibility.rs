@@ -497,7 +497,7 @@ mod tests {
     fn global_view_widgets() -> Vec<Widget> {
         let project: TypedProject = from_yaml_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../examples/global-view-v2.yaml"
+            "/../../examples/global-view-v5.yaml"
         )))
         .unwrap_or_else(|error| panic!("global view fixture must parse: {error}"));
         let ProjectRoot::Page(page) = project.root else {

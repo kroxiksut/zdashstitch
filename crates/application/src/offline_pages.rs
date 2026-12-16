@@ -589,10 +589,18 @@ impl OfflinePageStore {
         let Some(dir) = store.path(PATH, false)? else {
             return Ok(PageFile::default());
         };
-        let Some(raw) = read_bounded(&dir, FILE, MAX_BYTES)? else {
-            return Ok(PageFile::default());
-        };
-        let mut file: PageFile = serde_json::from_slice(&raw).map_err(|_| corrupt())?;
+        Ok(crate::project_storage_upgrade::read_project_store(
+            &dir,
+            FILE,
+            MAX_BYTES,
+            "pages",
+            Self::parse_store,
+        )?
+        .unwrap_or_default())
+    }
+
+    fn parse_store(raw: &[u8]) -> Result<PageFile, WorkcopyError> {
+        let mut file: PageFile = serde_json::from_slice(raw).map_err(|_| corrupt())?;
         if file.format != "zdashstitch.offline-pages/v0" || file.pages.len() > MAX_PAGES {
             return Err(corrupt());
         }
@@ -946,7 +954,7 @@ impl OfflinePageStore {
         let dir = LocalStore::at(self.root.clone())
             .path(PATH, true)?
             .ok_or_else(|| WorkcopyError::new("storage_unavailable"))?;
-        write_atomic(&dir, FILE, &raw)
+        crate::project_storage_upgrade::write_project_store(&dir, FILE, &raw)
     }
 }
 
@@ -1329,7 +1337,7 @@ fn compose_with_removed(
         .ok_or_else(|| blocked_graph("links"))?;
     }
     let mut project = TypedProject {
-        format: TypedProjectFormat::V2,
+        format: TypedProjectFormat::V5,
         project_id: id.clone(),
         kind: ProjectKind::Page,
         // Omitted profile is accepted for legacy local clients that created
@@ -1359,17 +1367,7 @@ fn compose_with_removed(
         };
         new_root.id.clone_from(&old_root.id);
         new_root.display_period = new_root.display_period.or(old_root.display_period);
-        project.format = existing.bundle.project.format;
     }
-    if let ProjectRoot::Page(root) = &project.root {
-        project.format = project.format.max(TypedProjectFormat::for_page(root));
-    }
-    project.format = project
-        .format
-        .max(TypedProjectFormat::for_roles(&project.roles));
-    project.format = project
-        .format
-        .max(TypedProjectFormat::for_catalogs(&project.catalogs));
     validate_typed_project(&project, &catalogs).map_err(|_| invalid())?;
     Ok(TypedPortableBundle { project, catalogs })
 }
@@ -1766,6 +1764,30 @@ mod tests {
                 description: None,
                 slots: Some(vec!["worker-b".to_owned(), "worker-a".to_owned()]),
             },
+        );
+    }
+
+    #[test]
+    fn empty_page_name_is_preserved_on_import_and_rejected_for_manual_creation() {
+        let (root, mut request) = fixture();
+        let store = OfflinePageStore::new(root.path().to_path_buf());
+        let mut bundle = compose(root.path(), "sample-page".into(), request.clone(), None)
+            .unwrap_or_else(|error| panic!("sample page: {error}"));
+        let ProjectRoot::Page(page) = &mut bundle.project.root else {
+            panic!("page root");
+        };
+        page.name.clear();
+        let imported = store
+            .save_imported(bundle)
+            .unwrap_or_else(|error| panic!("import: {error}"));
+        let ProjectRoot::Page(page) = &imported.bundle.project.root else {
+            panic!("imported root");
+        };
+        assert!(page.name.is_empty());
+        request.name.clear();
+        assert_eq!(
+            store.create(request).err().map(|error| error.code()),
+            Some("offline_page_invalid")
         );
     }
 
@@ -2286,6 +2308,30 @@ mod tests {
             json!(fields[3].value),
             json!({"kind":"string","value":"OTHER._timeperiod"})
         );
+
+        let package = store
+            .export_package(&reopened.page.local_id)
+            .unwrap_or_else(|error| panic!("export: {error}"))
+            .unwrap_or_else(|| panic!("missing package"));
+        let Ok(bundle) = crate::portable_import::inspect_package(&package) else {
+            panic!("expected portable page package");
+        };
+        assert_eq!(bundle, reopened.page.bundle);
+        assert!(!reopened.page.preview.is_empty());
+
+        let destination = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+        let imported = OfflinePageStore::new(destination.path().to_owned())
+            .save_imported(bundle)
+            .unwrap_or_else(|error| panic!("import: {error}"));
+        let reopened_import = OfflinePageStore::new(destination.path().to_owned())
+            .get(&imported.local_id)
+            .unwrap_or_else(|error| panic!("reopen import: {error}"))
+            .unwrap_or_else(|| panic!("missing imported page"));
+        let ProjectRoot::Page(imported_page) = &reopened_import.bundle.project.root else {
+            panic!("expected page");
+        };
+        assert_eq!(imported_page.widgets, page.widgets);
+        assert!(reopened_import.preview.is_empty());
     }
 
     #[test]

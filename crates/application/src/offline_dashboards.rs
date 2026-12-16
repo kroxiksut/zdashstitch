@@ -32,10 +32,7 @@ use crate::{
         self, PageReusableState, ReusableAction, ReusableActionResult, ReusableHistoryAction,
         ReusableOperation,
     },
-    workcopy::{
-        WorkcopyError,
-        store::{LocalStore, read_bounded, write_atomic},
-    },
+    workcopy::{WorkcopyError, store::LocalStore},
 };
 
 mod role_growth;
@@ -331,10 +328,18 @@ impl OfflineDashboardStore {
         let Some(dir) = LocalStore::at(self.root.clone()).path(PATH, false)? else {
             return Ok(DashboardFile::default());
         };
-        let Some(raw) = read_bounded(&dir, FILE, MAX_BYTES)? else {
-            return Ok(DashboardFile::default());
-        };
-        let mut file: DashboardFile = serde_json::from_slice(&raw).map_err(|_| corrupt())?;
+        Ok(crate::project_storage_upgrade::read_project_store(
+            &dir,
+            FILE,
+            MAX_BYTES,
+            "dashboards",
+            Self::parse_store,
+        )?
+        .unwrap_or_default())
+    }
+
+    fn parse_store(raw: &[u8]) -> Result<DashboardFile, WorkcopyError> {
+        let mut file: DashboardFile = serde_json::from_slice(raw).map_err(|_| corrupt())?;
         if file.format != "zdashstitch.offline-dashboards/v0"
             || file.dashboards.len() > MAX_DASHBOARDS
         {
@@ -473,9 +478,6 @@ impl OfflineDashboardStore {
         let mut project = dashboard.bundle.project.clone();
         project.project_id.clone_from(&page.id);
         project.kind = ProjectKind::Page;
-        project.format = TypedProjectFormat::for_page(&page)
-            .max(TypedProjectFormat::for_roles(&project.roles))
-            .max(TypedProjectFormat::for_catalogs(&project.catalogs));
         project.root = ProjectRoot::Page(page);
         let snapshot = OfflinePage {
             local_id: project.project_id.clone(),
@@ -567,8 +569,6 @@ impl OfflineDashboardStore {
             .preview
             .retain_graph_edits(dashboard_id, target, &new_page);
         *target = new_page.clone();
-        dashboard.bundle.project.format =
-            dashboard.bundle.project.format.max(edited.project.format);
         dashboard.bundle.project.roles = edited.project.roles;
         validate_typed_project(&dashboard.bundle.project, &dashboard.bundle.catalogs)
             .map_err(|_| invalid())?;
@@ -1037,19 +1037,7 @@ impl OfflineDashboardStore {
             return Err(invalid());
         }
         let project = TypedProject {
-            format: existing
-                .map_or(
-                    TypedProjectFormat::for_dashboard(rotation, &pages),
-                    |dashboard| {
-                        dashboard
-                            .bundle
-                            .project
-                            .format
-                            .max(TypedProjectFormat::for_dashboard(rotation, &pages))
-                    },
-                )
-                .max(TypedProjectFormat::for_roles(&roles))
-                .max(TypedProjectFormat::for_catalogs(&references)),
+            format: TypedProjectFormat::V5,
             project_id: id.to_owned(),
             kind: ProjectKind::Dashboard,
             declared_compatibility: compatibility.ok_or_else(invalid)?,
@@ -1097,7 +1085,7 @@ impl OfflineDashboardStore {
         let dir = LocalStore::at(self.root.clone())
             .path(PATH, true)?
             .ok_or_else(|| WorkcopyError::new("storage_unavailable"))?;
-        write_atomic(&dir, FILE, &raw)
+        crate::project_storage_upgrade::write_project_store(&dir, FILE, &raw)
     }
 }
 
@@ -1434,6 +1422,7 @@ mod reference_tests {
             name: id.to_owned(),
             widgets: vec![
                 Widget::Zabbix {
+                    header: None,
                     id: "provider".to_owned(),
                     widget_type: "item".to_owned(),
                     name: String::new(),
@@ -1442,6 +1431,7 @@ mod reference_tests {
                     layout: Layout::Auto { w: 12, h: 5 },
                 },
                 Widget::Zabbix {
+                    header: None,
                     id: "consumer".to_owned(),
                     widget_type: "svggraph".to_owned(),
                     name: String::new(),

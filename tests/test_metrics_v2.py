@@ -12,7 +12,7 @@ from package import build_package  # noqa: E402
 from validate import assert_valid, load, schema, validate_catalog, validate_content, validate_package  # noqa: E402
 
 
-MIXED = ROOT / 'fixtures/formats/v2/positive/json-mixed-catalog.yaml'
+MIXED = ROOT / 'fixtures/formats/v5/positive/json-mixed-catalog.yaml'
 
 
 def test_versions_are_disjoint_and_unknown_types_fail():
@@ -49,8 +49,8 @@ def load_from_yaml(text):
     return yaml.safe_load(text)
 
 
-@pytest.mark.parametrize('project_file', ['db-pilot.yaml', 'page-v2.yaml'])
-def test_mixed_catalog_in_legacy_and_typed_data_only_packages(tmp_path, project_file):
+@pytest.mark.parametrize('project_file', ['db-pilot.yaml', 'page-v5.yaml'])
+def test_mixed_catalog_in_dashboard_and_page_packages(tmp_path, project_file):
     project = load(ROOT / 'examples' / project_file)
     catalogs = {
         ref['id']: load(ROOT / 'examples' / ref['file'])
@@ -71,7 +71,7 @@ def test_mixed_catalog_in_legacy_and_typed_data_only_packages(tmp_path, project_
 
 
 def test_json_references_are_blocked_in_graph_item_and_type_four():
-    project = load(ROOT / 'examples/page-v2.yaml')
+    project = load(ROOT / 'examples/page-v5.yaml')
     catalog = load(MIXED)
     project['root']['widgets'][0]['series'][0]['metric']['metric'] = 'structured_status'
     with pytest.raises(ValueError, match='Nonnumeric graph'):

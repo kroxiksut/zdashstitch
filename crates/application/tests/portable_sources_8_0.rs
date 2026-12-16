@@ -61,7 +61,7 @@ fn dashboard(
         ordinary_source["template_uuid"] = uuid;
     }
     serde_json::from_value(json!({"project":{
-        "format":"zdashstitch.project/v2","project_id":"demo","kind":"dashboard",
+        "format":"zdashstitch.project/v5","project_id":"demo","kind":"dashboard",
         "declared_compatibility":{"minimum":"8.0.0"},"provenance":{"kind":"local"},
         "roles":{"hosts":{"cardinality":"many","slots":["first","second"]}},
         "catalogs":[{"id":"ordinary-metrics","file":"metrics/ordinary-metrics.yaml"},

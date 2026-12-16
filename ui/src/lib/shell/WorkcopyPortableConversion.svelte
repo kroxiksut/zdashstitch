@@ -86,6 +86,12 @@
     portable_conversion_field_unsupported: { id: 'drafts.portable.blocker.field_unsupported' }
   };
 
+  function portableCodeText(code: string, params?: Readonly<Record<string, string>>): LocalizedText {
+    if (code === 'fixed_graph_unavailable') return { id: 'drafts.portable.blocker.fixed_graph' };
+    if (code === 'fixed_graph_selection_changed') return { id: 'publication.fixed_graph.changed' };
+    return workcopyCodeText(code, params);
+  }
+
   async function checkPortable(): Promise<void> {
     if (portableBusy !== null) return;
     const workcopyId = draft.local_id;
@@ -102,7 +108,7 @@
       if (result.status === 'ready') portablePreview = result.value;
       else portableError = {
         title: { id: 'drafts.portable.failed_title' },
-        reason: result.status === 'unavailable' ? { id: 'startup.error.unavailable' } : workcopyCodeText(result.failure.code, result.failure.params)
+        reason: result.status === 'unavailable' ? { id: 'startup.error.unavailable' } : portableCodeText(result.failure.code, result.failure.params)
       };
     } catch {
       if (current()) portableError = { title: { id: 'drafts.portable.failed_title' }, reason: { id: 'startup.error.unavailable' } };
@@ -130,7 +136,7 @@
         bindingInputs = result.value.items.map(item => ({ selected: '', role: 'hosts', slot: `host-${hosts.indexOf(item.hostid) + 1}` }));
         hostInputs = (result.value.hosts ?? []).map(host => ({ role: 'hosts', slot: `host-${hosts.indexOf(host.hostid) + 1}` }));
         patternInputs = (result.value.patterns ?? []).map(() => ({ role: 'hosts' }));
-      } else portableError = { title: { id: 'drafts.portable.failed_title' }, reason: result.status === 'unavailable' ? { id: 'startup.error.unavailable' } : workcopyCodeText(result.failure.code, result.failure.params) };
+      } else portableError = { title: { id: 'drafts.portable.failed_title' }, reason: result.status === 'unavailable' ? { id: 'startup.error.unavailable' } : portableCodeText(result.failure.code, result.failure.params) };
     } catch { if (draft.local_id === id && generation === requestGeneration) portableError = { title: { id: 'drafts.portable.failed_title' }, reason: { id: 'startup.error.unavailable' } }; }
     finally { if (draft.local_id === id && generation === requestGeneration) portableBusy = null; }
   }
@@ -152,7 +158,7 @@
       const result = await portable.createWithBindings(id, setup, choices.filter(choice => choice !== null), hosts, patterns);
       if (draft.local_id !== id || generation !== requestGeneration) return;
       if (result.status === 'ready') onportablecreated(result.value);
-      else portableError = { title: { id: 'drafts.portable.create_failed_title' }, reason: result.status === 'unavailable' ? { id: 'startup.error.unavailable' } : workcopyCodeText(result.failure.code, result.failure.params) };
+      else portableError = { title: { id: 'drafts.portable.create_failed_title' }, reason: result.status === 'unavailable' ? { id: 'startup.error.unavailable' } : portableCodeText(result.failure.code, result.failure.params) };
     } catch { if (draft.local_id === id && generation === requestGeneration) portableError = { title: { id: 'drafts.portable.create_failed_title' }, reason: { id: 'startup.error.unavailable' } }; }
     finally { if (draft.local_id === id && generation === requestGeneration) portableBusy = null; }
   }
@@ -171,7 +177,7 @@
       if (result.status === 'ready') librarySaved = true;
       else portableError = {
         title: { id: 'page_library.save_failed' },
-        reason: result.status === 'unavailable' ? { id: 'startup.error.unavailable' } : workcopyCodeText(result.failure.code, result.failure.params)
+        reason: result.status === 'unavailable' ? { id: 'startup.error.unavailable' } : portableCodeText(result.failure.code, result.failure.params)
       };
     } catch {
       if (current()) portableError = { title: { id: 'page_library.save_failed' }, reason: { id: 'startup.error.unavailable' } };
@@ -194,7 +200,7 @@
       const result = await portable.pages(workcopyId);
       if (!current()) return;
       if (result.status === 'ready') pageChoices = result.value;
-      else portableError = { title: { id: 'drafts.portable.failed_title' }, reason: result.status === 'unavailable' ? { id: 'startup.error.unavailable' } : workcopyCodeText(result.failure.code, result.failure.params) };
+      else portableError = { title: { id: 'drafts.portable.failed_title' }, reason: result.status === 'unavailable' ? { id: 'startup.error.unavailable' } : portableCodeText(result.failure.code, result.failure.params) };
     } catch {
       if (current()) portableError = { title: { id: 'drafts.portable.failed_title' }, reason: { id: 'startup.error.unavailable' } };
     } finally { if (current()) portableBusy = null; }
@@ -213,7 +219,7 @@
       const result = await portable.previewPage(request.workcopyId, request.pageId);
       if (!current()) return;
       if (result.status === 'ready') { pagePreview = result.value; previewedPage = request; }
-      else portableError = { title: { id: 'drafts.portable.failed_title' }, reason: result.status === 'unavailable' ? { id: 'startup.error.unavailable' } : workcopyCodeText(result.failure.code, result.failure.params) };
+      else portableError = { title: { id: 'drafts.portable.failed_title' }, reason: result.status === 'unavailable' ? { id: 'startup.error.unavailable' } : portableCodeText(result.failure.code, result.failure.params) };
     } catch {
       if (current()) portableError = { title: { id: 'drafts.portable.failed_title' }, reason: { id: 'startup.error.unavailable' } };
     } finally { if (current()) portableBusy = null; }
@@ -230,7 +236,7 @@
       const result = await portable.saveDashboardPageToLibrary(request.workcopyId, request.pageId);
       if (!current()) return;
       if (result.status === 'ready') librarySaved = true;
-      else portableError = { title: { id: 'page_library.save_failed' }, reason: result.status === 'unavailable' ? { id: 'startup.error.unavailable' } : workcopyCodeText(result.failure.code, result.failure.params) };
+      else portableError = { title: { id: 'page_library.save_failed' }, reason: result.status === 'unavailable' ? { id: 'startup.error.unavailable' } : portableCodeText(result.failure.code, result.failure.params) };
     } catch {
       if (current()) portableError = { title: { id: 'page_library.save_failed' }, reason: { id: 'startup.error.unavailable' } };
     } finally { if (current()) portableBusy = null; }
@@ -251,7 +257,7 @@
       } else {
         portableError = {
           title: { id: 'drafts.portable.create_failed_title' },
-          reason: result.status === 'unavailable' ? { id: 'startup.error.unavailable' } : workcopyCodeText(result.failure.code, result.failure.params)
+          reason: result.status === 'unavailable' ? { id: 'startup.error.unavailable' } : portableCodeText(result.failure.code, result.failure.params)
         };
       }
     } catch {
@@ -286,7 +292,7 @@
     <label for="page-library-workcopy-select">{i18n.t('page_library.selected_page')}</label>
     <select id="page-library-workcopy-select" bind:value={selectedPageId} disabled={portableBusy !== null} onchange={pageSelectionChanged}>
       <option value="">{i18n.t('page_library.select_page')}</option>
-      {#each pageChoices as page (page.id)}<option value={page.id}>{page.name}</option>{/each}
+      {#each pageChoices as page, index (page.id)}<option value={page.id}>{page.name || i18n.t('object.page.unnamed', { number: index + 1 })}</option>{/each}
     </select>
     <Button {i18n} label={{ id: 'page_library.check_page' }} disabled={!selectedPageId || portableBusy !== null} onclick={() => void checkSelectedPage()} />
     {#if pagePreview && previewedPage && samePagePreviewScope(previewedPage, currentPageScope())}
@@ -301,7 +307,7 @@
       {:else}
         <ul class="blocker-list">
           {#each [...new Set([...(pagePreview.blocker ? [pagePreview.blocker] : []), ...pagePreview.blockers])] as blocker (blocker)}
-            <li>{resolveText(i18n, portableBlockerMessages[blocker] ?? workcopyCodeText(blocker))}</li>
+            <li>{resolveText(i18n, portableBlockerMessages[blocker] ?? portableCodeText(blocker))}</li>
           {/each}
         </ul>
       {/if}
@@ -352,7 +358,7 @@
     {:else}
       <ul class="blocker-list">
         {#each [...new Set([...(portablePreview.blocker ? [portablePreview.blocker] : []), ...portablePreview.blockers])] as blocker (blocker)}
-          <li>{resolveText(i18n, portableBlockerMessages[blocker] ?? workcopyCodeText(blocker))}</li>
+          <li>{resolveText(i18n, portableBlockerMessages[blocker] ?? portableCodeText(blocker))}</li>
         {/each}
         {#if portablePreview.blocker === null && portablePreview.blockers.length === 0}
           <li>{resolveText(i18n, { id: 'errors.connection.unknown', params: { code: 'portable_conversion_blocked' } })}</li>
@@ -362,6 +368,7 @@
         <Button {i18n} label={{ id: 'drafts.portable.bindings.open' }} disabled={portableBusy !== null} onclick={() => void loadBindings()} />
         {#if bindingSetup}
           <p>{i18n.t('drafts.portable.bindings.help')}</p>
+          {#if bindingSetup.fixed_graph}<p>{i18n.t('drafts.portable.bindings.fixed_graph')}</p>{/if}
           {#if (bindingSetup.unresolved_graphs ?? 0) > 0}<p>{i18n.t('drafts.portable.bindings.graphs_unresolved')}</p>{/if}
           {#if (bindingSetup.patterns?.length ?? 0) > 0}<p>{i18n.t('drafts.portable.bindings.pattern_help')}</p>{/if}
           {#each bindingSetup.items as item, i (item.itemid)}

@@ -6,13 +6,15 @@ import { createDemoPublicationClient } from '../../demo/publication';
 import PublicationSection from '../bindings/PublicationSection.svelte';
 import { ReplaceHostStore } from '../bindings/store.svelte';
 import { resolveText } from '../components';
+import type { ConnectionProfile } from '../connections/client';
 import { catalogs, createI18n, type MessageId } from '../i18n';
 import type { OfflineDashboard, PortablePageWidget } from '../library/client';
 import { createHttpPublicationClient, createMemoryPublicationClient, publicationFailure, type PortableDeploymentLink, type PortableLinkStatus } from './client';
 import { EVIDENCE_CODES, JOURNAL_STATES, PUBLICATION_ERROR_CODES, evidenceText, intentText, publicationCodeText, resultBody, STATE_LABEL } from './messages';
-import { canCheckPublishedRoleGrowth, canCheckRepeatedGraphTitle, canPrepareWithHistory, deploymentSlotStatus, portableAppendWidget, supportsPortableAppendSelection, usesPrivateCopiedGraphPairCreate, usesPrivateMixedCreate, zabbixDashboardUrl, type JournalEntry, type JournalList } from './model';
+import { canCheckPublishedRoleGrowth, canCheckRepeatedGraphTitle, canPrepareWithHistory, deploymentSlotStatus, portableAppendWidget, supportsPortableAppendSelection, usesPrivateCopiedGraphPairCreate, usesPrivateFixedGlobalViewCreate, usesPrivateMixedCreate, zabbixDashboardUrl, type JournalEntry, type JournalList } from './model';
 import PortableLinkedActions from './PortableLinkedActions.svelte';
 import PortableLinkedStatus from './PortableLinkedStatus.svelte';
+import PortablePublication from './PortablePublication.svelte';
 import PublicationBlocker from './PublicationBlocker.svelte';
 import RecoveryBanner from './RecoveryBanner.svelte';
 import { PublicationStore, RecoveryStore } from './store.svelte';
@@ -21,6 +23,59 @@ import WriteStep from './WriteStep.svelte';
 // Fixtures are the synthetic DEMO data; no real infrastructure.
 const i18n = createI18n('ru');
 const en = createI18n('en');
+
+it('shows private-only access for the fixed Global view layout on 8.0.0', () => {
+  const field = (name: string, field_type: number, value: Record<string, unknown>) =>
+    ({ name, field_type, registry_state: 'known', value });
+  const graphFields = [
+    field('ds.0.dataset_type', 0, { kind: 'integer', value: 0 }),
+    field('ds.0.itemids.0', 4, { kind: 'metric' }),
+    field('ds.0.color.0', 1, { kind: 'string', value: '00CC00' }),
+    field('ds.0.itemids.1', 4, { kind: 'metric' }),
+    field('ds.0.color.1', 1, { kind: 'string', value: '0000CC' })
+  ];
+  const widget = (widget_type: string, x: number, header?: 'hidden', fields: readonly unknown[] = []): PortablePageWidget =>
+    ({ id: widget_type, type: 'zabbix', name: '', widget_type, header, registry_state: 'known', fields,
+      layout: { mode: 'fixed', x, y: 0, w: 8, h: 4 } });
+  const graph = widget('svggraph', 32, 'hidden', graphFields);
+  const widgets = [
+    widget('tophosts', 0, undefined, [field('hostids.0', 3, { kind: 'host' })]),
+    widget('item', 8, 'hidden', [field('itemid.0', 4, { kind: 'metric' })]),
+    widget('systeminfo', 16), widget('clock', 24, 'hidden'), graph,
+    widget('hostavail', 40), widget('problemsbysv', 48), widget('problems', 56)
+  ];
+  const draftWithWidgets = (pageWidgets: PortablePageWidget[]): OfflineDashboard => ({
+    local_id: 'db-fixed', revision: 1, bundle: { catalogs: {}, project: { kind: 'dashboard', catalogs: [], roles: {},
+      root: { id: 'db-fixed', name: 'Global view', pages: [{ id: 'page', name: '', widgets: pageWidgets }] } } }
+  });
+  const view = (pageWidgets: PortablePageWidget[], version: string) => usesPrivateFixedGlobalViewCreate(draftWithWidgets(pageWidgets), version);
+  expect(view([...widgets].reverse(), '8.0.0')).toBe(true);
+  expect(view(widgets, '8.0.1')).toBe(false);
+  expect(view(widgets.slice(0, -1), '8.0.0')).toBe(false);
+  const withGraph = (replacement: PortablePageWidget) => widgets.map(candidate => candidate === graph ? replacement : candidate);
+  expect(view(withGraph(widget('svggraph', 32, undefined, graphFields)), '8.0.0')).toBe(false);
+  expect(view(withGraph(widget('svggraph', 32, 'hidden', graphFields.slice(0, 3))), '8.0.0')).toBe(false);
+
+  const profile: ConnectionProfile = {
+    local_id: 'test-connection', mode: 'read_write', context_generation: 1, name: 'Test server',
+    endpoint_display: '', api_url_display: '',
+    plain_http: false, auth_method: 'password', secret_storage: 'none', username: null,
+    trust: 'system', ca_ref: null, ca_fingerprints: [],
+    last_check: { at: null, server_version: '8.0.0', result_code: null }, state: 'connected',
+    default_password_warning_hidden: false, secret_in_memory: true
+  };
+  const screen = (draft: OfflineDashboard) => render(PortablePublication, { props: {
+    i18n: en, draft, enabled: true, profile, active: { local_id: profile.local_id, mode: 'read_write', context_generation: 1 }
+  } }).body;
+  const fixed = screen(draftWithWidgets(widgets));
+  expect(fixed).toContain(en.t('publication.access.private_mixed_create'));
+  expect(fixed).not.toContain(en.t('publication.portable.choose_target'));
+
+  const pair = [0, 8].map(x => ({ ...widget('svggraph', x, undefined, graphFields), id: `graph-${x}` }));
+  const copied = screen(draftWithWidgets(pair));
+  expect(copied).toContain(en.t('publication.access.private_mixed_create'));
+  expect(copied).toContain(en.t('publication.portable.choose_target'));
+});
 
 it('shows private-only access for supported pages with copied graphs and direct cards', () => {
   const common = { type: 'zabbix', registry_state: 'known', name: '', layout: { mode: 'fixed', x: 0, y: 0, w: 12, h: 4 } } as const;
@@ -166,6 +221,15 @@ describe('linked dashboard actions', () => {
       code: 'portable_shared_mixed_growth_missing_baseline', params: {}
     }))).toBe(text.t('publication.portable.shared_mixed_growth_missing_baseline'));
   });
+});
+
+it.each(['en', 'ru'] as const)('explains why the existing Graph inventory blocks a copy in %s', (locale) => {
+  const i18n = createI18n(locale);
+  const failure = {
+    code: 'write_contract_unverified',
+    params: { contract: 'clone_dashboard_8_0_0', reason: 'global_view_graph_inventory' }
+  };
+  expect(resolveText(i18n, publicationCodeText(i18n, failure))).toBe(i18n.t('publication.blocker.copy_graph_inventory'));
 });
 
 describe('linked dashboard observations', () => {

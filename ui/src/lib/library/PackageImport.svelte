@@ -6,14 +6,13 @@
   let files = $state<File[]>([]);
   let preview = $state<PackagePreview[]>([]);
   let id = $state<string | null>(null);
-  let selected = $state<Record<string, string>>({});
   let results = $state<PackageImportResult[]>([]);
   let busy = $state(false);
   let failed = $state(false);
-  const ready = $derived(preview.length > 0 && preview.every((item) => item.outcome.status === 'ready' && (item.outcome.version !== 'v1' || !!selected[item.file])));
+  const ready = $derived(preview.length > 0 && preview.every((item) => item.outcome.status === 'ready'));
   async function inspect(): Promise<void> {
     if (!files.length || busy) return;
-    busy = true; failed = false; preview = []; id = null; selected = {}; results = [];
+    busy = true; failed = false; preview = []; id = null; results = [];
     try { const response = await client.inspectPackages(files); id = response.id; preview = response.files; }
     catch { failed = true; }
     finally { busy = false; }
@@ -22,7 +21,7 @@
     if (!id || !ready || busy) return;
     busy = true; failed = false;
     try {
-      const selections: PackageSelection[] = preview.map((item) => ({ file: item.file, ...(item.outcome.version === 'v1' ? JSON.parse(selected[item.file]) as { dashboard_id: string; page_id: string | null } : { dashboard_id: null, page_id: null }) }));
+      const selections: PackageSelection[] = preview.map((item) => ({ file: item.file }));
       results = await client.importPackages(id, selections); id = null; preview = [];
       onchanged?.();
     } catch { failed = true; id = null; }
@@ -45,18 +44,7 @@
       <p>{i18n.t('package_import.sha256')}: <code>{item.sha256}</code></p>
       {#if item.entry_hashes}<details><summary>{i18n.t('package_import.file_hashes')}</summary><ul>{#each Object.entries(item.entry_hashes) as [name, hash] (name)}<li><bdi>{name}</bdi>: <code>{hash}</code></li>{/each}</ul></details>{/if}
       {#if item.outcome.status === 'invalid'}<p role="alert">{i18n.t('package_import.invalid')}</p>
-      {:else if item.outcome.version === 'v1'}
-        <label for={`package-select-${item.file}`}>{i18n.t('package_import.choose')}</label>
-        <select id={`package-select-${item.file}`} bind:value={selected[item.file]}>
-          <option value="">{i18n.t('package_import.choose')}</option>
-          {#each item.outcome.dashboards ?? [] as dashboard}
-            <option value={JSON.stringify({ dashboard_id: dashboard.id, page_id: null })}>{i18n.t('package_import.dashboard')}: {dashboard.name}</option>
-            {#each dashboard.pages as page}
-              <option value={JSON.stringify({ dashboard_id: dashboard.id, page_id: page.id })}>{i18n.t('package_import.page')}: {dashboard.name} / {page.name}</option>
-            {/each}
-          {/each}
-        </select>
-      {:else}<p>{item.outcome.kind === 'page' ? i18n.t('package_import.page') : i18n.t('package_import.dashboard')}: {item.outcome.name}</p>
+      {:else}<p>{item.outcome.kind === 'page' ? i18n.t('package_import.page') : i18n.t('package_import.dashboard')}{#if item.outcome.name}: <bdi>{item.outcome.name}</bdi>{/if}</p>
         <p>{i18n.t('package_import.summary', { pages: item.outcome.pages ?? 0, widgets: item.outcome.widgets ?? 0, catalogs: item.outcome.catalogs ?? 0 })}</p>
         {#if item.outcome.declared_compatibility}
           {#if item.outcome.declared_compatibility.maximum_exclusive}

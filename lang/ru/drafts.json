@@ -364,6 +364,10 @@
     "message": "Эту область копии нельзя преобразовать в переносимый черновик.",
     "placeholders": {}
   },
+  "drafts.portable.blocker.fixed_graph": {
+    "message": "Эту копию с текущим выбором фиксированных рядов нельзя преобразовать. Проверьте подключение к источнику и изменения в копии.",
+    "placeholders": {}
+  },
   "drafts.portable.blocker.unsupported_data": {
     "message": "Некоторые данные копии нельзя представить в переносимом черновике.",
     "placeholders": {}
@@ -606,6 +610,7 @@
   "drafts.portable.bindings.graphs_unresolved": {"message": "Классические графики потребуют привязки перед публикацией.", "placeholders": {}},
   "drafts.portable.bindings.stale": {"message": "Копия изменилась. Загрузите сопоставления метрик заново.", "placeholders": {}},
   "drafts.portable.bindings.help": {"message": "Для каждого элемента данных выберите метрику каталога. Совпадение не подтверждает происхождение из шаблона. Укажите роли и слоты узлов.", "placeholders": {}},
+  "drafts.portable.bindings.fixed_graph": {"message": "Переносимая копия сохраняет фиксированные ряды и их цвета. Назначьте соответствующие элементы данных на целевом сервере Zabbix.", "placeholders": {}},
   "drafts.portable.bindings.unavailable": {"message": "Недоступно", "placeholders": {}},
   "drafts.portable.bindings.metric": {"message": "Метрика каталога", "placeholders": {}},
   "drafts.portable.bindings.select": {"message": "Выберите метрику", "placeholders": {}},

@@ -764,6 +764,160 @@ async fn copied_graph_rows_preserve_reference_provider_locally() {
 }
 
 #[tokio::test]
+async fn explicit_graph_rows_round_trip_through_data_only_zip_without_source_ids() {
+    use zdashstitch_application::offline_dashboards::OfflineDashboardStore;
+
+    let (mut app, connection) = mock_shape(
+        Some(json!([
+            {"type":"0","name":"show_hostnames","value":"1"},
+            {"type":"0","name":"legend","value":"0"}
+        ])),
+        false,
+        true,
+    )
+    .await;
+    let source_items = ["30001", "30002", "30003", "30101", "30102", "30103"];
+    let converted = convert(
+        &app,
+        &connection,
+        "90110",
+        &source_items,
+        SYNTHETIC_TEMPLATE,
+    )
+    .await;
+    let methods_before_export = app.methods();
+    let path = format!("/api/library/offline-dashboards/{}", converted.id);
+    let draft = request(&app, "GET", &path, None, StatusCode::OK).await;
+    let export = request(
+        &app,
+        "POST",
+        &format!("{path}/export"),
+        None,
+        StatusCode::CREATED,
+    )
+    .await;
+    let download = format!("/api/downloads/{}", string(&export["id"]));
+    let response = app
+        .router
+        .clone()
+        .oneshot(app.request("GET", &download, None))
+        .await
+        .unwrap_or_else(|error| panic!("download request: {error}"));
+    assert_eq!(response.status(), StatusCode::OK);
+    let raw = response
+        .into_body()
+        .collect()
+        .await
+        .unwrap_or_else(|error| panic!("download body: {error}"))
+        .to_bytes();
+    let package = read_typed_package_bytes(&raw)
+        .unwrap_or_else(|error| panic!("read exported package: {error}"));
+    let wire =
+        serde_json::to_value(&package).unwrap_or_else(|error| panic!("package JSON: {error}"));
+    assert_eq!(wire, draft["bundle"]);
+    let serialized = wire.to_string();
+    for id in source_items
+        .into_iter()
+        .chain(["40001", "40002", "40003", "90110", "90331", "90332"])
+    {
+        assert!(
+            !serialized
+                .split(|ch: char| !ch.is_ascii_alphanumeric())
+                .any(|word| word == id),
+            "source ID {id} appeared in the package"
+        );
+    }
+
+    let metric_id = |name| {
+        wire["catalogs"][&converted.catalog]["metrics"]
+            .as_array()
+            .and_then(|metrics| metrics.iter().find(|metric| metric["name"] == name))
+            .map(|metric| string(&metric["id"]))
+            .unwrap_or_else(|| panic!("missing catalog metric: {name}"))
+    };
+    let widget = &wire["project"]["root"]["pages"][0]["widgets"][0];
+    let fields = widget["fields"]
+        .as_array()
+        .unwrap_or_else(|| panic!("fields"));
+    let rows = fields
+        .iter()
+        .filter(|field| field["field_type"] == 4 || string(&field["name"]).contains(".color."))
+        .collect::<Vec<_>>();
+    assert_eq!(rows.len(), 12);
+    for (dataset, (colors, metric)) in [
+        (COLORS, metric_id("Test memory used")),
+        (CPU_COLORS, metric_id("Test CPU load")),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for (index, (slot, color)) in SLOTS.into_iter().zip(colors).enumerate() {
+            let pair = dataset * 6 + index * 2;
+            assert_eq!(rows[pair]["name"], format!("ds.{dataset}.itemids.{index}"));
+            assert_eq!(
+                rows[pair]["value"],
+                json!({
+                    "kind":"metric","catalog":converted.catalog,"metric":metric,
+                    "hosts":{"role":"hosts","selection":"slot","slot_id":slot}
+                })
+            );
+            assert_eq!(
+                rows[pair + 1]["name"],
+                format!("ds.{dataset}.color.{index}")
+            );
+            assert_eq!(
+                rows[pair + 1]["value"],
+                json!({"kind":"string","value":color})
+            );
+        }
+    }
+    for (name, value) in [
+        ("show_hostnames", json!({"kind":"integer","value":1})),
+        ("legend", json!({"kind":"integer","value":0})),
+    ] {
+        assert!(
+            fields
+                .iter()
+                .any(|field| field["name"] == name && field["value"] == value)
+        );
+    }
+
+    let mut invalid = wire.clone();
+    invalid["project"]["root"]["pages"][0]["widgets"][0]["view_mode"] = json!(1);
+    assert!(serde_json::from_value::<TypedPortableBundle>(invalid).is_err());
+    let mut invalid = wire.clone();
+    invalid["project"]["root"]["pages"][0]["widgets"][0]["fields"][1]["value"] =
+        json!({"kind":"integer","value":30001});
+    let invalid = serde_json::from_value::<TypedPortableBundle>(invalid)
+        .unwrap_or_else(|error| panic!("malformed bundle structure: {error}"));
+    assert!(invalid.validate().is_err());
+
+    let imported = OfflineDashboardStore::new(app.storage.path().to_path_buf())
+        .save_imported(package)
+        .unwrap_or_else(|error| panic!("import exported package: {error}"));
+    assert_ne!(imported.local_id, converted.id);
+    app.reopen().await;
+    let reopened = request(
+        &app,
+        "GET",
+        &format!("/api/library/offline-dashboards/{}", imported.local_id),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        reopened["bundle"]["project"]["root"]["pages"][0]["widgets"][0],
+        *widget
+    );
+    assert_eq!(
+        reopened["bundle"]["project"]["roles"],
+        wire["project"]["roles"]
+    );
+    assert_eq!(reopened["bundle"]["catalogs"], wire["catalogs"]);
+    assert_eq!(app.methods(), methods_before_export);
+}
+
+#[tokio::test]
 async fn copied_graph_rows_http_blocks_an_unproven_version_or_empty_period_link() {
     for (extra, short_version, reason) in [
         (None, true, "version"),

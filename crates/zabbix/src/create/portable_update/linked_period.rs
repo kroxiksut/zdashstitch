@@ -32,6 +32,7 @@ impl ReadWriteGateway {
         proposal: VerifiedDashboardCreate,
         links: &[LinkedGraphPage],
     ) -> std::result::Result<VerifiedPortableUpdate, CreateRejection> {
+        target.check_portable_update_scope()?;
         let unverified = || {
             CreateRejection::new(CreateRejectionCode::ContractUnverified).with("contract", CONTRACT)
         };

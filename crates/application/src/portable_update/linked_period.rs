@@ -61,12 +61,10 @@ pub(super) async fn plan(
             dashboardid,
         ))
         .map_err(CreatePlanError::Journal)?;
-    let target = reader
-        .dashboard_snapshot(&request.connection_id, dashboardid)
-        .await
-        .map_err(|error| CreatePlanError::Read(error.failure()))?
-        .filter(|target| target.fingerprint() == state.dashboard.fingerprint)
-        .ok_or_else(stale)?;
+    let target = super::read_update_target(reader, &request.connection_id, dashboardid).await?;
+    if target.fingerprint() != state.dashboard.fingerprint {
+        return Err(stale());
+    }
     let evidence = service
         .verify_portable_lld_for_plan(reader, &request.local_id, request.revision)
         .await

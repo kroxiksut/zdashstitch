@@ -6,6 +6,10 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 #[path = "lab_clone_8_0/added_card.rs"]
 mod added_card;
+#[path = "lab_clone_8_0/fixed_graph.rs"]
+mod fixed_graph;
+#[path = "lab_clone_8_0/portable_fixed_update.rs"]
+mod portable_fixed_update;
 #[path = "lab_clone_8_0/replace_host.rs"]
 mod replace_host;
 
@@ -21,6 +25,7 @@ struct Lab {
     role_revoked: AtomicBool,
     extended: Option<Value>,
     changed_evidence: AtomicUsize,
+    fixed_update: std::sync::Mutex<Option<portable_fixed_update::ExpectedUpdate>>,
 }
 
 async fn proxy(
@@ -192,6 +197,8 @@ async fn proxy(
             );
         }
         lab.sends.fetch_add(1, Ordering::SeqCst);
+    } else if dashboard_update && portable_fixed_update::check_write(&lab, &body["params"]) {
+        lab.sends.fetch_add(1, Ordering::SeqCst);
     } else if dashboard_update {
         let fixture = replace_fixture.unwrap_or_else(|| panic!("no authorized update target"));
         let params = &body["params"];
@@ -231,7 +238,8 @@ async fn proxy(
     if method == "dashboard.get"
         && lab.hide_copy.load(Ordering::SeqCst)
         && (body["params"]["filter"]["name"].is_array()
-            || (replace_fixture.is_some() && body["params"]["dashboardids"] == json!([lab.source])))
+            || (replace_fixture.is_some() && body["params"]["dashboardids"] == json!([lab.source]))
+            || portable_fixed_update::is_target_read(&lab, &body["params"]))
     {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
@@ -246,6 +254,74 @@ async fn proxy(
         .json()
         .await
         .unwrap_or_else(|_| panic!("lab JSON-RPC envelope"));
+    portable_fixed_update::observe_read(&lab, method, &body["params"], &mut envelope);
+    if let Some(fixture) = lab
+        .extended
+        .as_ref()
+        .filter(|fixture| fixture["template_metrics"] == true)
+        && method == "item.get"
+        && body["params"]["output"] == json!(["itemid", "hostid", "templateid", "uuid"])
+        && let Some(rows) = envelope["result"].as_array_mut()
+        && let Some(item) = rows
+            .iter_mut()
+            .find(|item| item["itemid"] == fixture["portable_items"][0]["source"])
+    {
+        match lab.changed_evidence.load(Ordering::SeqCst) {
+            103 => item["hostid"] = fixture["portable_items"][1]["host"].clone(),
+            104 => item["templateid"] = fixture["http_parent"].clone(),
+            _ => {}
+        }
+    }
+    if lab.changed_evidence.load(Ordering::SeqCst) == 105
+        && method == "host.get"
+        && body["params"]["selectParentTemplates"] == json!(["templateid"])
+        && let Some(hosts) = envelope["result"].as_array_mut()
+    {
+        for host in hosts {
+            host["monitored_by"] = json!("2");
+        }
+    }
+    if let Some(fixture) = lab
+        .extended
+        .as_ref()
+        .filter(|fixture| fixture["portable_fixed"] == true)
+        && method == "item.get"
+        && body["params"]["itemids"].is_array()
+        && body["params"]["selectPreprocessing"] == json!(["type"])
+        && let Some(rows) = envelope["result"].as_array_mut()
+        && let Some(item) = rows
+            .iter_mut()
+            .find(|item| item["itemid"] == fixture["portable_items"][0]["target"])
+    {
+        match lab.changed_evidence.load(Ordering::SeqCst) {
+            101 => {
+                item["hostid"] = fixture["portable_hosts"]
+                    .get(
+                        fixture["portable_items"][1]["host"]
+                            .as_str()
+                            .unwrap_or_default(),
+                    )
+                    .cloned()
+                    .unwrap_or(Value::Null)
+            }
+            102 => item["units"] = json!("synthetic-inconsistent-units"),
+            _ => {}
+        }
+    }
+    if method == "dashboard.get"
+        && lab
+            .extended
+            .as_ref()
+            .is_some_and(|fixture| fixture["portable_fixed"] == true)
+        && body["params"]["filter"]["name"] == json!([format!("{} HTTP portable fixed", lab.title)])
+        && let Some(dashboards) = envelope["result"].as_array_mut()
+    {
+        for dashboard in dashboards {
+            if let Some(widgets) = dashboard["pages"][0]["widgets"].as_array_mut() {
+                widgets.reverse();
+            }
+        }
+    }
     if (dashboard_create || dashboard_update) && lab.drop_response.swap(false, Ordering::SeqCst) {
         assert_eq!(
             envelope["result"]["dashboardids"].as_array().map(Vec::len),
@@ -290,6 +366,37 @@ async fn proxy(
     }
     if let Some(fixture) = &lab.extended {
         match (lab.changed_evidence.load(Ordering::SeqCst), method) {
+            (60 | 61, "item.get") if body["params"]["selectPreprocessing"].is_array() => {
+                let dependent = fixture["dependent_top"] == true;
+                let item = if dependent {
+                    &fixture["dependent_chain"]["middle"]
+                } else {
+                    &fixture["top_column_target"]
+                };
+                if let Some(row) = envelope["result"]
+                    .as_array_mut()
+                    .into_iter()
+                    .flatten()
+                    .find(|row| row["itemid"] == *item)
+                    && lab.changed_evidence.fetch_add(1, Ordering::SeqCst) == 61
+                {
+                    if dependent {
+                        row["preprocessing"][0]["params"] = json!("$.changed");
+                    } else {
+                        row["units"] = json!("ms");
+                    }
+                }
+            }
+            (52, "item.get")
+                if fixture["ambiguous_item"].is_string()
+                    && body["params"]["hostids"][0] == fixture["new_host"] =>
+            {
+                for row in envelope["result"].as_array_mut().into_iter().flatten() {
+                    if row["itemid"] == fixture["ambiguous_item"] {
+                        row["key_"] = fixture["ambiguous_key"].clone();
+                    }
+                }
+            }
             (41, "item.get")
                 if matches!(
                     fixture["mode"].as_str(),
@@ -729,6 +836,7 @@ async fn connect_lab(
         role_revoked: AtomicBool::new(false),
         extended: (!matches!(kind, FixtureKind::Basic)).then(|| fixture.clone()),
         changed_evidence: AtomicUsize::new(0),
+        fixed_update: std::sync::Mutex::new(None),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await

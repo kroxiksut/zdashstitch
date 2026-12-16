@@ -429,6 +429,7 @@ impl AddWidgetEntry {
             id: format!("blueprint-widget-{}", self.seq),
             widget_type: self.widget_type.clone(),
             name: self.name.clone(),
+            header: None,
             registry_state: RegistryState::Known,
             fields,
             layout: Layout::Fixed {

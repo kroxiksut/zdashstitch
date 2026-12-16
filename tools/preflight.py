@@ -1,9 +1,11 @@
 """Reference-only preflight for expansion and grid placement, not a Zabbix adapter.
 
 The Rust adapter owns the VERIFIED target constraints. These defaults are synthetic
-reference constraints for the project-v1 logical grid, not proof of Zabbix limits.
+reference constraints for the portable logical grid, not proof of Zabbix limits.
 """
 from dataclasses import dataclass
+
+from validate import project_dashboards
 
 
 @dataclass(frozen=True)
@@ -56,7 +58,7 @@ def preflight_expansion(project, bindings, limits: Limits | None = None):
     """
     lim = limits or Limits()
     result = []
-    for dashboard in project['dashboards']:
+    for dashboard in project_dashboards(project):
         for page in dashboard['pages']:
             fixed, instances = [], []
             for widget in page['widgets']:

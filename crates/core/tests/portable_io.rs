@@ -9,12 +9,10 @@ use std::{
 use serde::Deserialize;
 use tempfile::tempdir;
 use zdashstitch_core::formats::{
-    CatalogReference, DashboardRotation, LegacyRootSelection, MAX_ARCHIVE_ENTRIES, MAX_FILE_BYTES,
-    MetricCatalog, ProjectRoot, TypedProject, TypedProjectFormat, build_package_bytes,
-    build_typed_package_bytes, build_typed_yaml_bytes, from_yaml_str, load_project_file,
-    load_typed_project_file, package_entry_hashes, read_package, read_package_bytes,
-    read_typed_package, read_typed_package_bytes, to_yaml_string, write_package,
-    write_typed_package,
+    CatalogReference, DashboardRotation, MAX_ARCHIVE_ENTRIES, MAX_FILE_BYTES, MetricCatalog,
+    ProjectRoot, TypedProject, TypedProjectFormat, build_typed_package_bytes,
+    build_typed_yaml_bytes, from_yaml_str, load_typed_project_file, package_entry_hashes,
+    read_typed_package, read_typed_package_bytes, to_yaml_string, write_typed_package,
 };
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
@@ -27,8 +25,8 @@ fn root() -> PathBuf {
 }
 
 #[test]
-fn expanded_graph_series_require_v5_and_round_trip_without_changing_v4() {
-    let fixture = root().join("examples/page-v2.yaml");
+fn expanded_graph_series_round_trip() {
+    let fixture = root().join("examples/page-v5.yaml");
     let mut bundle =
         load_typed_project_file(&fixture).unwrap_or_else(|error| panic!("page: {error}"));
     let ProjectRoot::Page(page) = &mut bundle.project.root else {
@@ -39,15 +37,6 @@ fn expanded_graph_series_require_v5_and_round_trip_without_changing_v4() {
     };
     let row = series[0].clone();
     series.resize(33, row);
-    for old in [
-        TypedProjectFormat::V2,
-        TypedProjectFormat::V3,
-        TypedProjectFormat::V4,
-    ] {
-        bundle.project.format = old;
-        assert!(to_yaml_string(&bundle.project).is_err());
-    }
-    bundle.project.format = TypedProjectFormat::V5;
     let yaml = to_yaml_string(&bundle.project).unwrap_or_else(|error| panic!("YAML: {error}"));
     assert_eq!(
         from_yaml_str::<TypedProject>(&yaml).ok(),
@@ -58,8 +47,8 @@ fn expanded_graph_series_require_v5_and_round_trip_without_changing_v4() {
 }
 
 #[test]
-fn expanded_role_slots_require_v5_and_round_trip() {
-    let fixture = root().join("examples/page-v2.yaml");
+fn expanded_role_slots_round_trip() {
+    let fixture = root().join("examples/page-v5.yaml");
     let mut bundle =
         load_typed_project_file(&fixture).unwrap_or_else(|error| panic!("page: {error}"));
     let role = bundle
@@ -68,20 +57,13 @@ fn expanded_role_slots_require_v5_and_round_trip() {
         .get_mut("system_nodes")
         .unwrap_or_else(|| panic!("role"));
     role.slots = Some((0..257).map(|i| format!("node-{i}")).collect());
-    bundle.project.format = TypedProjectFormat::V4;
-    assert!(to_yaml_string(&bundle.project).is_err());
-    assert_eq!(
-        TypedProjectFormat::for_roles(&bundle.project.roles),
-        TypedProjectFormat::V5
-    );
-    bundle.project.format = TypedProjectFormat::V5;
     let zip = build_typed_package_bytes(&bundle).unwrap_or_else(|error| panic!("ZIP: {error}"));
     assert_eq!(read_typed_package_bytes(&zip).ok(), Some(bundle));
 }
 
 #[test]
-fn expanded_role_count_requires_v5() {
-    let fixture = root().join("examples/page-v2.yaml");
+fn expanded_role_count_round_trips() {
+    let fixture = root().join("examples/page-v5.yaml");
     let mut bundle =
         load_typed_project_file(&fixture).unwrap_or_else(|error| panic!("page: {error}"));
     let sample = bundle
@@ -96,20 +78,13 @@ fn expanded_role_count_requires_v5() {
             .roles
             .insert(format!("role-{i}"), sample.clone());
     }
-    bundle.project.format = TypedProjectFormat::V4;
-    assert!(to_yaml_string(&bundle.project).is_err());
-    assert_eq!(
-        TypedProjectFormat::for_roles(&bundle.project.roles),
-        TypedProjectFormat::V5
-    );
-    bundle.project.format = TypedProjectFormat::V5;
     let zip = build_typed_package_bytes(&bundle).unwrap_or_else(|error| panic!("ZIP: {error}"));
     assert_eq!(read_typed_package_bytes(&zip).ok(), Some(bundle));
 }
 
 #[test]
-fn expanded_catalog_package_requires_v5_and_exact_manifest() {
-    let fixture = root().join("examples/page-v2.yaml");
+fn expanded_catalog_package_requires_exact_manifest() {
+    let fixture = root().join("examples/page-v5.yaml");
     let mut bundle =
         load_typed_project_file(&fixture).unwrap_or_else(|error| panic!("page: {error}"));
     let sample = bundle
@@ -128,13 +103,6 @@ fn expanded_catalog_package_requires_v5_and_exact_manifest() {
         });
         bundle.catalogs.insert(id, catalog);
     }
-    bundle.project.format = TypedProjectFormat::V4;
-    assert!(build_typed_package_bytes(&bundle).is_err());
-    assert_eq!(
-        TypedProjectFormat::for_catalogs(&bundle.project.catalogs),
-        TypedProjectFormat::V5
-    );
-    bundle.project.format = TypedProjectFormat::V5;
     let zip = build_typed_package_bytes(&bundle).unwrap_or_else(|error| panic!("ZIP: {error}"));
     assert_eq!(read_typed_package_bytes(&zip).ok(), Some(bundle.clone()));
     assert_eq!(
@@ -181,12 +149,12 @@ fn expanded_catalog_package_requires_v5_and_exact_manifest() {
 
 #[test]
 fn dashboard_rotation_is_versioned_and_survives_yaml_and_zip() {
-    let fixture = root().join("examples/dashboard-v3.yaml");
+    let fixture = root().join("examples/dashboard-rotation-v5.yaml");
     let source = load_typed_project_file(&fixture).unwrap_or_else(|error| panic!("v3: {error}"));
     let ProjectRoot::Dashboard(root) = &source.project.root else {
         panic!("dashboard root")
     };
-    assert_eq!(source.project.format, TypedProjectFormat::V3);
+    assert_eq!(source.project.format, TypedProjectFormat::V5);
     assert_eq!(
         root.rotation,
         Some(DashboardRotation {
@@ -208,17 +176,6 @@ fn dashboard_rotation_is_versioned_and_survives_yaml_and_zip() {
         assert_eq!(parsed.ok().as_ref(), Some(&bundle.project));
         let zip = build_typed_package_bytes(&bundle).unwrap_or_else(|error| panic!("zip: {error}"));
         assert_eq!(read_typed_package_bytes(&zip).ok(), Some(bundle.clone()));
-        assert_eq!(
-            read_package_bytes(&zip).err().map(|error| error.code()),
-            Some("project_format")
-        );
-        bundle.project.format = TypedProjectFormat::V2;
-        assert_eq!(
-            build_typed_package_bytes(&bundle)
-                .err()
-                .map(|error| error.code()),
-            Some("dashboard_rotation")
-        );
     }
     let yaml = fs::read_to_string(fixture)
         .unwrap_or_else(|error| panic!("read example: {error}"))
@@ -231,21 +188,17 @@ fn dashboard_rotation_is_versioned_and_survives_yaml_and_zip() {
             "rotation:\n    auto_start: false\n    display_period: 120",
             "rotation: null",
         ),
-        yaml.replace(
-            "  rotation:\n    auto_start: false\n    display_period: 120\n",
-            "",
-        ),
     ] {
         assert!(from_yaml_str::<TypedProject>(&broken).is_err());
     }
 }
 
 #[test]
-fn v4_page_display_period_survives_yaml_and_zip_and_requires_v4() {
-    let fixture = root().join("examples/page-v4.yaml");
+fn page_display_period_survives_yaml_and_zip() {
+    let fixture = root().join("examples/page-period-v5.yaml");
     let mut bundle =
         load_typed_project_file(&fixture).unwrap_or_else(|error| panic!("v4: {error}"));
-    assert_eq!(bundle.project.format, TypedProjectFormat::V4);
+    assert_eq!(bundle.project.format, TypedProjectFormat::V5);
     for period in [0, 10, 30, 60, 120, 600, 1800, 3600] {
         let ProjectRoot::Page(page) = &mut bundle.project.root else {
             panic!("page root");
@@ -258,16 +211,6 @@ fn v4_page_display_period_survives_yaml_and_zip_and_requires_v4() {
         );
         let zip = build_typed_package_bytes(&bundle).unwrap_or_else(|error| panic!("ZIP: {error}"));
         assert_eq!(read_typed_package_bytes(&zip).ok(), Some(bundle.clone()));
-        for format in [TypedProjectFormat::V2, TypedProjectFormat::V3] {
-            let mut older = bundle.clone();
-            older.project.format = format;
-            assert_eq!(
-                build_typed_package_bytes(&older)
-                    .err()
-                    .map(|error| error.code()),
-                Some("page_display_period")
-            );
-        }
     }
     let yaml = fs::read_to_string(fixture).unwrap_or_else(|error| panic!("read example: {error}"));
     for invalid in ["null", "true", "'60'", "60.0", "15", "-1", "3601"] {
@@ -281,75 +224,28 @@ fn v4_page_display_period_survives_yaml_and_zip_and_requires_v4() {
 }
 
 #[test]
-fn mixed_catalog_versions_round_trip_in_both_project_packages() {
-    let mut legacy = read_package(&root().join("examples/db-pilot-package.zip"))
-        .unwrap_or_else(|error| panic!("legacy package: {error}"));
-    let catalog: MetricCatalog = from_yaml_str(
-        &fs::read_to_string(root().join("fixtures/formats/v2/positive/json-mixed-catalog.yaml"))
-            .unwrap_or_else(|error| panic!("catalog fixture: {error}")),
-    )
+fn mixed_catalog_versions_round_trip() {
+    let mut bundle = read_typed_package(&root().join("examples/db-pilot-package.zip"))
+        .unwrap_or_else(|error| panic!("portable package: {error}"));
+    let catalog: MetricCatalog = from_yaml_str(&read_text(
+        "fixtures/formats/v5/positive/json-mixed-catalog.yaml",
+    ))
     .unwrap_or_else(|error| panic!("catalog: {error}"));
-    legacy.catalogs.insert("linux".to_owned(), catalog.clone());
-    let raw = build_package_bytes(&legacy).unwrap_or_else(|error| panic!("legacy build: {error}"));
-    assert_eq!(
-        read_package_bytes(&raw).unwrap_or_else(|error| panic!("legacy reopen: {error}")),
-        legacy
-    );
-
-    let typed = legacy
-        .migrate(&LegacyRootSelection::Page {
-            dashboard_id: "db-pilot".to_owned(),
-            page_id: "operating-system".to_owned(),
-        })
-        .unwrap_or_else(|error| panic!("migration: {error}"));
-    let raw =
-        build_typed_package_bytes(&typed).unwrap_or_else(|error| panic!("typed build: {error}"));
-    assert_eq!(
-        read_typed_package_bytes(&raw).unwrap_or_else(|error| panic!("typed reopen: {error}")),
-        typed
-    );
-    assert_eq!(typed.catalogs["linux"], catalog);
+    bundle.catalogs.insert("linux".to_owned(), catalog);
+    let raw = build_typed_package_bytes(&bundle).unwrap_or_else(|error| panic!("build: {error}"));
+    assert_eq!(read_typed_package_bytes(&raw).ok(), Some(bundle));
 }
 
 #[test]
-fn legacy_package_migration_keeps_explicit_root_and_catalogs() {
-    let source = read_package(&root().join("examples/db-pilot-package.zip"))
-        .unwrap_or_else(|error| panic!("legacy package: {error}"));
-    for selection in [
-        LegacyRootSelection::Dashboard {
-            dashboard_id: "db-pilot".to_owned(),
-        },
-        LegacyRootSelection::Page {
-            dashboard_id: "db-pilot".to_owned(),
-            page_id: "clickhouse".to_owned(),
-        },
-    ] {
-        let migrated = source
-            .migrate(&selection)
-            .unwrap_or_else(|error| panic!("migration: {error}"));
-        match selection {
-            LegacyRootSelection::Dashboard { .. } => {
-                assert!(matches!(migrated.project.root, ProjectRoot::Dashboard(_)))
-            }
-            LegacyRootSelection::Page { .. } => {
-                assert!(matches!(migrated.project.root, ProjectRoot::Page(_)))
-            }
-        }
-        assert_eq!(migrated.catalogs, source.catalogs);
-        let bytes =
-            build_typed_package_bytes(&migrated).unwrap_or_else(|error| panic!("export: {error}"));
-        assert_eq!(
-            read_typed_package_bytes(&bytes).unwrap_or_else(|error| panic!("reopen: {error}")),
-            migrated
-        );
-    }
-    let error = source
-        .migrate(&LegacyRootSelection::Dashboard {
-            dashboard_id: "missing".to_owned(),
-        })
-        .err()
-        .unwrap_or_else(|| panic!("missing root must fail"));
-    assert_eq!(error.code(), "legacy_root_not_found");
+fn experimental_package_is_rejected() {
+    let raw = fs::read(root().join("fixtures/formats/v1/legacy-db-pilot-package.zip"))
+        .unwrap_or_else(|error| panic!("historical fixture: {error}"));
+    assert_eq!(
+        read_typed_package_bytes(&raw)
+            .err()
+            .map(|error| error.code()),
+        Some("project_format")
+    );
 }
 
 fn project_path() -> PathBuf {
@@ -403,7 +299,7 @@ fn entry_hashes_cover_uncompressed_bytes_and_reject_unsafe_names() {
 
 #[test]
 fn standalone_yaml_round_trips_only_without_catalogs() {
-    let bundle = load_typed_project_file(&root().join("examples/clock-page-v2.yaml"))
+    let bundle = load_typed_project_file(&root().join("examples/clock-page-v5.yaml"))
         .unwrap_or_else(|error| panic!("fixture: {error}"));
     let raw = build_typed_yaml_bytes(&bundle).unwrap_or_else(|error| panic!("yaml: {error}"));
     let project: zdashstitch_core::formats::TypedProject =
@@ -412,7 +308,7 @@ fn standalone_yaml_round_trips_only_without_catalogs() {
         )
         .unwrap_or_else(|error| panic!("parse: {error}"));
     assert_eq!(project, bundle.project);
-    let with_catalog = load_typed_project_file(&root().join("examples/page-v2.yaml"))
+    let with_catalog = load_typed_project_file(&root().join("examples/page-v5.yaml"))
         .unwrap_or_else(|error| panic!("catalog fixture: {error}"));
     assert_eq!(
         build_typed_yaml_bytes(&with_catalog)
@@ -439,28 +335,29 @@ fn make_symlink_zip() -> Vec<u8> {
 
 #[test]
 fn directory_and_data_only_zip_round_trip_without_network_or_extraction() {
-    let bundle = load_project_file(&project_path())
+    let bundle = load_typed_project_file(&project_path())
         .unwrap_or_else(|error| panic!("DB Pilot directory must load: {error}"));
-    let raw = build_package_bytes(&bundle)
+    let raw = build_typed_package_bytes(&bundle)
         .unwrap_or_else(|error| panic!("DB Pilot package must build: {error}"));
     assert!(raw.starts_with(b"PK"));
-    let decoded = read_package_bytes(&raw)
+    let decoded = read_typed_package_bytes(&raw)
         .unwrap_or_else(|error| panic!("built package must reopen: {error}"));
     assert_eq!(bundle, decoded);
 
-    let existing = read_package(&root().join("examples/db-pilot-package.zip"))
+    let existing = read_typed_package(&root().join("examples/db-pilot-package.zip"))
         .unwrap_or_else(|error| panic!("reference package must load: {error}"));
     assert_eq!(bundle, existing);
 
     let output = tempdir().unwrap_or_else(|error| panic!("cannot create test directory: {error}"));
     let package = output.path().join("db-pilot.zip");
-    write_package(&bundle, &package)
+    write_typed_package(&bundle, &package)
         .unwrap_or_else(|error| panic!("cannot publish package: {error}"));
     assert_eq!(
         bundle,
-        read_package(&package).unwrap_or_else(|error| panic!("cannot reopen package: {error}"))
+        read_typed_package(&package)
+            .unwrap_or_else(|error| panic!("cannot reopen package: {error}"))
     );
-    let second = write_package(&bundle, &package)
+    let second = write_typed_package(&bundle, &package)
         .err()
         .unwrap_or_else(|| panic!("existing output must not be overwritten"));
     assert_eq!(second.code(), "destination_exists");
@@ -480,11 +377,11 @@ fn directory_and_data_only_zip_round_trip_without_network_or_extraction() {
 #[test]
 fn typed_dashboard_and_page_packages_keep_root_kind() {
     for relative in [
-        "examples/dashboard-v2.yaml",
-        "examples/page-v2.yaml",
-        "examples/clock-page-v2.yaml",
-        "examples/global-view-v2.yaml",
-        "fixtures/formats/v2/positive/unknown-widget.yaml",
+        "examples/dashboard-v5.yaml",
+        "examples/page-v5.yaml",
+        "examples/clock-page-v5.yaml",
+        "examples/global-view-v5.yaml",
+        "fixtures/formats/v5/positive/unknown-widget.yaml",
     ] {
         let bundle = load_typed_project_file(&root().join(relative))
             .unwrap_or_else(|error| panic!("typed project must load: {error}"));
@@ -503,7 +400,7 @@ fn typed_dashboard_and_page_packages_keep_root_kind() {
 #[test]
 fn dynamic_patterns_round_trip_and_require_declared_roles() {
     let mut bundle =
-        load_typed_project_file(&root().join("fixtures/formats/v2/positive/dynamic-pattern.yaml"))
+        load_typed_project_file(&root().join("fixtures/formats/v5/positive/dynamic-pattern.yaml"))
             .unwrap_or_else(|error| panic!("load: {error}"));
     let bytes =
         build_typed_package_bytes(&bundle).unwrap_or_else(|error| panic!("package: {error}"));
@@ -517,7 +414,7 @@ fn dynamic_patterns_round_trip_and_require_declared_roles() {
         Some("unknown_role")
     );
     let mut bundle =
-        load_typed_project_file(&root().join("fixtures/formats/v2/positive/dynamic-pattern.yaml"))
+        load_typed_project_file(&root().join("fixtures/formats/v5/positive/dynamic-pattern.yaml"))
             .unwrap_or_else(|error| panic!("load: {error}"));
     let zdashstitch_core::formats::ProjectRoot::Page(page) = &mut bundle.project.root else {
         panic!("page")
@@ -546,7 +443,7 @@ fn dynamic_patterns_round_trip_and_require_declared_roles() {
 
 #[test]
 fn typed_package_is_atomically_written_without_overwrite() {
-    let bundle = load_typed_project_file(&root().join("examples/page-v2.yaml"))
+    let bundle = load_typed_project_file(&root().join("examples/page-v5.yaml"))
         .unwrap_or_else(|error| panic!("typed project must load: {error}"));
     let output = tempdir().unwrap_or_else(|error| panic!("cannot create test directory: {error}"));
     let destination = output.path().join("page.zip");
@@ -572,20 +469,18 @@ struct NegativeCase {
     #[serde(rename = "type")]
     case_type: String,
     file: Option<String>,
-    source: Option<String>,
-    reader: Option<String>,
     code: String,
 }
 
 #[test]
-fn shared_v2_negative_cases_have_stable_codes() {
+fn shared_v5_negative_cases_have_stable_codes() {
     let cases: Vec<NegativeCase> =
-        serde_json::from_str(&read_text("fixtures/formats/v2/negative-cases.json"))
+        serde_json::from_str(&read_text("fixtures/formats/v5/negative-cases.json"))
             .unwrap_or_else(|error| panic!("negative case manifest must parse: {error}"));
     for case in cases {
         let error = match case.case_type.as_str() {
             "document" => load_typed_project_file(
-                &root().join("fixtures/formats/v2").join(
+                &root().join("fixtures/formats/v5").join(
                     case.file
                         .as_deref()
                         .unwrap_or_else(|| panic!("{} has no file", case.name)),
@@ -593,32 +488,6 @@ fn shared_v2_negative_cases_have_stable_codes() {
             )
             .err()
             .unwrap_or_else(|| panic!("{} must fail", case.name)),
-            "package" => {
-                let source = case
-                    .source
-                    .as_deref()
-                    .unwrap_or_else(|| panic!("{} has no source", case.name));
-                let raw = if source.ends_with("db-pilot.yaml") {
-                    let bundle = load_project_file(&root().join(source))
-                        .unwrap_or_else(|error| panic!("cannot load {source}: {error}"));
-                    build_package_bytes(&bundle)
-                        .unwrap_or_else(|error| panic!("cannot package {source}: {error}"))
-                } else {
-                    let bundle = load_typed_project_file(&root().join(source))
-                        .unwrap_or_else(|error| panic!("cannot load {source}: {error}"));
-                    build_typed_package_bytes(&bundle)
-                        .unwrap_or_else(|error| panic!("cannot package {source}: {error}"))
-                };
-                match case.reader.as_deref() {
-                    Some("v1") => read_package_bytes(&raw)
-                        .err()
-                        .unwrap_or_else(|| panic!("{} must fail", case.name)),
-                    Some("v2") => read_typed_package_bytes(&raw)
-                        .err()
-                        .unwrap_or_else(|| panic!("{} must fail", case.name)),
-                    _ => panic!("{} has an unknown reader", case.name),
-                }
-            }
             _ => panic!("{} has an unknown case type", case.name),
         };
         assert_eq!(error.code(), case.code, "case {}", case.name);
@@ -632,7 +501,7 @@ fn archive_path_type_count_size_and_ratio_policies_fail_closed() {
         CompressionMethod::Stored,
     );
     assert_eq!(
-        read_package_bytes(&traversal)
+        read_typed_package_bytes(&traversal)
             .err()
             .unwrap_or_else(|| panic!("traversal archive must fail"))
             .code(),
@@ -641,7 +510,7 @@ fn archive_path_type_count_size_and_ratio_policies_fail_closed() {
 
     let unexpected = make_zip(&[("token.txt", b"secret")], CompressionMethod::Stored);
     assert_eq!(
-        read_package_bytes(&unexpected)
+        read_typed_package_bytes(&unexpected)
             .err()
             .unwrap_or_else(|| panic!("unexpected entry must fail"))
             .code(),
@@ -649,7 +518,7 @@ fn archive_path_type_count_size_and_ratio_policies_fail_closed() {
     );
 
     assert_eq!(
-        read_package_bytes(&make_symlink_zip())
+        read_typed_package_bytes(&make_symlink_zip())
             .err()
             .unwrap_or_else(|| panic!("symlink entry must fail"))
             .code(),
@@ -665,7 +534,7 @@ fn archive_path_type_count_size_and_ratio_policies_fail_closed() {
         .collect();
     let too_many = make_zip(&entries, CompressionMethod::Stored);
     assert_eq!(
-        read_package_bytes(&too_many)
+        read_typed_package_bytes(&too_many)
             .err()
             .unwrap_or_else(|| panic!("entry-count overflow must fail"))
             .code(),
@@ -678,7 +547,7 @@ fn archive_path_type_count_size_and_ratio_policies_fail_closed() {
         CompressionMethod::Stored,
     );
     assert_eq!(
-        read_package_bytes(&oversized)
+        read_typed_package_bytes(&oversized)
             .err()
             .unwrap_or_else(|| panic!("oversized entry must fail"))
             .code(),
@@ -691,7 +560,7 @@ fn archive_path_type_count_size_and_ratio_policies_fail_closed() {
         CompressionMethod::Deflated,
     );
     assert_eq!(
-        read_package_bytes(&ratio)
+        read_typed_package_bytes(&ratio)
             .err()
             .unwrap_or_else(|| panic!("extreme compression ratio must fail"))
             .code(),
@@ -709,7 +578,7 @@ fn yaml_aliases_and_missing_catalogs_are_rejected_before_use() {
         CompressionMethod::Stored,
     );
     assert_eq!(
-        read_package_bytes(&alias)
+        read_typed_package_bytes(&alias)
             .err()
             .unwrap_or_else(|| panic!("YAML aliases must fail"))
             .code(),
@@ -720,7 +589,7 @@ fn yaml_aliases_and_missing_catalogs_are_rejected_before_use() {
         .unwrap_or_else(|error| panic!("cannot read project fixture: {error}"));
     let missing_catalog = make_zip(&[("project.yaml", &project)], CompressionMethod::Stored);
     assert_eq!(
-        read_package_bytes(&missing_catalog)
+        read_typed_package_bytes(&missing_catalog)
             .err()
             .unwrap_or_else(|| panic!("missing catalogs must fail"))
             .code(),
@@ -736,7 +605,7 @@ fn filesystem_links_are_not_followed() {
     if !create_file_symlink(&project_path(), &linked) {
         return;
     }
-    assert!(load_project_file(&linked).is_err());
+    assert!(load_typed_project_file(&linked).is_err());
 }
 
 #[cfg(unix)]
@@ -764,7 +633,7 @@ fn read_text(relative: &str) -> String {
 #[test]
 fn file_and_package_readers_reject_duplicate_keys_and_aliases() {
     let v1 = read_text("examples/db-pilot.yaml");
-    let v2 = read_text("examples/page-v2.yaml");
+    let v2 = read_text("examples/page-v5.yaml");
     let cases = [
         (
             "v1",
@@ -795,17 +664,8 @@ fn file_and_package_readers_reject_duplicate_keys_and_aliases() {
             &[("project.yaml", text.as_bytes())],
             CompressionMethod::Stored,
         );
-        let (file, package) = if reader == "v1" {
-            (
-                load_project_file(&path).err(),
-                read_package_bytes(&raw).err(),
-            )
-        } else {
-            (
-                load_typed_project_file(&path).err(),
-                read_typed_package_bytes(&raw).err(),
-            )
-        };
+        let file = load_typed_project_file(&path).err();
+        let package = read_typed_package_bytes(&raw).err();
         let file = file.unwrap_or_else(|| panic!("{reader} file must fail with {code}"));
         assert_eq!(file.code(), code, "{reader} file: {file}");
         let package = package.unwrap_or_else(|| panic!("{reader} package must fail with {code}"));

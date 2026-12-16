@@ -162,7 +162,7 @@ def test_b10_named_slot_valid_for_many():
         shutil.copytree(ROOT/'examples/metrics',p/'metrics')
         d=copy.deepcopy(PROJECT)
         d['roles']['keeper_nodes']['slots']=['keeper_a','keeper_b']
-        w=d['dashboards'][0]['pages'][1]['widgets'][-1]
+        w=d['root']['pages'][1]['widgets'][-1]
         w['expansion']='single'
         w['hosts']={'role':'keeper_nodes','selection':'slot','slot_id':'keeper_a'}
         path=p/'project.yaml'
@@ -254,7 +254,7 @@ def test_package_rejects_oversized_entry(tmp_path):
 
 def test_build_schemas_is_reproducible(tmp_path):
     # Checked separately in CI: run build_schemas.py and verify no git diff.
-    for name in ('project-v1','metrics-v1','local-bindings-v1','deployment-state-v1'):
+    for name in ('project-v5','metrics-v1','local-bindings-v1','deployment-state-v1'):
         obj=schema(name+'.schema.json')
         assert obj['$schema']=='https://json-schema.org/draft/2020-12/schema'
 
@@ -262,7 +262,7 @@ def test_build_schemas_is_reproducible(tmp_path):
 def test_package_rejects_lzma_method(tmp_path):
     target=tmp_path/'lzma.zip'
     with zipfile.ZipFile(target,'w',compression=zipfile.ZIP_LZMA) as z:
-        z.writestr('project.yaml','format: zdashstitch.project/v1')
+        z.writestr('project.yaml','format: zdashstitch.project/v5')
     with pytest.raises(ValueError,match='Unsupported archive compression'):
         validate_package(target)
 

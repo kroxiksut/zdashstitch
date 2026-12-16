@@ -8,6 +8,7 @@
   import type { PublicationStore, RecoveryStore } from '../publication/store.svelte';
   import RecoveryBanner from '../publication/RecoveryBanner.svelte';
   import SaveCopyPublication from '../publication/SaveCopyPublication.svelte';
+  import FixedGraphRows from '../publication/FixedGraphRows.svelte';
   import StylePublication from '../publication/StylePublication.svelte';
   import { copyDraftName, copyNaming } from '../workcopy/server';
   import { createHttpWorkcopyClients, type PortableConversionOutcome } from '../workcopy/client';
@@ -64,7 +65,7 @@
     /** Opaque ID of the active connection profile, if any. */
     activeConnectionId?: string | null;
     /** Profile name, mode, version and address of the active connection, for publication. */
-    connection?: { name: string; mode: LocalizedText; writable?: boolean; version?: string | null; endpoint?: string | null; localId?: string | null } | null;
+    connection?: { name: string; mode: LocalizedText; writable?: boolean; version?: string | null; endpoint?: string | null; localId?: string | null; contextGeneration?: number } | null;
     /** DEMO build: synthetic data stands in for the server reads. */
     demo?: boolean;
     /** Steps 1, 4 and 5 of «Публикация» (P2-04F). */
@@ -101,6 +102,7 @@
   const { drafts: draftClient, portable, refreshGraphNames } = createHttpWorkcopyClients();
   let namesBusy = $state(false);
   let namesFailed = $state(false);
+  let fixedCopyRevision = $state(0);
   async function updateGraphNames(): Promise<void> {
     if (!activeConnectionId || namesBusy) return;
     namesBusy = true; namesFailed = false;
@@ -112,6 +114,14 @@
     const id = localId;
     const loaded = await draftClient.load(id);
     if (id === localId && loaded.status === 'ready') refreshed = loaded.draft;
+  }
+  function copyCompositionChanged(): void {
+    fixedCopyRevision += 1;
+    void refreshCopy();
+    if (replaceHost?.localId === localId) {
+      void replaceHost.load();
+      if (serverReads) void replaceHost.loadInventory();
+    }
   }
   // Server reads for bindings go only through the connection the copy was made with.
   const serverReads = $derived(
@@ -231,7 +241,7 @@
           clonePath={!demo && replaceHost && draft.kind === 'dashboard' && draft.origin === 'server_copy' && draft.source?.server_version === '8.0.0' ? draftPath(localId, 'bindings') : undefined}
           copyStyle={draft.origin === 'server_copy' && draft.source?.server_version ? { id: draft.local_id, serverVersion: draft.source.server_version } : undefined}
           copyBlueprint={!demo && draft.origin === 'server_copy' && draft.source?.server_version
-            ? { id: draft.local_id, serverVersion: draft.source.server_version, connected: serverReads, onchanged: () => void refreshCopy() } : undefined} />
+            ? { id: draft.local_id, serverVersion: draft.source.server_version, connected: serverReads, onchanged: copyCompositionChanged } : undefined} />
       {:else if section === 'bindings' && replaceHost}
         {#if !demo && draft.kind === 'dashboard' && draft.origin === 'server_copy'}
           {#key localId}
@@ -250,7 +260,13 @@
         {:else if recovery}
           <RecoveryBanner {i18n} store={recovery} {localId} {profileName} {draftName} activeConnectionId={activeConnectionId} />
         {/if}
-        {#key localId}
+        {#if serverReads && activeConnectionId && draft.pages.some((page) => page.widgets.some((widget) =>
+          widget.graph_appearance?.datasets?.some((dataset) => dataset.host_patterns.length && dataset.item_patterns.length)))}
+          {#key `${localId}:${activeConnectionId}:${connection?.contextGeneration}`}
+            <FixedGraphRows {i18n} {localId} connectionId={activeConnectionId} onchanged={copyCompositionChanged} />
+          {/key}
+        {/if}
+        {#key `${localId}:${activeConnectionId}:${connection?.contextGeneration}:${fixedCopyRevision}`}
           <SaveCopyPublication {i18n} {localId} sourceName={draft.name}
             connected={serverReads && connection?.version === '8.0.0'} writable={serverReads && connection?.version === '8.0.0' && connection.writable === true} />
         {/key}

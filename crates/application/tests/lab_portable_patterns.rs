@@ -57,7 +57,7 @@ async fn pattern_review_includes_visible_unselected_hosts() {
         .nth(2)
         .unwrap_or_else(|| panic!("root"));
     let mut bundle = zdashstitch_core::formats::load_typed_project_file(
-        &root.join("fixtures/formats/v2/positive/dynamic-pattern.yaml"),
+        &root.join("fixtures/formats/v5/positive/dynamic-pattern.yaml"),
     )
     .unwrap_or_else(|_| panic!("fixture"));
     let ProjectRoot::Page(page) = &mut bundle.project.root else {

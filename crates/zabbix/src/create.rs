@@ -80,6 +80,13 @@ use crate::{
 };
 
 mod clone_8_0;
+pub use clone_8_0::fixed_graph::{FixedGraphReview, FixedGraphRow, FixedGraphSelection};
+pub use clone_8_0::portable_fixed::FixedGlobalViewItem;
+pub use clone_8_0::top_hosts_replacement::{FixedTopHosts, TopHostsEvidence};
+
+pub(crate) fn has_fixed_global_view_shape(document: &Value) -> bool {
+    clone_8_0::fixed_graph::readback_fingerprint(document).is_some()
+}
 pub(crate) mod graph_8_0;
 mod portable_update;
 pub use graph_8_0::MAX_PORTABLE_GRAPH_PAGES;
@@ -283,6 +290,7 @@ pub struct VerifiedDashboardCreate {
     portable: bool,
     scoped_graph: Option<graph_8_0::ScopedGraphCreate>,
     scoped_clone: Option<clone_8_0::ScopedCloneCreate>,
+    scoped_portable_fixed: Option<clone_8_0::portable_fixed::ScopedCreate>,
     access: Option<crate::dashboard_access::VerifiedAccess>,
     connection_id: String,
     source_dashboardid: String,
@@ -319,6 +327,11 @@ impl VerifiedDashboardCreate {
             .as_ref()
             .map(graph_8_0::ScopedGraphCreate::contract)
             .or_else(|| self.scoped_clone.as_ref().map(|_| clone_8_0::CONTRACT))
+            .or_else(|| {
+                self.scoped_portable_fixed
+                    .as_ref()
+                    .map(clone_8_0::portable_fixed::ScopedCreate::contract)
+            })
     }
 
     pub fn copies_visible_access_only(&self) -> bool {
@@ -921,6 +934,25 @@ pub fn eight_zero_copy_additions_requirements(
     eight_zero_snapshot_copy_requirements(source, name, true)
 }
 
+#[doc(hidden)]
+pub fn eight_zero_fixed_graph_copy_requirements(
+    source: &VersionedDashboardSnapshot,
+    name: &str,
+) -> std::result::Result<CreateRequirements, CreateRejection> {
+    if !graph_8_0::exact_version(source.server_version())
+        || clone_8_0::fixed_graph::source_shape(source).is_none()
+    {
+        return Err(
+            CreateRejection::new(CreateRejectionCode::ContractUnverified)
+                .with("contract", clone_8_0::CONTRACT),
+        );
+    }
+    let mut requirements = prepare(source, CreateScope::Dashboard, name)?.requirements;
+    requirements.contracts.clear();
+    requirements.unknown_widgets.clear();
+    Ok(requirements)
+}
+
 fn eight_zero_snapshot_copy_requirements(
     local: &VersionedDashboardSnapshot,
     name: &str,
@@ -1004,6 +1036,7 @@ pub fn verify_dashboard_create_for(
         portable: false,
         scoped_graph: None,
         scoped_clone: None,
+        scoped_portable_fixed: None,
         access: None,
         connection_id: local.connection_id().to_owned(),
         source_dashboardid: local.dashboard_id().to_owned(),
@@ -1056,6 +1089,7 @@ pub fn verify_portable_dashboard_create(
         portable: true,
         scoped_graph: None,
         scoped_clone: None,
+        scoped_portable_fixed: None,
         access: None,
         connection_id: connection_id.to_owned(),
         source_dashboardid: String::new(),
@@ -1352,7 +1386,9 @@ pub fn check_created_dashboard(
     }
     let scoped_fingerprint = graph_8_0::exact_version(snapshot.server_version())
         .then(|| {
-            graph_8_0::repeated_item_readback_fingerprint(raw)
+            clone_8_0::portable_fixed::readback_fingerprint(raw)
+                .filter(|fingerprint| fingerprint == &expectation.content_fingerprint)
+                .or_else(|| graph_8_0::repeated_item_readback_fingerprint(raw))
                 .or_else(|| graph_8_0::graph_and_repeated_items_readback_fingerprint(raw))
                 .or_else(|| graph_8_0::shared_mixed::readback_fingerprint(raw))
                 .or_else(|| graph_8_0::appearance_readback_fingerprint(raw))
@@ -1360,6 +1396,7 @@ pub fn check_created_dashboard(
                 .or_else(|| graph_8_0::dynamic_group::readback_fingerprint(raw))
                 .or_else(|| graph_8_0::linked_period::readback_fingerprint(raw))
                 .or_else(|| graph_8_0::ordinary_linked::readback_fingerprint(raw))
+                .or_else(|| clone_8_0::fixed_graph::readback_fingerprint(raw))
         })
         .flatten();
     let fingerprint = if scoped_fingerprint.as_ref() == Some(&expectation.content_fingerprint) {
@@ -1562,6 +1599,14 @@ fn created_dashboard_observation_fingerprint(
             == expected
         && let Ok(fingerprint) = snapshot
             .fingerprint_with_canonical_fields(b"zdashstitch-created-dynamic-graph-group-v1\0")
+    {
+        return fingerprint;
+    }
+    if graph_8_0::exact_version(snapshot.server_version())
+        && clone_8_0::portable_fixed::readback_fingerprint(snapshot.raw_api_document()).as_deref()
+            == expected
+        && let Ok(fingerprint) = snapshot
+            .fingerprint_with_canonical_order(b"zdashstitch-created-fixed-graph-observation-v1\0")
     {
         return fingerprint;
     }
@@ -1792,6 +1837,22 @@ impl ReadWriteGateway {
             CreateRejection::new(CreateRejectionCode::ContractUnverified)
                 .with("contract", crate::dashboard_access::CONTRACT)
         };
+        if create.scoped_portable_fixed.is_some() {
+            if selection.private == Some(false)
+                || selection.owner.is_some()
+                || selection
+                    .users
+                    .as_ref()
+                    .is_some_and(|users| !users.is_empty())
+                || selection
+                    .groups
+                    .as_ref()
+                    .is_some_and(|groups| !groups.is_empty())
+            {
+                return Err(unverified());
+            }
+            return Ok(create);
+        }
         let scoped = create.scoped_graph.as_ref().ok_or_else(unverified)?;
         if scoped.is_update_only() {
             return Err(unverified());
@@ -1956,6 +2017,7 @@ impl ReadWriteGateway {
         // The copy contracts are always required, whatever the plan lists.
         if create.scoped_graph.is_none()
             && create.scoped_clone.is_none()
+            && create.scoped_portable_fixed.is_none()
             && let Some(contract) = CreateContract::COPY
                 .iter()
                 .chain(create.requirements.contracts.iter())
@@ -2005,6 +2067,7 @@ impl ReadWriteGateway {
         }
         if create.portable
             && create.scoped_graph.is_none()
+            && create.scoped_portable_fixed.is_none()
             && !matches!(self.reader().dashboard_create_permission().await, Ok(true))
         {
             return DashboardCreateOutcome::FailedBeforeSend(
@@ -2059,6 +2122,18 @@ impl ReadWriteGateway {
             if !scoped.recheck(self).await {
                 return DashboardCreateOutcome::FailedBeforeSend(
                     CreateSendRefusal::CreatePermissionUnverified,
+                );
+            }
+            if !scoped.reserve_send() {
+                return DashboardCreateOutcome::FailedBeforeSend(
+                    CreateSendRefusal::AuthorityChanged,
+                );
+            }
+        }
+        if let Some(scoped) = &create.scoped_portable_fixed {
+            if !scoped.recheck(self.reader()).await {
+                return DashboardCreateOutcome::FailedBeforeSend(
+                    CreateSendRefusal::BindingsChanged,
                 );
             }
             if !scoped.reserve_send() {

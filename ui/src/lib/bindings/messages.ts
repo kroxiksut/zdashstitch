@@ -6,7 +6,7 @@ import type { LocalizedText } from '../components';
 import type { I18n } from '../i18n';
 import { workcopyCodeText } from '../workcopy/messages';
 import type { IconName } from '../components';
-import type { Applicability, ChangeState, DecisionKind, Finding, FindingGroup, MatchStatus, ReferenceKind, RowCheck } from './model';
+import type { Applicability, BindingRow, ChangeState, DecisionKind, Finding, FindingGroup, MatchStatus, ReferenceKind, RowCheck } from './model';
 
 type Params = Readonly<Record<string, string>>;
 
@@ -19,8 +19,12 @@ export const MATCH_SHORT: Readonly<Record<MatchStatus, LocalizedText>> = {
   ambiguous: { id: 'bindings.match_short.ambiguous' },
   missing: { id: 'bindings.match_short.missing' },
   unresolved_lld: { id: 'bindings.match_short.unresolved_lld' },
-  denied: { id: 'bindings.match_short.denied' }
+  denied: { id: 'bindings.change.unresolved' }
 };
+
+export function hasTopHostsColumnIssue(row: BindingRow): boolean {
+  return row.reasons.includes('top_hosts_columns_unverified') || row.reasons.includes('top_hosts_columns_unsupported');
+}
 
 export const MATCH_LONG: Readonly<Record<MatchStatus, LocalizedText>> = {
   exact: { id: 'bindings.match.exact' },
@@ -122,6 +126,9 @@ const REASONS = {
   host_mask: 'bindings.reason.host_mask',
   host_wildcard_all: 'bindings.reason.host_wildcard_all',
   host_field_not_supported: 'bindings.reason.host_field_not_supported',
+  top_hosts_columns_verified: 'bindings.reason.top_hosts_columns_verified',
+  top_hosts_columns_unverified: 'bindings.reason.top_hosts_columns_unverified',
+  top_hosts_columns_unsupported: 'bindings.reason.top_hosts_columns_unsupported',
   pattern_field_not_supported: 'bindings.reason.pattern_field_not_supported',
   classic_graph_contract_pending: 'bindings.reason.classic_graph_contract_pending',
   graph_name_not_found: 'bindings.reason.graph_name_not_found',
@@ -266,7 +273,11 @@ export function findingText(i18n: I18n, finding: Finding, host: string): Localiz
     case 'decision_invalid':
       return { id: 'publication.finding.decision_invalid' };
     case 'binding_stale':
-      return { id: 'publication.finding.binding_stale' };
+      return {
+        id: params.reason === 'replace_host_composition_changed'
+          ? 'publication.fixed_graph.recalculate_required'
+          : 'publication.finding.binding_stale'
+      };
     case 'binding_invalid':
       return { id: 'publication.finding.binding_invalid' };
     case 'pattern_matches_outside_selection':
@@ -323,6 +334,7 @@ const ERRORS = {
   replace_host_scope_invalid: 'errors.replace_host.scope_invalid',
   replace_host_scope_outside_draft: 'errors.replace_host.scope_outside_draft',
   replace_host_pending: 'errors.replace_host.pending',
+  replace_host_composition_changed: 'publication.fixed_graph.recalculate_required',
   binding_not_found: 'errors.replace_host.binding_not_found',
   decision_not_applicable: 'errors.replace_host.decision_not_applicable',
   candidate_not_visible: 'errors.replace_host.candidate_not_visible',

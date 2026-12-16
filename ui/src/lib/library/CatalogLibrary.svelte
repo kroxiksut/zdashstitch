@@ -384,10 +384,10 @@
     {:else if pages === null}<p>{i18n.t('common.state.loading')}</p>
     {:else if pages.length === 0}<p>{i18n.t('page_library.empty')}</p>
     {:else}<ul>
-      {#each filteredPages as page (page.library_id)}
+      {#each filteredPages as page, pageIndex (page.library_id)}
         {@const indexed = index?.pages.find((entry) => entry.library_id === page.library_id)}
         <li>
-          <bdi>{page.name}</bdi> · {i18n.t('offline_dashboard.widget_count', { count: page.widgets })} · {new Date(page.saved_at_ms).toLocaleString(i18n.locale)} · {i18n.t('page_library.catalog_count', { count: page.catalog_versions?.length ?? 0 })} · {i18n.t('page_library.source', { id: page.source_local_id })}
+          <bdi>{page.name || i18n.t('object.page.unnamed', { number: pageIndex + 1 })}</bdi> · {i18n.t('offline_dashboard.widget_count', { count: page.widgets })} · {new Date(page.saved_at_ms).toLocaleString(i18n.locale)} · {i18n.t('page_library.catalog_count', { count: page.catalog_versions?.length ?? 0 })} · {i18n.t('page_library.source', { id: page.source_local_id })}
           <div class="actions">
             <Button {i18n} label={{ id: 'page_library.take_action' }} disabled={busy} onclick={() => void take(page.library_id)} />
             <Button {i18n} label={{ id: 'page_library.duplicate' }} disabled={busy} onclick={() => void perform(() => client.duplicateLibraryPage(page.library_id, page.revision ?? 1))} />
@@ -406,7 +406,7 @@
               <p>{i18n.t('page_library.delete_effect')}</p>
               <p>{i18n.t('page_library.source', { id: page.source_local_id })} · {i18n.t('page_library.catalog_count', { count: page.catalog_versions?.length ?? 0 })}</p>
               <form onsubmit={(event) => { event.preventDefault(); void perform(() => client.deleteLibraryPage(page.library_id, page.revision ?? 1, deleteConfirmation)); }}>
-                <label>{i18n.t('page_library.confirm_name', { name: page.name })} <input bind:value={deleteConfirmation} required /></label>
+                {#if page.name}<label>{i18n.t('page_library.confirm_name', { name: page.name })} <input bind:value={deleteConfirmation} required /></label>{/if}
                 <Button {i18n} type="submit" variant="danger" label={{ id: 'page_library.confirm_delete' }} disabled={busy || deleteConfirmation !== page.name} />
                 <Button {i18n} label={{ id: 'page_library.cancel' }} disabled={busy} onclick={() => { deleting = null; }} />
               </form>

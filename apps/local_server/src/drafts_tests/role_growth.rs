@@ -120,7 +120,7 @@ async fn offline_linked_period_growth_preserves_both_graphs_and_requires_exact_n
     discovered["origin"] = json!("lld_prototype");
     discovered["selector"]["value"] = json!("synthetic.rate[{#INSTANCE}]");
     entries.push(discovered);
-    bundle["project"]["format"] = json!("zdashstitch.project/v4");
+    bundle["project"]["format"] = json!("zdashstitch.project/v5");
     bundle["project"]["roles"]["patterns"] = json!({"cardinality":"many"});
     let field = |name, kind, value| json!({"name":name,"field_type":kind,"registry_state":"known","value":value});
     let integer = |name, value| field(name, 0, json!({"kind":"integer","value":value}));

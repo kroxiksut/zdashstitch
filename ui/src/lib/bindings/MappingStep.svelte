@@ -88,7 +88,7 @@
           <thead>
             <tr>
               <th scope="col">{i18n.t('bindings.mapping.column.source', { host: source })}</th>
-              <th scope="col">{i18n.t('bindings.mapping.column.target', { host: target ?? '—' })}</th>
+              <th scope="col">{i18n.t('bindings.mapping.column.target')}</th>
               <th scope="col">{i18n.t('bindings.mapping.column.match')}</th>
               <th scope="col">{i18n.t('bindings.mapping.column.widget')}</th>
             </tr>
@@ -114,6 +114,8 @@
                 <td>
                   {#if row.state === 'changed'}
                     <span class="technical">{targetText(preview, row)}</span>
+                  {:else if row.state === 'kept_on_source'}
+                    <span class="technical">{sourceText(preview, row)}</span>
                   {:else if row.match === 'ambiguous' || row.match === 'unresolved_lld'}
                     {#if row.candidates.length > 0}{i18n.t('bindings.mapping.candidates_count', { count: row.candidates.length })}{:else}{i18n.t('bindings.mapping.no_target')}{/if}
                   {:else}

@@ -5,11 +5,11 @@ use std::{collections::BTreeMap, fs, path::PathBuf};
 use serde_json::json;
 
 use zdashstitch_core::formats::{
-    DeploymentState, FormatError, LegacyRootSelection, LocalBindings, MetricCatalog, MetricsFormat,
+    DeploymentState, FormatError, LocalBindings, MetricCatalog, MetricsFormat,
     PROJECT_V1_MAX_PAGES, PROJECT_V2_MAX_PAGES, Page, PortableProject, ProjectKind,
     ProjectProvenance, ProjectRoot, SourceKind, TypedProject, ValueType, Widget,
-    ZabbixWidgetFieldValue, from_json_str, from_yaml_str, migrate_legacy_project, to_json_string,
-    to_yaml_string, validate_project, validate_typed_project,
+    ZabbixWidgetFieldValue, from_json_str, from_yaml_str, to_json_string, to_yaml_string,
+    validate_project, validate_typed_project,
 };
 
 fn root() -> PathBuf {
@@ -22,7 +22,7 @@ fn read(relative: &str) -> String {
 }
 
 fn project_and_catalogs() -> (PortableProject, BTreeMap<String, MetricCatalog>) {
-    let project: PortableProject = from_yaml_str(&read("examples/db-pilot.yaml"))
+    let project: PortableProject = from_yaml_str(&read("fixtures/formats/v1/legacy-db-pilot.yaml"))
         .unwrap_or_else(|error| panic!("project fixture must parse: {error}"));
     let catalogs = project
         .catalogs
@@ -60,7 +60,7 @@ fn failure<T>(result: Result<T, FormatError>) -> FormatError {
 
 #[test]
 fn json_catalog_version_and_widget_boundaries() {
-    let source = read("fixtures/formats/v2/positive/json-mixed-catalog.yaml");
+    let source = read("fixtures/formats/v5/positive/json-mixed-catalog.yaml");
     let catalog: MetricCatalog =
         from_yaml_str(&source).unwrap_or_else(|error| panic!("catalog: {error}"));
     assert_eq!(catalog.format, MetricsFormat::V2);
@@ -102,7 +102,7 @@ fn json_catalog_version_and_widget_boundaries() {
     let (legacy, mut catalogs) = project_and_catalogs();
     catalogs.insert("linux".to_owned(), catalog.clone());
     validate_project(&legacy, &catalogs).unwrap_or_else(|error| panic!("legacy: {error}"));
-    let typed: TypedProject = from_yaml_str(&read("examples/page-v2.yaml"))
+    let typed: TypedProject = from_yaml_str(&read("examples/page-v5.yaml"))
         .unwrap_or_else(|error| panic!("typed: {error}"));
     validate_typed_project(
         &typed,
@@ -122,7 +122,7 @@ fn json_catalog_version_and_widget_boundaries() {
         "nonnumeric_graph",
     );
 
-    let mut typed: TypedProject = from_yaml_str(&read("examples/page-v2.yaml"))
+    let mut typed: TypedProject = from_yaml_str(&read("examples/page-v5.yaml"))
         .unwrap_or_else(|error| panic!("typed: {error}"));
     typed
         .roles
@@ -364,8 +364,8 @@ fn deployment_relationships_and_string_ids_are_enforced() {
 #[test]
 fn typed_dashboard_and_page_round_trip_with_kind_and_root() {
     for (relative, expected_kind) in [
-        ("examples/dashboard-v2.yaml", ProjectKind::Dashboard),
-        ("examples/page-v2.yaml", ProjectKind::Page),
+        ("examples/dashboard-v5.yaml", ProjectKind::Dashboard),
+        ("examples/page-v5.yaml", ProjectKind::Page),
     ] {
         let project: TypedProject = from_yaml_str(&read(relative))
             .unwrap_or_else(|error| panic!("typed project must parse: {error}"));
@@ -386,9 +386,9 @@ fn typed_dashboard_and_page_round_trip_with_kind_and_root() {
 #[test]
 fn generic_and_unknown_zabbix_widgets_round_trip_without_server_ids() {
     for relative in [
-        "examples/clock-page-v2.yaml",
-        "examples/global-view-v2.yaml",
-        "fixtures/formats/v2/positive/unknown-widget.yaml",
+        "examples/clock-page-v5.yaml",
+        "examples/global-view-v5.yaml",
+        "fixtures/formats/v5/positive/unknown-widget.yaml",
     ] {
         let project: TypedProject = from_yaml_str(&read(relative))
             .unwrap_or_else(|error| panic!("generic project must parse: {error}"));
@@ -433,41 +433,6 @@ fn assert_object_fields_hold_no_server_ids(project_root: &ProjectRoot) {
     }
 }
 
-#[test]
-fn legacy_migration_requires_an_explicit_root_and_keeps_source_separate() {
-    let (legacy, catalogs) = project_and_catalogs();
-    let page = migrate_legacy_project(
-        &legacy,
-        &LegacyRootSelection::Page {
-            dashboard_id: "db-pilot".to_owned(),
-            page_id: "clickhouse".to_owned(),
-        },
-    )
-    .unwrap_or_else(|error| panic!("legacy page must migrate: {error}"));
-    assert_eq!(page.kind, ProjectKind::Page);
-    assert!(matches!(&page.root, ProjectRoot::Page(root) if root.id == "clickhouse"));
-    assert!(matches!(
-        &page.provenance,
-        ProjectProvenance::MigratedV1 {
-            source_dashboard_id,
-            source_page_id: Some(source_page_id),
-            ..
-        } if source_dashboard_id == "db-pilot" && source_page_id == "clickhouse"
-    ));
-    validate_typed_project(&page, &catalogs)
-        .unwrap_or_else(|error| panic!("migrated page must validate: {error}"));
-
-    let missing = migrate_legacy_project(
-        &legacy,
-        &LegacyRootSelection::Dashboard {
-            dashboard_id: "missing-dashboard".to_owned(),
-        },
-    )
-    .err()
-    .unwrap_or_else(|| panic!("missing root must fail"));
-    assert_code(missing, "legacy_root_not_found");
-}
-
 fn empty_page(number: usize) -> Page {
     Page {
         display_period: None,
@@ -478,8 +443,8 @@ fn empty_page(number: usize) -> Page {
 }
 
 #[test]
-fn page_limit_is_fifty_for_v2_and_stays_thirty_two_for_v1() {
-    let fifty: TypedProject = from_yaml_str(&read("fixtures/formats/v2/positive/fifty-pages.yaml"))
+fn page_limit_is_fifty_for_portable_dashboard() {
+    let fifty: TypedProject = from_yaml_str(&read("fixtures/formats/v5/positive/fifty-pages.yaml"))
         .unwrap_or_else(|error| panic!("fifty-page project must parse: {error}"));
     validate_typed_project(&fifty, &BTreeMap::new())
         .unwrap_or_else(|error| panic!("fifty pages must validate: {error}"));
@@ -512,8 +477,8 @@ fn page_limit_is_fifty_for_v2_and_stays_thirty_two_for_v1() {
 #[test]
 fn unknown_typed_kind_and_target_intent_are_not_ignored() {
     for relative in [
-        "fixtures/formats/v2/negative/unknown-kind.yaml",
-        "fixtures/formats/v2/negative/target-intent.yaml",
+        "fixtures/formats/v5/negative/unknown-kind.yaml",
+        "fixtures/formats/v5/negative/target-intent.yaml",
     ] {
         assert!(
             from_yaml_str::<TypedProject>(&read(relative)).is_err(),
@@ -523,7 +488,7 @@ fn unknown_typed_kind_and_target_intent_are_not_ignored() {
 }
 
 fn duplicate_role_project() -> String {
-    let text = read("examples/db-pilot.yaml");
+    let text = read("fixtures/formats/v1/legacy-db-pilot.yaml");
     assert!(text.contains("roles:\n  pg_nodes:\n"));
     text.replacen(
         "roles:\n  pg_nodes:\n",
@@ -533,7 +498,7 @@ fn duplicate_role_project() -> String {
 }
 
 fn aliased_project() -> String {
-    let text = read("examples/db-pilot.yaml");
+    let text = read("fixtures/formats/v1/legacy-db-pilot.yaml");
     assert!(text.contains("roles:\n  pg_nodes:\n    cardinality: many\n"));
     text.replacen(
         "roles:\n  pg_nodes:\n    cardinality: many\n",
@@ -554,13 +519,13 @@ fn in_memory_yaml_uses_the_strict_loader() {
     );
     assert_code(
         failure(from_yaml_str::<TypedProject>(&read(
-            "fixtures/formats/v2/negative/yaml-non-string-key.yaml",
+            "fixtures/formats/v5/negative/yaml-non-string-key.yaml",
         ))),
         "yaml_key",
     );
     assert_code(
         failure(from_yaml_str::<TypedProject>(&read(
-            "fixtures/formats/v2/negative/yaml-depth.yaml",
+            "fixtures/formats/v5/negative/yaml-depth.yaml",
         ))),
         "yaml_depth",
     );
@@ -585,7 +550,7 @@ fn in_memory_json_rejects_duplicate_keys() {
 /// `deny_unknown_fields`. `ProjectProvenance` must still reject extra fields.
 #[test]
 fn tagged_unit_provenance_rejects_extra_fields() {
-    let page = read("examples/page-v2.yaml");
+    let page = read("examples/page-v5.yaml");
     let project: TypedProject =
         from_yaml_str(&page).unwrap_or_else(|error| panic!("page example must parse: {error}"));
     for (provenance, kind) in [

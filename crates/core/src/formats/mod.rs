@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! Portable and local data formats, including typed project v2 through v4 and legacy v1.
+//! Portable project v5 and private local data formats.
 //!
 //! This module reads and writes in-memory YAML/JSON. Safe filesystem and ZIP
 //! access intentionally belongs to P0-03.
@@ -30,10 +30,9 @@ pub use metrics::{
     MetricsFormat, SourceKind, ValueType,
 };
 pub use portable_io::{
-    MAX_ARCHIVE_ENTRIES, MAX_COMPRESSION_RATIO, MAX_FILE_BYTES, MAX_TOTAL_BYTES, PortableBundle,
-    PortableIoError, TypedPortableBundle, build_package_bytes, build_typed_package_bytes,
-    build_typed_yaml_bytes, load_project_file, load_typed_project_file, package_entry_hashes,
-    read_package, read_package_bytes, read_typed_package, read_typed_package_bytes, write_package,
+    MAX_ARCHIVE_ENTRIES, MAX_COMPRESSION_RATIO, MAX_FILE_BYTES, MAX_TOTAL_BYTES, PortableIoError,
+    TypedPortableBundle, build_typed_package_bytes, build_typed_yaml_bytes,
+    load_typed_project_file, package_entry_hashes, read_typed_package, read_typed_package_bytes,
     write_typed_package,
 };
 pub use profiles::{
@@ -44,10 +43,10 @@ pub use profiles::{
 };
 pub use project::{
     Cardinality, CatalogReference, Dashboard, DashboardKind, DashboardRotation, GraphExpansion,
-    GraphSeries, HostSelection, ItemExpansion, Layout, LegacyRootSelection,
-    MAX_PORTABLE_WIDGET_FIELDS, MetricReference, PROJECT_V1_MAX_PAGES, PROJECT_V2_MAX_PAGES, Page,
-    PortableProject, ProjectFormat, ProjectKind, ProjectProvenance, ProjectRoot, RegistryState,
-    Role, Selection, TypedProject, TypedProjectFormat, Widget, ZabbixObjectKind, ZabbixWidgetField,
-    ZabbixWidgetFieldValue, migrate_legacy_project,
+    GraphSeries, HostSelection, ItemExpansion, Layout, MAX_PORTABLE_WIDGET_FIELDS, MetricReference,
+    PROJECT_V1_MAX_PAGES, PROJECT_V2_MAX_PAGES, Page, PortableProject, ProjectFormat, ProjectKind,
+    ProjectProvenance, ProjectRoot, RegistryState, Role, Selection, TypedProject,
+    TypedProjectFormat, Widget, WidgetHeader, ZabbixObjectKind, ZabbixWidgetField,
+    ZabbixWidgetFieldValue,
 };
 pub use validation::{Validate, validate_project, validate_typed_project};

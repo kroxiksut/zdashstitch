@@ -786,7 +786,7 @@ mod tests {
             .nth(2)
             .unwrap_or_else(|| panic!("root"));
         let bundle = zdashstitch_core::formats::load_typed_project_file(
-            &root.join("fixtures/formats/v2/positive/dynamic-pattern.yaml"),
+            &root.join("fixtures/formats/v5/positive/dynamic-pattern.yaml"),
         )
         .unwrap_or_else(|e| panic!("{e}"));
         let slot = TargetSlot {
@@ -855,7 +855,7 @@ mod tests {
             .nth(2)
             .unwrap_or_else(|| panic!("root"));
         let mut bundle = zdashstitch_core::formats::load_typed_project_file(
-            &root.join("fixtures/formats/v2/positive/dynamic-pattern.yaml"),
+            &root.join("fixtures/formats/v5/positive/dynamic-pattern.yaml"),
         )
         .unwrap_or_else(|error| panic!("{error}"));
         let host = |slot: &str, id: &str| TargetSlot {

@@ -129,8 +129,14 @@ pub enum ReasonCode {
     HostMask,
     /// A single `*`: every host. Kept as is (O-003).
     HostWildcardAll,
-    /// Host field (`ZBX_WIDGET_FIELD_TYPE_HOST`): no operation replaces it.
+    /// Host field outside the verified Top hosts replacement.
     HostFieldNotSupported,
+    /// Every numeric Top hosts column has exactly one equivalent item on both hosts.
+    TopHostsColumnsVerified,
+    /// At least one Top hosts column could not be verified on both hosts.
+    TopHostsColumnsUnverified,
+    /// At least one column uses an item outside the verified contract.
+    TopHostsColumnsUnsupported,
     /// Host pattern outside data sets (`problemhosts`, overrides): not
     /// changed by ReplaceHost.
     PatternFieldNotSupported,
@@ -172,6 +178,9 @@ impl ReasonCode {
             Self::HostMask => "host_mask",
             Self::HostWildcardAll => "host_wildcard_all",
             Self::HostFieldNotSupported => "host_field_not_supported",
+            Self::TopHostsColumnsVerified => "top_hosts_columns_verified",
+            Self::TopHostsColumnsUnverified => "top_hosts_columns_unverified",
+            Self::TopHostsColumnsUnsupported => "top_hosts_columns_unsupported",
             Self::PatternFieldNotSupported => "pattern_field_not_supported",
             Self::ClassicGraphContractPending => "classic_graph_contract_pending",
             Self::GraphNameNotFound => "graph_name_not_found",

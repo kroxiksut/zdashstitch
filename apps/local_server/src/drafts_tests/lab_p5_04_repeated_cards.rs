@@ -379,7 +379,7 @@ async fn repeated_draft(
         _ => panic!("numeric fixture"),
     };
     let bundle = serde_json::from_value(json!({"project":{
-        "format":"zdashstitch.project/v2","project_id":"repeated-fixture","kind":"dashboard",
+        "format":"zdashstitch.project/v5","project_id":"repeated-fixture","kind":"dashboard",
         "provenance":{"kind":"local"},"declared_compatibility":{"minimum":"8.0.0"},
         "catalogs":[{"id":"metrics","file":"metrics/metrics.yaml"}],
         "roles":{"targets":{"cardinality":"many","slots":slots}},

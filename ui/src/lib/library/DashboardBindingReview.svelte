@@ -300,9 +300,9 @@
       </div>
     </fieldset>
     {#if busy}<p role="status">{i18n.t('common.state.loading')}</p>{/if}
-    {#each pages as page (page.id)}
+    {#each pages as page, index (page.id)}
       <section>
-        <h4><bdi>{page.name}</bdi></h4>
+        <h4><bdi>{page.name || i18n.t('object.page.unnamed', { number: index + 1 })}</bdi></h4>
         {#each page.widgets as widget (widget.id)}
           <section class="widget">
             <h5><bdi>{widget.title}</bdi></h5>

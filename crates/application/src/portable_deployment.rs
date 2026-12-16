@@ -969,7 +969,7 @@ mod tests {
     #[test]
     fn repeated_card_mapping_persists_slot_identity_and_reads_old_plans() {
         let project: TypedProject = serde_json::from_value(json!({
-            "format":"zdashstitch.project/v2","project_id":"dashboard","kind":"dashboard",
+            "format":"zdashstitch.project/v5","project_id":"dashboard","kind":"dashboard",
             "declared_compatibility":{"minimum":"8.0.0"},"provenance":{"kind":"local"},
             "catalogs":[{"id":"metrics","file":"metrics/metrics.yaml"}],
             "roles":{"hosts":{"cardinality":"many","slots":["second","first","third"]}},
@@ -1045,7 +1045,7 @@ mod tests {
         let root = "db-00112233445566778899aabbccddeeff";
         for count in [2, 3] {
             let project: TypedProject = serde_json::from_value(json!({
-                "format":"zdashstitch.project/v2","project_id":root,"kind":"dashboard",
+                "format":"zdashstitch.project/v5","project_id":root,"kind":"dashboard",
                 "declared_compatibility":{"minimum":"8.0.0"},"provenance":{"kind":"local"},
                 "catalogs":[{"id":"metrics","file":"metrics/metrics.yaml"}],
                 "roles":{"hosts":{"cardinality":"many","slots":&slots[..count]}},

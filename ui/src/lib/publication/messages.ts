@@ -252,7 +252,14 @@ export function publicationCodeText(i18n: I18n, failure: Pick<PublicationFailure
       return { id: 'errors.publication.target_blocked', params: { operation_id: params.operation_id ?? '—' } };
     case 'journal_damaged':
       return { id: 'errors.publication.journal_damaged', params: { operation_id: params.operation_id ?? '—' } };
+    case 'fixed_graph_unavailable': return { id: 'publication.fixed_graph.unavailable' };
+    case 'fixed_graph_selection_changed': return { id: 'publication.fixed_graph.changed' };
+    case 'fixed_graph_private_required': return { id: 'publication.fixed_graph.private_required' };
+    case 'replace_host_composition_changed': return { id: 'publication.fixed_graph.recalculate_required' };
     case 'write_contract_unverified':
+      if (params.contract === 'clone_dashboard_8_0_0' && params.reason === 'global_view_graph_inventory') return { id: 'publication.blocker.copy_graph_inventory' };
+      if (params.contract === 'clone_dashboard_8_0_0' && params.reason === 'fixed_graph_selection_changed') return { id: 'publication.fixed_graph.changed' };
+      if (params.contract === 'clone_dashboard_8_0_0' && params.reason === 'fixed_graph_replacement_scope') return { id: 'publication.fixed_graph.replacement_scope' };
       if (params.contract === 'create_portable_graph_8_0_0') return { id: 'publication.portable.graph_create_unverified' };
       if (params.contract === 'dashboard_access_8_0_0') return { id: 'publication.access.rejected' };
       if (params.contract === 'create_portable_graph_dashboard_rotation_8_0_0') return { id: 'publication.portable.rotation_create_unverified' };

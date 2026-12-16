@@ -24,11 +24,11 @@ use zdashstitch_application::offline_dashboards::{
 use zdashstitch_application::offline_page_sessions::PageEditSessions;
 use zdashstitch_application::offline_pages::{CreatePage, OfflinePageStore, UpdatePage};
 use zdashstitch_application::page_library::PageLibrary;
-use zdashstitch_application::portable_import::{InspectedPackage, inspect_package};
+use zdashstitch_application::portable_import::inspect_package;
 use zdashstitch_application::snapshot_library::SnapshotLibrary;
 use zdashstitch_core::formats::{
-    LegacyRootSelection, ProjectRoot, TypedPortableBundle, build_typed_package_bytes,
-    build_typed_yaml_bytes, package_entry_hashes,
+    ProjectRoot, TypedPortableBundle, build_typed_package_bytes, build_typed_yaml_bytes,
+    package_entry_hashes,
 };
 
 use super::{DraftsHandle, Failure, blocking, respond};
@@ -869,7 +869,7 @@ mod package_export_safety_tests {
             .nth(2)
             .unwrap_or_else(|| panic!("workspace"));
         let mut bundle = zdashstitch_core::formats::load_typed_project_file(
-            &root.join("examples/clock-page-v2.yaml"),
+            &root.join("examples/clock-page-v5.yaml"),
         )
         .unwrap_or_else(|error| panic!("fixture: {error}"));
         let ProjectRoot::Page(page) = &mut bundle.project.root else {
@@ -892,7 +892,7 @@ mod package_export_safety_tests {
             .nth(2)
             .unwrap_or_else(|| panic!("workspace"));
         let bundle = zdashstitch_core::formats::load_typed_project_file(
-            &root.join("examples/clock-page-v2.yaml"),
+            &root.join("examples/clock-page-v5.yaml"),
         )
         .unwrap_or_else(|error| panic!("fixture: {error}"));
         for yaml in [false, true] {
@@ -1678,8 +1678,6 @@ async fn release_session(
 #[serde(deny_unknown_fields)]
 struct PackageSelection {
     file: String,
-    dashboard_id: Option<String>,
-    page_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1698,20 +1696,13 @@ async fn inspect_packages(
     };
     let result = blocking(move || Ok(files.into_iter().map(|file| {
         let outcome = match inspect_package(&file.bytes) {
-            Ok(InspectedPackage::Typed(bundle)) => {
+            Ok(bundle) => {
                 let (kind, name, pages, widgets) = match &bundle.project.root {
                     ProjectRoot::Page(page) => ("page", &page.name, 1, page.widgets.len()),
                     ProjectRoot::Dashboard(dashboard) => ("dashboard", &dashboard.name, dashboard.pages.len(), dashboard.pages.iter().map(|page| page.widgets.len()).sum()),
                 };
                 let compatibility = zdashstitch_application::portable_import::compatibility(&bundle.project);
-                serde_json::json!({"status":"ready", "version":"v2", "kind":kind, "name":name,"pages":pages,"widgets":widgets,"catalogs":bundle.catalogs.len(),"declared_compatibility":bundle.project.declared_compatibility,"registry_compatibility":compatibility})
-            }
-            Ok(InspectedPackage::Legacy(bundle)) => {
-                let dashboards: Vec<_> = bundle.project.dashboards.iter().map(|dashboard| {
-                    let pages: Vec<_> = dashboard.pages.iter().map(|page| serde_json::json!({"id":page.id,"name":page.name})).collect();
-                    serde_json::json!({"id":dashboard.id,"name":dashboard.name,"pages":pages})
-                }).collect();
-                serde_json::json!({"status":"ready", "version":"v1", "dashboards":dashboards,"catalogs":bundle.catalogs.len()})
+                serde_json::json!({"status":"ready", "version":"v5", "kind":kind, "name":name,"pages":pages,"widgets":widgets,"catalogs":bundle.catalogs.len(),"declared_compatibility":bundle.project.declared_compatibility,"registry_compatibility":compatibility})
             }
             Err(_) => serde_json::json!({"status":"invalid"}),
         };
@@ -1741,21 +1732,11 @@ async fn import_packages(
         let root = handle.root()?;
         let mut results = Vec::new();
         for file in files {
-            let selection = request.selections.iter().filter(|entry| entry.file == file.relative_path).collect::<Vec<_>>();
-            let outcome = if selection.len() != 1 {
-                None
+            let selected = request.selections.iter().filter(|entry| entry.file == file.relative_path).count();
+            let outcome = if selected == 1 {
+                inspect_package(&file.bytes).ok()
             } else {
-                match inspect_package(&file.bytes) {
-                    Ok(InspectedPackage::Typed(bundle)) if selection[0].dashboard_id.is_none() && selection[0].page_id.is_none() => Some(bundle),
-                    Ok(InspectedPackage::Legacy(bundle)) => selection[0].dashboard_id.as_ref().and_then(|dashboard_id| {
-                        let selected = match &selection[0].page_id {
-                            Some(page_id) => LegacyRootSelection::Page { dashboard_id: dashboard_id.clone(), page_id: page_id.clone() },
-                            None => LegacyRootSelection::Dashboard { dashboard_id: dashboard_id.clone() },
-                        };
-                        bundle.migrate(&selected).ok()
-                    }),
-                    _ => None,
-                }
+                None
             };
             let result = match outcome {
                 Some(bundle) => match &bundle.project.root {

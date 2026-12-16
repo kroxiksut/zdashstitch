@@ -1089,7 +1089,7 @@
   {/if}
   {#if opened}
     <div class="builder-opened">
-      <h3><bdi>{opened.bundle.project.root.name}</bdi></h3>
+      <h3><bdi>{opened.bundle.project.root.name || i18n.t('object.page.unnamed', { number: 1 })}</bdi></h3>
       <p class="muted">{i18n.t('offline_builder.saved_composition')}</p>
       <p>{i18n.t('offline_builder.opened', { catalogs: opened.bundle.project.catalogs.length, widgets: opened.bundle.project.root.widgets.length })}</p>
       <p class="muted">{i18n.t('offline_builder.logical_help')}</p>

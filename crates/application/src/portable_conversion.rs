@@ -10,7 +10,7 @@ use serde_json::Value;
 use zdashstitch_core::formats::{
     Cardinality, Dashboard, DashboardKind, DashboardRotation, Layout, Page, ProjectKind,
     ProjectProvenance, ProjectRoot, RegistryState, Role, TypedPortableBundle, TypedProject,
-    TypedProjectFormat, Widget, ZabbixWidgetField, ZabbixWidgetFieldValue,
+    TypedProjectFormat, Widget, WidgetHeader, ZabbixWidgetField, ZabbixWidgetFieldValue,
 };
 use zdashstitch_zabbix::{
     AdapterProfile, AdapterRegistry, DependencyKind, DependencyState, VersionedDashboardSnapshot,
@@ -113,6 +113,25 @@ impl WorkcopyService {
         local_id: &str,
     ) -> Result<PortableConversionPreview, WorkcopyError> {
         let (file, base, operations) = self.load_log(local_id)?;
+        if let Some(selection) = crate::portable_evidence::fixed_selection(&operations)? {
+            let unavailable = || WorkcopyError::new("fixed_graph_unavailable");
+            if file.kind != DraftKind::Dashboard || base.server_version().to_string() != "8.0.0" {
+                return Err(unavailable());
+            }
+            // Counts only. Binding setup and save each read the authenticated inventory.
+            let projected = selection
+                .replacement_input(&base, Vec::new())
+                .ok_or_else(unavailable)?;
+            let mut inventory = inspect(&projected, file.kind, None)?;
+            inventory.widgets += blueprint_count(&operations, None);
+            let blocker = "portable_conversion_item_binding_required";
+            return Ok(PortableConversionPreview {
+                inventory,
+                ready: false,
+                blocker: Some(blocker),
+                blockers: vec![blocker, "portable_conversion_host_binding_required"],
+            });
+        }
         let local = materialize_existing_widgets(base, &operations)?;
         let page_id = match file.kind {
             DraftKind::Dashboard => None,
@@ -517,6 +536,9 @@ pub(crate) fn apply_workcopy_name(
     bundle: &mut TypedPortableBundle,
     name: &str,
 ) -> Result<(), WorkcopyError> {
+    if name.trim().is_empty() {
+        return Err(WorkcopyError::new("portable_conversion_unsupported_data"));
+    }
     match &mut bundle.project.root {
         ProjectRoot::Dashboard(dashboard) => dashboard.name = name.to_owned(),
         ProjectRoot::Page(page) => page.name = name.to_owned(),
@@ -645,13 +667,7 @@ pub(crate) fn convert_dashboard_bound(
     }
     let bundle = TypedPortableBundle {
         project: TypedProject {
-            format: TypedProjectFormat::for_dashboard(rotation, &pages).max(bindings.map_or(
-                TypedProjectFormat::V2,
-                |b| {
-                    TypedProjectFormat::for_roles(&b.roles)
-                        .max(TypedProjectFormat::for_catalogs(&b.references))
-                },
-            )),
+            format: TypedProjectFormat::V5,
             project_id: project_id.clone(),
             kind: ProjectKind::Dashboard,
             declared_compatibility: profile.widget_version_range(),
@@ -730,6 +746,9 @@ pub(crate) fn convert_page_bound(
     evidence: Option<SnapshotBindings<'_>>,
 ) -> Result<TypedPortableBundle, WorkcopyError> {
     let profile = conversion_profile(snapshot)?;
+    // The full fixed Global view codec checks every field, mode and widget
+    // against its exact 8.0.0 composition. Other shapes use the normal registry.
+    let proven_fixed_graph = snapshot.analyze_fixed_graph_copy().is_ok();
     let bindings = evidence
         .map(|evidence| evidence.get(snapshot))
         .transpose()?;
@@ -806,12 +825,14 @@ pub(crate) fn convert_page_bound(
                 "fields",
             ],
         )?;
-        if raw_widget
-            .get("view_mode")
-            .is_some_and(|value| !is_zero(value))
-        {
-            return Err(WorkcopyError::new("portable_conversion_unsupported_data"));
-        }
+        let header = match raw_widget.get("view_mode") {
+            None => None,
+            Some(value) => match number_u16(value).ok() {
+                Some(0) => None,
+                Some(1) if proven_fixed_graph => Some(WidgetHeader::Hidden),
+                _ => return Err(WorkcopyError::new("portable_conversion_unsupported_data")),
+            },
+        };
         let widget_type = raw_widget["type"]
             .as_str()
             .ok_or_else(|| WorkcopyError::new("snapshot_corrupt"))?;
@@ -824,8 +845,10 @@ pub(crate) fn convert_page_bound(
                 // The 8.0 read registry describes the raw fields accepted by
                 // local conversion. Its server capability flags stay intact.
                 AdapterProfile::V8_0 => capability.flags.read,
-            })
-            .ok_or_else(|| WorkcopyError::new("portable_conversion_widget_unsupported"))?;
+            });
+        if !proven_fixed_graph && capability.is_none() {
+            return Err(WorkcopyError::new("portable_conversion_widget_unsupported"));
+        }
         let raw_fields = raw_widget["fields"]
             .as_array()
             .ok_or_else(|| WorkcopyError::new("snapshot_corrupt"))?;
@@ -838,7 +861,9 @@ pub(crate) fn convert_page_bound(
             let field_type = number_u16(&field["type"])?;
             let known_type = WidgetFieldType::try_from(field_type)
                 .map_err(|_| WorkcopyError::new("portable_conversion_field_unsupported"))?;
-            if !capability.knows_field(name, known_type) {
+            if !proven_fixed_graph
+                && !capability.is_some_and(|capability| capability.knows_field(name, known_type))
+            {
                 return Err(WorkcopyError::new("portable_conversion_field_unsupported"));
             }
             let value = match field_type {
@@ -904,6 +929,7 @@ pub(crate) fn convert_page_bound(
                 .as_str()
                 .ok_or_else(|| WorkcopyError::new("snapshot_corrupt"))?
                 .to_owned(),
+            header,
             registry_state: RegistryState::Known,
             fields,
             layout: Layout::Fixed {
@@ -933,13 +959,7 @@ pub(crate) fn convert_page_bound(
         .map_err(|_| WorkcopyError::new("portable_conversion_reference_required"))?;
     let bundle = TypedPortableBundle {
         project: TypedProject {
-            format: TypedProjectFormat::for_page(&page).max(bindings.map_or(
-                TypedProjectFormat::V2,
-                |b| {
-                    TypedProjectFormat::for_roles(&b.roles)
-                        .max(TypedProjectFormat::for_catalogs(&b.references))
-                },
-            )),
+            format: TypedProjectFormat::V5,
             project_id,
             kind: ProjectKind::Page,
             declared_compatibility: profile.widget_version_range(),
@@ -986,10 +1006,6 @@ fn number_u16(value: &Value) -> Result<u16, WorkcopyError> {
         .ok_or_else(|| WorkcopyError::new("portable_conversion_unsupported_data"))
 }
 
-fn is_zero(value: &Value) -> bool {
-    value.as_u64() == Some(0) || value.as_str() == Some("0")
-}
-
 fn inspect(
     snapshot: &VersionedDashboardSnapshot,
     kind: DraftKind,
@@ -1002,7 +1018,8 @@ fn inspect(
         return Err(WorkcopyError::new("workcopy_corrupt"));
     }
     let analysis = snapshot
-        .analyze()
+        .analyze_fixed_graph_copy()
+        .or_else(|_| snapshot.analyze())
         .map_err(|error| WorkcopyError::from_zabbix(&error))?;
     let selected = if let Some(page_id) = page_id {
         let pages = snapshot.raw_api_document()["pages"]
@@ -1370,6 +1387,24 @@ mod tests {
                 .err()
                 .map(|error| error.code()),
             Some("portable_conversion_field_unsupported")
+        );
+    }
+
+    #[test]
+    fn hidden_header_on_an_otherwise_known_clock_is_not_a_proven_fixed_graph_copy() {
+        let version = "8.0.0"
+            .parse()
+            .unwrap_or_else(|error| panic!("version: {error}"));
+        let mut raw = page_snapshot(json!([])).raw_api_document().clone();
+        raw["pages"][0]["widgets"][0]["view_mode"] = json!("1");
+        let snapshot =
+            VersionedDashboardSnapshot::from_adapter_raw("conn-test".into(), version, raw)
+                .unwrap_or_else(|error| panic!("snapshot: {error}"));
+        assert_eq!(
+            convert_page(&snapshot, "701", "pr-synthetic".to_owned())
+                .err()
+                .map(|error| error.code()),
+            Some("portable_conversion_unsupported_data")
         );
     }
 

@@ -276,12 +276,19 @@ impl WorkcopyService {
         if !is_workcopy_id(local_id) {
             return Err(WorkcopyError::new("workcopy_id_invalid"));
         }
-        let (file, base) = self.load_with_base(local_id)?;
+        let (file, base, operations) = self.load_log(local_id)?;
+        super::service::check_composition_identity(&file, lookup, &operations)?;
+        let input = super::replacement_input(&base, &operations)?;
+        let base = input.as_ref().map_or(&base, |(snapshot, _)| snapshot);
         let raw = base.raw_api_document();
         let page = draft_page(&file, raw)?.map(|(index, _)| index);
         let registry = Self::registry_for_version(base.server_version())?;
-        let model =
-            source_model(&base, &registry).map_err(|error| WorkcopyError::from_resolver(&error))?;
+        let model = if input.is_some() {
+            crate::resolver::fixed_graph_copy_source_model(base, &registry)
+        } else {
+            source_model(base, &registry)
+        }
+        .map_err(|error| WorkcopyError::from_resolver(&error))?;
         let facts = collect_source_facts(lookup, &model)
             .await
             .map_err(|error| WorkcopyError::from_resolver(&error))?;

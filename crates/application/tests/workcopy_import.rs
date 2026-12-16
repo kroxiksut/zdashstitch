@@ -891,7 +891,7 @@ async fn portable_export_never_contains_local_only_storage() {
     let project_directory = storage();
     let project = project_directory.path().join("project.yaml");
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/formats/v2/positive/unknown-widget.yaml");
+        .join("../../fixtures/formats/v5/positive/unknown-widget.yaml");
     std::fs::copy(&fixture, &project).unwrap_or_else(|error| panic!("copy fixture: {error}"));
     let service = WorkcopyService::new(project_directory.path().join("zdashstitch-data"));
     service

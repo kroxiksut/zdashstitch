@@ -364,6 +364,10 @@
     "message": "This copy scope cannot be converted to a portable draft.",
     "placeholders": {}
   },
+  "drafts.portable.blocker.fixed_graph": {
+    "message": "This copy cannot be converted with its current fixed graph selection. Check the source connection and the edits in the copy.",
+    "placeholders": {}
+  },
   "drafts.portable.blocker.unsupported_data": {
     "message": "Some copy data cannot be represented in a portable draft.",
     "placeholders": {}
@@ -606,6 +610,7 @@
   "drafts.portable.bindings.graphs_unresolved": {"message": "Classic graphs will need to be bound before publication.", "placeholders": {}},
   "drafts.portable.bindings.stale": {"message": "The copy changed. Load the metric mappings again.", "placeholders": {}},
   "drafts.portable.bindings.help": {"message": "Choose a catalog metric for each item. Matches are suggestions, not proof of template origin. Assign roles and host slots explicitly.", "placeholders": {}},
+  "drafts.portable.bindings.fixed_graph": {"message": "The portable copy keeps the fixed rows and their colors. Assign the corresponding items on the target Zabbix server.", "placeholders": {}},
   "drafts.portable.bindings.unavailable": {"message": "Unavailable", "placeholders": {}},
   "drafts.portable.bindings.metric": {"message": "Catalog metric", "placeholders": {}},
   "drafts.portable.bindings.select": {"message": "Select a metric", "placeholders": {}},

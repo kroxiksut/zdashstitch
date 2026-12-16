@@ -23,6 +23,7 @@ use serde_json::Value;
 use zdashstitch_zabbix::is_zabbix_id;
 
 use super::blueprint::{ADD_WIDGET, AddWidgetEntry};
+use super::fixed_graph::{FIXED_GRAPH, FixedGraphEntry};
 use super::reusable::{APPLY_STYLE, StyleEntry};
 use super::{WorkcopyError, is_fingerprint};
 use crate::clone_mapping::CloneMappingState;
@@ -35,6 +36,7 @@ pub(crate) const OP_REPLACE_HOST_DECISION: &str = "replace_host_decision";
 pub(crate) const OP_REPLACE_HOST_CONFIRM_KEPT: &str = "replace_host_confirm_kept";
 pub(crate) const OP_CLONE_MAPPING_SET: &str = "clone_mapping_set";
 pub(crate) const OP_VERSION_1: u32 = 1;
+pub(crate) const REPLACE_COMPOSITION_STALE: &str = "stale";
 
 /// `replace_host` v1.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -48,6 +50,8 @@ pub(crate) struct ReplaceHostEntry {
     pub target_hostid: String,
     pub scope: ReplaceScope,
     pub calculation: Calculation,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub composition_fingerprint: Option<String>,
 }
 
 /// `replace_host_decision` v1.
@@ -101,9 +105,21 @@ pub(crate) enum Operation {
     CloneMapping(CloneMappingEntry),
     Style(StyleEntry),
     AddWidget(AddWidgetEntry),
+    FixedGraph(FixedGraphEntry),
 }
 
 impl Operation {
+    pub(crate) fn compatible_with_fixed_graph(&self) -> bool {
+        matches!(
+            self,
+            Self::FixedGraph(_)
+                | Self::AddWidget(_)
+                | Self::ReplaceHost(_)
+                | Self::Decision(_)
+                | Self::ConfirmKept(_)
+        )
+    }
+
     pub(crate) const fn seq(&self) -> u64 {
         match self {
             Self::ReplaceHost(entry) => entry.seq,
@@ -112,6 +128,7 @@ impl Operation {
             Self::CloneMapping(entry) => entry.seq,
             Self::Style(entry) => entry.seq,
             Self::AddWidget(entry) => entry.seq,
+            Self::FixedGraph(entry) => entry.seq,
         }
     }
 
@@ -123,6 +140,7 @@ impl Operation {
             Self::CloneMapping(_) => OP_CLONE_MAPPING_SET,
             Self::Style(_) => APPLY_STYLE,
             Self::AddWidget(_) => ADD_WIDGET,
+            Self::FixedGraph(_) => FIXED_GRAPH,
         }
     }
 
@@ -134,6 +152,7 @@ impl Operation {
             Self::CloneMapping(entry) => entry.recorded_at_ms,
             Self::Style(entry) => entry.recorded_at_ms,
             Self::AddWidget(entry) => entry.recorded_at_ms,
+            Self::FixedGraph(entry) => entry.recorded_at_ms,
         }
     }
 
@@ -146,6 +165,7 @@ impl Operation {
             Self::CloneMapping(_) => None,
             Self::Style(_) => None,
             Self::AddWidget(_) => None,
+            Self::FixedGraph(_) => None,
         }
     }
 
@@ -157,6 +177,7 @@ impl Operation {
             Self::CloneMapping(entry) => serde_json::to_value(entry),
             Self::Style(entry) => serde_json::to_value(entry),
             Self::AddWidget(entry) => serde_json::to_value(entry),
+            Self::FixedGraph(entry) => serde_json::to_value(entry),
         };
         value.map_err(|_| WorkcopyError::new("workcopy_corrupt"))
     }
@@ -208,6 +229,9 @@ fn parse_entry(entry: &Value) -> Result<Operation, WorkcopyError> {
         (Some(ADD_WIDGET), Some(1)) => serde_json::from_value(entry.clone())
             .map(Operation::AddWidget)
             .ok(),
+        (Some(FIXED_GRAPH), Some(1)) => serde_json::from_value(entry.clone())
+            .map(Operation::FixedGraph)
+            .ok(),
         _ => return Err(unsupported(entry)),
     };
     parsed.ok_or_else(|| corrupt(seq))
@@ -230,6 +254,7 @@ pub(crate) fn parse_log(
     let mut previous = 0u64;
     let mut replace_seq: Option<u64> = None;
     let mut mapping_revision = 0u64;
+    let mut fixed_graph_seen = false;
     for operation in &operations {
         let seq = operation.seq();
         if seq <= previous {
@@ -245,6 +270,12 @@ pub(crate) fn parse_log(
                     && is_zabbix_id(&entry.target_hostid)
                     && entry.source_hostid != entry.target_hostid
                     && entry.scope.is_well_formed()
+                    && entry
+                        .composition_fingerprint
+                        .as_deref()
+                        .is_none_or(|fingerprint| {
+                            fingerprint == REPLACE_COMPOSITION_STALE || is_fingerprint(fingerprint)
+                        })
                     && entry.calculation.base_fingerprint == base_fingerprint
                     && entry
                         .calculation
@@ -275,6 +306,15 @@ pub(crate) fn parse_log(
                     && entry.well_formed(base_fingerprint)
             }
             Operation::AddWidget(entry) => entry.well_formed(base_fingerprint),
+            Operation::FixedGraph(entry) => {
+                let first = !fixed_graph_seen;
+                fixed_graph_seen = true;
+                first
+                    && entry.well_formed(base_fingerprint)
+                    && operations
+                        .iter()
+                        .all(Operation::compatible_with_fixed_graph)
+            }
         };
         if !well_formed {
             return Err(corrupt(seq));

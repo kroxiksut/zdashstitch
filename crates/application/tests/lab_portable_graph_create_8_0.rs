@@ -330,7 +330,7 @@ fn project_bundle(
         .map(|id| json!({"id":id,"file":format!("metrics/{id}.yaml")}))
         .collect();
     serde_json::from_value(json!({
-        "project":{"format":"zdashstitch.project/v2","project_id":"lab","kind":"dashboard",
+        "project":{"format":"zdashstitch.project/v5","project_id":"lab","kind":"dashboard",
             "declared_compatibility":{"minimum":"8.0.0"},"provenance":{"kind":"local"},
             "roles":{"targets":{"cardinality":"many","slots":slots}}, "catalogs":references,
             "root":{"kind":"global","id":"lab","name":"Graph lab","pages":[{"id":"page","name":"Graph","widgets":[widget]}]}},
@@ -544,7 +544,7 @@ async fn product_creates_private_graph_preserving_dashboard_rotation() {
         },
     ] {
         let mut bundle = fixture(&sources);
-        bundle.project.format = TypedProjectFormat::V3;
+        bundle.project.format = TypedProjectFormat::V5;
         let ProjectRoot::Dashboard(root) = &mut bundle.project.root else {
             panic!("dashboard root")
         };

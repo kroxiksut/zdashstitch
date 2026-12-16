@@ -15,7 +15,11 @@ use crate::{
 };
 use graph_8_0::patterns::{PatternInputs, PatternSpec};
 
+pub(super) mod fixed_graph;
+mod fixed_replacement;
 mod global_view;
+pub(super) mod portable_fixed;
+pub(super) mod top_hosts_replacement;
 
 pub(super) const CONTRACT: &str = "clone_dashboard_8_0_0";
 
@@ -25,6 +29,7 @@ pub(super) struct ScopedCloneCreate {
     local: CheckedContent,
     source: Option<CheckedContent>,
     edited_workcopy: bool,
+    replacement: Option<fixed_replacement::Checked>,
     attempted: AtomicBool,
 }
 
@@ -686,6 +691,13 @@ impl ScopedCloneCreate {
                 return false;
             }
         }
+        if let Some(replacement) = &self.replacement
+            && !replacement
+                .recheck(reader, &self.local.evidence.items)
+                .await
+        {
+            return false;
+        }
         true
     }
 
@@ -755,6 +767,104 @@ impl ReadWriteGateway {
         .await
     }
 
+    /// Create a private copy using only the explicitly selected Graph rows.
+    pub async fn verify_eight_zero_save_as_fixed_graph_copy(
+        &self,
+        source: &VersionedDashboardSnapshot,
+        selection: &fixed_graph::FixedGraphSelection,
+        name: &str,
+    ) -> Result<VerifiedDashboardCreate, CreateRejection> {
+        self.verify_eight_zero_snapshot_copy(
+            source,
+            source,
+            name,
+            CopyAccess::Private,
+            CopyEdits::FixedGraph {
+                selection,
+                bindings: &[],
+                replacement: None,
+            },
+        )
+        .await
+    }
+
+    /// Create a private copy with fixed Graph rows and supported explicit additions.
+    pub async fn verify_eight_zero_save_as_fixed_graph_copy_with_widgets(
+        &self,
+        source: &VersionedDashboardSnapshot,
+        selection: &fixed_graph::FixedGraphSelection,
+        pageid: &str,
+        additions: Vec<(Value, Vec<BlueprintItemBinding>)>,
+        name: &str,
+    ) -> Result<VerifiedDashboardCreate, CreateRejection> {
+        let (raw, bindings, _) = append_to_copy(source.raw_api_document(), pageid, additions, true)
+            .ok_or_else(|| shape("widget"))?;
+        let local = VersionedDashboardSnapshot::from_adapter_raw(
+            source.connection_id().to_owned(),
+            source.server_version().clone(),
+            raw,
+        )
+        .map_err(|_| shape("dashboard"))?;
+        self.verify_eight_zero_snapshot_copy(
+            source,
+            &local,
+            name,
+            CopyAccess::Private,
+            CopyEdits::FixedGraph {
+                selection,
+                bindings: &bindings,
+                replacement: None,
+            },
+        )
+        .await
+    }
+
+    /// Create a private Global view copy with both ordinary insertions and a
+    /// verified replacement of the direct item references of one host.
+    pub async fn verify_eight_zero_fixed_graph_replacement_copy(
+        &self,
+        source: &VersionedDashboardSnapshot,
+        edited_source: &VersionedDashboardSnapshot,
+        selection: &fixed_graph::FixedGraphSelection,
+        additions: (&str, Vec<(Value, Vec<BlueprintItemBinding>)>),
+        name: &str,
+        top_hosts_evidence: Option<&str>,
+    ) -> Result<VerifiedDashboardCreate, CreateRejection> {
+        let refuse = || shape("widget");
+        let (pageid, additions) = additions;
+        if additions.len() != 2
+            || source.connection_id() != edited_source.connection_id()
+            || source.server_version() != edited_source.server_version()
+        {
+            return Err(refuse());
+        }
+        let preview = selection
+            .replacement_input(source, additions.clone())
+            .ok_or_else(refuse)?;
+        let replacements = fixed_replacement::changes(&preview, edited_source, top_hosts_evidence)
+            .ok_or_else(refuse)?;
+        let (raw, bindings, _) = append_to_copy(source.raw_api_document(), pageid, additions, true)
+            .ok_or_else(refuse)?;
+        let local = VersionedDashboardSnapshot::from_adapter_raw(
+            source.connection_id().to_owned(),
+            source.server_version().clone(),
+            raw,
+        )
+        .map_err(|_| shape("dashboard"))?;
+        self.verify_eight_zero_snapshot_copy(
+            source,
+            &local,
+            name,
+            CopyAccess::Private,
+            CopyEdits::FixedGraph {
+                selection,
+                bindings: &bindings,
+                replacement: Some(&replacements),
+            },
+        )
+        .await
+    }
+
     /// Copy a verified composition with an ordinary Graph, a direct Item
     /// value, or a separately verified combination of the two.
     pub async fn verify_eight_zero_save_as_copy_with_widgets(
@@ -766,7 +876,7 @@ impl ReadWriteGateway {
         restore_access: bool,
     ) -> Result<VerifiedDashboardCreate, CreateRejection> {
         let (raw, bindings, scoped_additions) =
-            append_to_copy(source.raw_api_document(), pageid, additions)
+            append_to_copy(source.raw_api_document(), pageid, additions, false)
                 .ok_or_else(|| shape("widget"))?;
         let local = VersionedDashboardSnapshot::from_adapter_raw(
             source.connection_id().to_owned(),
@@ -813,7 +923,30 @@ impl ReadWriteGateway {
         {
             return Err(unverified());
         }
-        let scope = if matches!(
+        let scope = if let CopyEdits::FixedGraph {
+            selection,
+            bindings,
+            replacement,
+        } = &edits
+        {
+            let mut scope =
+                global_view::fixed_source(local.raw_api_document(), !bindings.is_empty())
+                    .ok_or_else(unverified)?;
+            scope
+                .global_view
+                .as_mut()
+                .and_then(|view| {
+                    view.bind_fixed(source.fingerprint().to_owned(), (*selection).clone())
+                })
+                .ok_or_else(unverified)?;
+            if replacement.is_some() {
+                for id in &selection.item_ids {
+                    scope.items.insert(id.clone());
+                    scope.float_graph_items.insert(id.clone());
+                }
+            }
+            Some(scope)
+        } else if matches!(
             edits,
             CopyEdits::Append {
                 scoped_additions: true,
@@ -850,6 +983,7 @@ impl ReadWriteGateway {
             CopyEdits::Clone => (&[][..], &[][..]),
             CopyEdits::Workcopy(replacements) => (replacements, &[][..]),
             CopyEdits::Append { bindings, .. } => (&[][..], bindings),
+            CopyEdits::FixedGraph { bindings, .. } => (&[][..], bindings),
         };
         if scope.default_clock {
             let [first, second, third] = replacements else {
@@ -867,12 +1001,28 @@ impl ReadWriteGateway {
                 return Err(unverified());
             }
         }
-        let edited_workcopy = !replacements.is_empty() || !appended_bindings.is_empty();
+        let fixed_graph = matches!(edits, CopyEdits::FixedGraph { .. });
+        let edited_workcopy =
+            !replacements.is_empty() || !appended_bindings.is_empty() || fixed_graph;
         let proof = evidence(self.reader(), &scope, edited_workcopy)
             .await
             .ok()
-            .flatten()
-            .ok_or_else(unverified)?;
+            .flatten();
+        let Some(proof) = proof else {
+            let rejection = unverified();
+            if fixed_graph {
+                return Err(rejection.with("reason", "fixed_graph_selection_changed"));
+            }
+            if scope.global_view.is_some()
+                && matches!(
+                    self.reader().eight_zero_sharing_role().await,
+                    Ok(Some(role)) if !role.super_admin
+                )
+            {
+                return Err(rejection.with("reason", "global_view_graph_inventory"));
+            }
+            return Err(rejection);
+        };
         let items_by_id: BTreeMap<_, _> = proof
             .items
             .iter()
@@ -923,7 +1073,61 @@ impl ReadWriteGateway {
         } else {
             None
         };
+        let mut replacement_proof = None;
+        let fixed;
+        let local = if let CopyEdits::FixedGraph { selection, .. } = edits {
+            let review = proof
+                .global_view
+                .as_ref()
+                .and_then(global_view::Scope::fixed_review)
+                .ok_or_else(unverified)?;
+            let mut projected = review
+                .materialize(local, selection)
+                .ok_or_else(unverified)?;
+            if let CopyEdits::FixedGraph {
+                replacement: Some(mapping),
+                ..
+            } = edits
+            {
+                let refuse = || unverified().with("reason", "fixed_graph_replacement_scope");
+                if proof.role.super_admin {
+                    return Err(refuse());
+                }
+                replacement_proof = Some(
+                    fixed_replacement::Checked::new(
+                        self.reader(),
+                        &proof.items,
+                        mapping,
+                        &projected,
+                    )
+                    .await
+                    .ok()
+                    .flatten()
+                    .ok_or_else(refuse)?,
+                );
+                projected =
+                    fixed_replacement::materialize(&projected, mapping).ok_or_else(refuse)?;
+                if !global_view::fixed_copy(projected.raw_api_document()) {
+                    return Err(refuse());
+                }
+            }
+            fixed = projected;
+            if !matches!(
+                self.reader().dashboard_snapshot(source.connection_id(), source.dashboard_id()).await,
+                Ok(Some(snapshot)) if snapshot.fingerprint() == source.fingerprint()
+            ) {
+                return Err(unverified());
+            }
+            &fixed
+        } else {
+            local
+        };
         let prepared = prepare(local, CreateScope::Dashboard, name)?;
+        let content_fingerprint = if fixed_graph {
+            fixed_graph::copy_fingerprint(&prepared.params).ok_or_else(unverified)?
+        } else {
+            prepared.content_fingerprint
+        };
         let require_editable_source =
             scope.global_view.is_some() || access == CopyAccess::Restore && proof.role.super_admin;
         if require_editable_source
@@ -937,6 +1141,7 @@ impl ReadWriteGateway {
             return Err(unverified());
         }
         let mut create = VerifiedDashboardCreate {
+            scoped_portable_fixed: None,
             portable: false,
             scoped_graph: None,
             scoped_clone: Some(ScopedCloneCreate {
@@ -948,6 +1153,7 @@ impl ReadWriteGateway {
                 },
                 source: original,
                 edited_workcopy,
+                replacement: replacement_proof,
                 attempted: AtomicBool::new(false),
             }),
             access: None,
@@ -958,7 +1164,7 @@ impl ReadWriteGateway {
             local_fingerprint: local.fingerprint().to_owned(),
             name: name.to_owned(),
             create_params: prepared.params,
-            content_fingerprint: prepared.content_fingerprint,
+            content_fingerprint,
             requirements: prepared.requirements,
         };
         create.requirements.contracts.clear();
@@ -986,6 +1192,11 @@ struct ItemReplacement<'a> {
 
 enum CopyEdits<'a> {
     Clone,
+    FixedGraph {
+        selection: &'a fixed_graph::FixedGraphSelection,
+        bindings: &'a [BlueprintItemBinding],
+        replacement: Option<&'a fixed_replacement::Changes>,
+    },
     Workcopy(&'a [ItemReplacement<'a>]),
     Append {
         bindings: &'a [BlueprintItemBinding],
@@ -997,12 +1208,18 @@ fn append_to_copy(
     source: &Value,
     pageid: &str,
     additions: Vec<(Value, Vec<BlueprintItemBinding>)>,
+    fixed_graph: bool,
 ) -> Option<(Value, Vec<BlueprintItemBinding>, bool)> {
     object_ids(source)?;
     if !matches!(additions.len(), 1 | 2) {
         return None;
     }
-    let global_view = global_view_source(source);
+    let global_view = if fixed_graph {
+        global_view::fixed_source(source, false)?;
+        true
+    } else {
+        global_view_source(source)
+    };
     if !global_view {
         let scope = supported_content(source)?;
         let links = graph_8_0::ordinary_linked::validate_links(source)?;
@@ -1067,7 +1284,9 @@ fn append_to_copy(
     }
     // Validate the combined placement and prove the existing links still close.
     let scoped_additions = global_view || added_types.contains("svggraph");
-    if scoped_additions {
+    if fixed_graph {
+        global_view::fixed_source(&raw, true)?;
+    } else if scoped_additions {
         content_with_additions(&raw)?;
     } else {
         supported_content(&raw)?;
@@ -1197,7 +1416,7 @@ mod tests {
         };
         let added = card("204", "24");
         let append_card = |document: &Value, page: &str, widget: Value| {
-            append_to_copy(document, page, vec![(widget, vec![binding.clone()])])
+            append_to_copy(document, page, vec![(widget, vec![binding.clone()])], false)
                 .map(|(document, _, _)| document)
         };
         let result = append_card(&source, "5", added.clone());
@@ -1233,14 +1452,16 @@ mod tests {
             .unwrap_or_else(|| panic!("graph fields"))
             .pop();
         let graph_entry = (added_graph.clone(), vec![binding.clone(), float]);
-        let (graph_only, _, has_graph) = append_to_copy(&source, "5", vec![graph_entry.clone()])
-            .unwrap_or_else(|| panic!("Graph addition"));
+        let (graph_only, _, has_graph) =
+            append_to_copy(&source, "5", vec![graph_entry.clone()], false)
+                .unwrap_or_else(|| panic!("Graph addition"));
         assert!(has_graph);
         assert_eq!(graph_only["pages"][1]["widgets"][1], added_graph);
         let (combined, _, has_graph) = append_to_copy(
             &source,
             "5",
             vec![graph_entry.clone(), (added.clone(), vec![binding.clone()])],
+            false,
         )
         .unwrap_or_else(|| panic!("Graph and Item value additions"));
         assert!(has_graph);
@@ -1260,7 +1481,8 @@ mod tests {
             append_to_copy(
                 &source,
                 "5",
-                vec![(added_graph.clone(), vec![binding.clone()])]
+                vec![(added_graph.clone(), vec![binding.clone()])],
+                false,
             )
             .is_none()
         );
@@ -1271,11 +1493,12 @@ mod tests {
                 vec![
                     graph_entry.clone(),
                     (card("204", "47"), vec![binding.clone()])
-                ]
+                ],
+                false,
             )
             .is_none()
         );
-        assert!(append_to_copy(&drift, "5", vec![graph_entry]).is_none());
+        assert!(append_to_copy(&drift, "5", vec![graph_entry], false).is_none());
     }
     use serde_json::{Value, json};
 

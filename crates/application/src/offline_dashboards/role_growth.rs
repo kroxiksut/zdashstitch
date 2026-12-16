@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use zdashstitch_core::formats::{GraphSeries, ItemExpansion, Layout, TypedProjectFormat};
+use zdashstitch_core::formats::{GraphSeries, ItemExpansion, Layout};
 
 use super::{
     BTreeMap, BTreeSet, Cardinality, HostSelection, OfflineDashboard, OfflineDashboardStore,
@@ -268,10 +268,6 @@ fn prepare(
     if pages.is_empty() {
         return Err(sources_conflict());
     }
-    after.project.format = after
-        .project
-        .format
-        .max(TypedProjectFormat::for_roles(&after.project.roles));
     after.validate().map_err(|_| sources_conflict())?;
     let fingerprint_input = serde_json::to_vec(&(
         "offline-role-growth-v1",

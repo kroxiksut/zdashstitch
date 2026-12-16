@@ -4,43 +4,63 @@ use super::*;
 use std::collections::BTreeMap;
 use zdashstitch_zabbix::{Authentication, ZabbixClient, ZabbixEndpoint};
 
+#[derive(Clone, Copy)]
+enum SourceDashboard {
+    Composite,
+    GlobalView,
+    GlobalViewAdmin,
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires an authorized Zabbix 8.0.0 fixture with two pages and four dedicated hosts"]
 async fn lab_z80_save_copy_with_added_card_recovers_without_resend() {
-    save_copy_with_additions(false, true, true, false).await;
+    save_copy_with_additions(false, true, true, SourceDashboard::Composite).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires an authorized Zabbix 8.0.0 fixture with two pages and dedicated hosts"]
 async fn lab_z80_save_copy_with_added_graph() {
-    save_copy_with_additions(true, false, false, false).await;
+    save_copy_with_additions(true, false, false, SourceDashboard::Composite).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires an authorized Zabbix 8.0.0 fixture with two pages and dedicated hosts"]
 async fn lab_z80_save_copy_with_added_graph_and_card_recovers_without_resend() {
-    save_copy_with_additions(true, true, true, false).await;
+    save_copy_with_additions(true, true, true, SourceDashboard::Composite).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires an authorized Zabbix 8.0.0 Global view fixture with isolated enabled hosts"]
 async fn lab_z80_global_view_copy_with_graph() {
-    save_copy_with_additions(true, false, false, true).await;
+    save_copy_with_additions(true, false, false, SourceDashboard::GlobalView).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires an authorized Zabbix 8.0.0 Global view fixture with isolated enabled hosts"]
 async fn lab_z80_global_view_copy_with_card() {
-    save_copy_with_additions(false, true, false, true).await;
+    save_copy_with_additions(false, true, false, SourceDashboard::GlobalView).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires an authorized Zabbix 8.0.0 Global view fixture with isolated enabled hosts"]
 async fn lab_z80_global_view_copy_with_graph_and_card_recovers_without_resend() {
-    save_copy_with_additions(true, true, true, true).await;
+    save_copy_with_additions(true, true, true, SourceDashboard::GlobalView).await;
 }
 
-async fn save_copy_with_additions(graph: bool, card: bool, lose_response: bool, global_view: bool) {
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires an authorized Zabbix 8.0.0 Global view fixture and scoped Admin account"]
+async fn lab_z80_global_view_copy_admin_blocks_unproven_inventory() {
+    save_copy_with_additions(true, true, false, SourceDashboard::GlobalViewAdmin).await;
+}
+
+async fn save_copy_with_additions(
+    graph: bool,
+    card: bool,
+    lose_response: bool,
+    source_dashboard: SourceDashboard,
+) {
+    let global_view = !matches!(source_dashboard, SourceDashboard::Composite);
+    let scoped_admin = matches!(source_dashboard, SourceDashboard::GlobalViewAdmin);
     let (mut app, lab, proxy_task, connection, fixture) = connect_lab(FixtureKind::Composite).await;
     assert!(if global_view {
         fixture["mode"] == "global-view"
@@ -50,6 +70,9 @@ async fn save_copy_with_additions(graph: bool, card: bool, lose_response: bool, 
             Some("added-card" | "added-widgets")
         )
     });
+    if global_view {
+        assert_eq!(fixture["super_admin"], !scoped_admin);
+    }
     let address = ZabbixEndpoint::parse(lab.upstream.as_str())
         .unwrap_or_else(|_| panic!("lab loopback endpoint"));
     let observer = ZabbixClient::new(address)
@@ -184,7 +207,11 @@ async fn save_copy_with_additions(graph: bool, card: bool, lose_response: bool, 
             "confirmed":true,"acknowledge_public_access":held["plan"]["private"] == false})
     };
     enable(&app).await;
-    let expired = composite_plan(&app, &plan, &request).await;
+    let expired = if scoped_admin {
+        None
+    } else {
+        Some(composite_plan(&app, &plan, &request).await)
+    };
     restart(&mut app, &connection).await;
     let (status, reopened) = app.call("GET", &draft, None).await;
     assert_eq!(status, StatusCode::OK);
@@ -201,6 +228,17 @@ async fn save_copy_with_additions(graph: bool, card: bool, lose_response: bool, 
     assert_eq!(persisted["revision"], request["revision"]);
     assert_eq!(persisted["local_fingerprint"], request["local_fingerprint"]);
     enable(&app).await;
+    let Some(expired) = expired else {
+        assert_global_view_inventory_block(&app, &lab, &plan, &request).await;
+        let after = observer
+            .dashboard_snapshot(&connection, &lab.source)
+            .await
+            .unwrap_or_else(|_| panic!("independent source reread"))
+            .unwrap_or_else(|| panic!("missing source after blocked preview"));
+        assert_eq!(after.fingerprint(), before.fingerprint());
+        proxy_task.abort();
+        return;
+    };
     assert_eq!(
         app.call("POST", &confirm, Some(confirmation(&expired)))
             .await
@@ -237,6 +275,8 @@ async fn save_copy_with_additions(graph: bool, card: bool, lose_response: bool, 
     }
     if global_view {
         faults.extend([
+            (6, "dashboard_create_permission_unverified"),
+            (10, "dashboard_create_permission_unverified"),
             (45, "dashboard_create_permission_unverified"),
             (46, "dashboard_create_permission_unverified"),
             (47, "dashboard_create_permission_unverified"),
@@ -247,6 +287,48 @@ async fn save_copy_with_additions(graph: bool, card: bool, lose_response: bool, 
         lab.changed_evidence.store(fault, Ordering::SeqCst);
         assert_refused(&held, evidence).await;
         lab.changed_evidence.store(0, Ordering::SeqCst);
+    }
+    if global_view && let Some(control) = fixture["control"].as_object() {
+        assert!(
+            lab.title
+                .starts_with("ZDashstitch Composite Clone Admin Probe ")
+        );
+        let role_rules = |status| {
+            json!({"roleid":control["role"],"rules":{
+                "api.access":1,"api.mode":0,"api":[],
+                "actions":[{"name":"edit_dashboards","status":status}]
+            }})
+        };
+        for (method, revoke, restore) in [
+            (
+                "host.update",
+                json!({"hostid":fixture["base_host"],"status":1}),
+                json!({"hostid":fixture["base_host"],"status":0}),
+            ),
+            (
+                "item.update",
+                json!({"itemid":fixture["top_item"],"units":"changed"}),
+                json!({"itemid":fixture["top_item"],"units":"B"}),
+            ),
+            ("role.update", role_rules(0), role_rules(1)),
+        ] {
+            let held = composite_plan(&app, &plan, &request).await;
+            change_isolated_fixture(&lab, method, revoke).await;
+            let (status, outcome) = app.call("POST", &confirm, Some(confirmation(&held))).await;
+            change_isolated_fixture(&lab, method, restore).await;
+            assert_eq!(status, StatusCode::OK, "live change: {method}");
+            assert_eq!(
+                outcome["state"], "failed_before_send",
+                "live change: {method}"
+            );
+            assert_eq!(outcome["sent"], false);
+            assert_eq!(
+                outcome["evidence"],
+                "dashboard_create_permission_unverified"
+            );
+            assert_eq!(lab.sends.load(Ordering::SeqCst), 0);
+            eprintln!("Verified zero sends after a live isolated {method}");
+        }
     }
     let held = composite_plan(&app, &plan, &request).await;
     lab.role_revoked.store(true, Ordering::SeqCst);
@@ -360,11 +442,40 @@ async fn save_copy_with_additions(graph: bool, card: bool, lose_response: bool, 
             }
         );
     }
-    assert_eq!(contents, expected);
+    assert!(contents == expected, "independent copy content differs");
     proxy_task.abort();
 }
 
-async fn insert_card(
+async fn assert_global_view_inventory_block(app: &App, lab: &Lab, plan: &str, request: &Value) {
+    for restore in [false, true] {
+        let mut request = request.clone();
+        request["restore_source_access"] = json!(restore);
+        let (status, blocked) = app.call("POST", plan, Some(request)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "preview: {}", blocked["code"]);
+        assert_eq!(blocked["code"], "write_contract_unverified");
+        assert_eq!(blocked["params"]["contract"], "clone_dashboard_8_0_0");
+        assert_eq!(blocked["params"]["reason"], "global_view_graph_inventory");
+        assert!(blocked.get("handle").is_none());
+    }
+    assert_eq!(lab.sends.load(Ordering::SeqCst), 0);
+}
+
+async fn change_isolated_fixture(lab: &Lab, method: &str, params: Value) {
+    let response: Value = lab
+        .client
+        .post(lab.upstream.clone())
+        .bearer_auth(env("ZDS_CLONE_GLOBAL_VIEW_CONTROL"))
+        .json(&json!({"jsonrpc":"2.0","method":method,"params":params,"id":1}))
+        .send()
+        .await
+        .unwrap_or_else(|_| panic!("isolated fixture RPC transport"))
+        .json()
+        .await
+        .unwrap_or_else(|_| panic!("isolated fixture RPC envelope"));
+    assert!(response["result"].is_object(), "isolated {method} failed");
+}
+
+pub(super) async fn insert_card(
     app: &App,
     endpoint: &str,
     page: &Value,
@@ -392,7 +503,7 @@ async fn insert_card(
     insert_widget(app, endpoint, page, "item", &rows, placement, None).await
 }
 
-async fn insert_graph(
+pub(super) async fn insert_graph(
     app: &App,
     endpoint: &str,
     page: &Value,
@@ -421,15 +532,19 @@ async fn insert_graph(
         "svggraph",
         rows,
         placement,
-        Some(&fixture["added_host"]),
+        Some(
+            fixture
+                .get("host_without_graph_metric")
+                .unwrap_or(&fixture["added_host"]),
+        ),
     )
     .await
 }
 
-struct Placement {
-    overlap: (u32, u32),
-    target: (u32, u32),
-    width: u32,
+pub(super) struct Placement {
+    pub(super) overlap: (u32, u32),
+    pub(super) target: (u32, u32),
+    pub(super) width: u32,
 }
 
 async fn insert_widget(
@@ -592,6 +707,12 @@ fn independent_contents(
     let dashboard = raw.as_object_mut().unwrap_or_else(|| panic!("dashboard"));
     dashboard.remove("dashboardid");
     dashboard.remove("uuid");
+    // Sharing rows can be reinserted in a different order by Zabbix.
+    for (field, recipient) in [("users", "userid"), ("userGroups", "usrgrpid")] {
+        if let Some(entries) = dashboard.get_mut(field).and_then(Value::as_array_mut) {
+            entries.sort_by_cached_key(|entry| entry[recipient].to_string());
+        }
+    }
     for page in raw["pages"]
         .as_array_mut()
         .unwrap_or_else(|| panic!("pages"))

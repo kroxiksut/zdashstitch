@@ -4,7 +4,7 @@
 
 import type { CompatibilityReport, ReplaceHostPreview } from '../bindings/model';
 import type { OfflineDashboard, OfflinePage, PortablePageWidget } from '../library/client';
-import { mixedLayoutPreview, supportsMixedRepeatedCardCount } from '../library/editor-geometry';
+import { mixedLayoutPreview, overlaps, supportsMixedRepeatedCardCount } from '../library/editor-geometry';
 import { widgetRequestFromSaved } from '../library/offline-edit';
 import type { AccessState, PortableDeploymentLink } from './client';
 
@@ -49,6 +49,45 @@ export function usesPrivateCopiedGraphPairCreate(draft: OfflineDashboard | Offli
       isFixedCopiedWidget(widgets[0]) &&
       (isAppendGraph(widgets[0]) || copiedItemSourceKind(widgets[0]) === 'metric');
   });
+}
+
+/** Limit the access editor for the fixed Global view layout. The adapter verifies its fields and bindings. */
+export function usesPrivateFixedGlobalViewCreate(draft: OfflineDashboard | OfflinePage, version?: string | null): boolean {
+  const { project } = draft.bundle;
+  if (version !== '8.0.0' || project.kind !== 'dashboard') return false;
+  const { pages, rotation } = project.root;
+  const [page] = pages;
+  if (pages.length !== 1 || page.name !== '' || (page.display_period ?? 0) !== 0 ||
+      (rotation && (!rotation.auto_start || rotation.display_period !== 30))) return false;
+
+  const shape = ['tophosts', 'item', 'systeminfo', 'clock', 'svggraph', 'hostavail', 'problemsbysv', 'problems'];
+  const widgets = page.widgets.flatMap(widget => widget.type === 'zabbix' && widget.registry_state === 'known' &&
+    widget.layout.mode === 'fixed' ? [{ ...widget, layout: widget.layout }] : []);
+  if (page.widgets.length !== shape.length || widgets.length !== shape.length) return false;
+  widgets.sort((a, b) => a.layout.y - b.layout.y || a.layout.x - b.layout.x);
+  if (!widgets.every((widget, index) => widget.widget_type === shape[index] &&
+    (widget.header === 'hidden') === ['item', 'clock', 'svggraph'].includes(widget.widget_type) &&
+    widgets.slice(0, index).every(previous => !overlaps(widget.layout, previous.layout)))) return false;
+
+  const [top, item, , , graph] = widgets;
+  const dataset = graph.fields.filter(field => field && typeof field === 'object' && 'name' in field &&
+    typeof field.name === 'string' && field.name.startsWith('ds.'));
+  return dataset.length === 5 && fixedField(top.fields, 'hostids.0', 3)?.kind === 'host' &&
+    fixedField(item.fields, 'itemid.0', 4)?.kind === 'metric' &&
+    fixedField(dataset, 'ds.0.dataset_type', 0)?.value === 0 && [0, 1].every(index => {
+      const color = fixedField(dataset, `ds.0.color.${index}`, 1)?.value;
+      return fixedField(dataset, `ds.0.itemids.${index}`, 4)?.kind === 'metric' &&
+        typeof color === 'string' && /^[0-9a-f]{6}$/i.test(color);
+    });
+}
+
+function fixedField(fields: readonly unknown[], name: string, type: number): Record<string, unknown> | undefined {
+  const matches = fields.filter((field): field is Record<string, unknown> =>
+    !!field && typeof field === 'object' && 'name' in field && field.name === name);
+  const [field] = matches;
+  if (matches.length !== 1 || field.field_type !== type || field.registry_state !== 'known' ||
+      !field.value || typeof field.value !== 'object') return undefined;
+  return field.value as Record<string, unknown>;
 }
 
 function isCopiedClock(widget: PortablePageWidget): boolean {

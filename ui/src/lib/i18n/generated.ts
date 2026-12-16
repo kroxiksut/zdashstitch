@@ -161,7 +161,7 @@ export const catalogs = {
     "bindings.mapping.choose_lld_instance": "Choose an instance manually",
     "bindings.mapping.column.match": "Match",
     "bindings.mapping.column.source": "Source ({host})",
-    "bindings.mapping.column.target": "Target ({host})",
+    "bindings.mapping.column.target": "After replacement",
     "bindings.mapping.column.widget": "Widget",
     "bindings.mapping.empty_filter": "No rows with this status.",
     "bindings.mapping.filter": "Filter by match",
@@ -197,6 +197,7 @@ export const catalogs = {
     "bindings.new_host.visible_only": "Only hosts visible to the account are shown. If a host is missing, it does not exist or there are not enough permissions.",
     "bindings.offline.body": "Connect through the profile the copy was made with. The stored mapping and the preview work without a connection.",
     "bindings.offline.check_all": "«Check all» needs a connection.",
+    "bindings.offline.recalculate": "Connect to the draft’s Zabbix server to recalculate the replacement.",
     "bindings.offline.title": "A connection is needed to choose hosts",
     "bindings.outcome.changes": "will change",
     "bindings.outcome.kept": "stays on {host}",
@@ -222,6 +223,9 @@ export const catalogs = {
     "bindings.reason.prototype_owner_unknown": "A prototype: its host cannot be checked",
     "bindings.reason.several_target_candidates": "Several items on the new host have the same key",
     "bindings.reason.target_name_is_mask": "The visible name of the new host contains «*»",
+    "bindings.reason.top_hosts_columns_unsupported": "This replacement does not support the item type or settings of at least one Top hosts column. You can keep the original host.",
+    "bindings.reason.top_hosts_columns_unverified": "Each item value column in Top hosts needs one enabled, matching item on each host. Check the items on both hosts or keep the original host.",
+    "bindings.reason.top_hosts_columns_verified": "Each item value column in Top hosts has exactly one matching item on both hosts",
     "bindings.reason.units_differ": "Units differ",
     "bindings.reason.unknown": "Reason code: {code}",
     "bindings.reason.unknown_field": "Unknown field: kept as is",
@@ -905,6 +909,7 @@ export const catalogs = {
     "drafts.list.open_hint": "Click a name to open the draft. Click elsewhere in the row, or press Space on the name, to show its details.",
     "drafts.load_failed": "Could not load local drafts",
     "drafts.name.source_connection": "({connection})",
+    "drafts.portable.bindings.fixed_graph": "The portable copy keeps the fixed rows and their colors. Assign the corresponding items on the target Zabbix server.",
     "drafts.portable.bindings.graphs_unresolved": "Classic graphs will need to be bound before publication.",
     "drafts.portable.bindings.help": "Choose a catalog metric for each item. Matches are suggestions, not proof of template origin. Assign roles and host slots explicitly.",
     "drafts.portable.bindings.lld_instance": "selected LLD instance",
@@ -920,6 +925,7 @@ export const catalogs = {
     "drafts.portable.blocker.dashboard_period_unsupported": "The portable format cannot keep this dashboard’s custom page display period. You can take an individual page instead.",
     "drafts.portable.blocker.dashboard_rotation_unsupported": "The portable format cannot keep this dashboard’s automatic slideshow setting. You can take an individual page instead.",
     "drafts.portable.blocker.field_unsupported": "A widget field is not supported for portable conversion.",
+    "drafts.portable.blocker.fixed_graph": "This copy cannot be converted with its current fixed graph selection. Check the source connection and the edits in the copy.",
     "drafts.portable.blocker.graph_binding_required": "Graph fields need a portable mapping before this copy can be converted.",
     "drafts.portable.blocker.host_binding_required": "Host fields need to be assigned to portable roles before this copy can be converted.",
     "drafts.portable.blocker.item_binding_required": "Item fields need to be assigned to portable metrics before this copy can be converted.",
@@ -1596,6 +1602,7 @@ export const catalogs = {
     "publication.blocker.composition": "Review the widget configuration before preparing this change",
     "publication.blocker.connection": "Check the Zabbix connection and write access",
     "publication.blocker.copy_connection": "Connect to the Zabbix 8.0.0 server this dashboard was copied from to publish the copy.",
+    "publication.blocker.copy_graph_inventory": "Publishing this copy requires checking all sources for the existing Graph widget. The current Zabbix account can only see hosts in the groups it has access to.",
     "publication.blocker.details": "Details",
     "publication.blocker.graph_title_next": "Save the new graph title and confirm the same sources again before checking the update.",
     "publication.blocker.newer_draft": "A newer version of the draft was saved after publication",
@@ -1778,6 +1785,21 @@ export const catalogs = {
     "publication.finding.unknown": "Finding code: {code}",
     "publication.finding.write_contract_unverified": "Not verified by a laboratory contract: {contract}",
     "publication.finding.write_mode_required": "The connection is read-only: publication needs read-write mode.",
+    "publication.fixed_graph.changed": "The fixed rows could not be verified. Reload the visible matches and select the rows again.",
+    "publication.fixed_graph.dynamic": "Use the dynamic pattern",
+    "publication.fixed_graph.help": "Choose rows for a private copy from the matches visible to this Zabbix account. Hosts added later will not appear automatically.",
+    "publication.fixed_graph.patterns": "Host pattern {host} · Item pattern {item}",
+    "publication.fixed_graph.private_required": "Choose private access to publish a copy with fixed Graph rows.",
+    "publication.fixed_graph.recalculate": "Recalculate replacement",
+    "publication.fixed_graph.recalculate_required": "The fixed rows or added widgets changed. Recalculate the replacement and review the new matches before publishing.",
+    "publication.fixed_graph.reload": "Reload visible matches",
+    "publication.fixed_graph.replacement_scope": "The copy requires a verified matching item for every explicit source on the old host.",
+    "publication.fixed_graph.save": "Save fixed rows",
+    "publication.fixed_graph.saved": "Rows saved in the draft: {count}",
+    "publication.fixed_graph.selected": "Rows selected: {count}",
+    "publication.fixed_graph.title": "Fixed Graph rows",
+    "publication.fixed_graph.unavailable": "Fixed rows are unavailable for this graph or connection.",
+    "publication.fixed_graph.visible": "Matches visible to this account",
     "publication.history.damaged": "Some journal entries are damaged or unavailable; the history may be incomplete.",
     "publication.history.empty": "No completed operations are available.",
     "publication.history.load_failed": "Linked dashboards and history could not be updated. Any shown information may be out of date; reload it before preparing changes.",
@@ -2661,7 +2683,7 @@ export const catalogs = {
     "bindings.mapping.choose_lld_instance": "Выбрать экземпляр вручную",
     "bindings.mapping.column.match": "Совпадение",
     "bindings.mapping.column.source": "Источник ({host})",
-    "bindings.mapping.column.target": "Цель ({host})",
+    "bindings.mapping.column.target": "После замены",
     "bindings.mapping.column.widget": "Виджет",
     "bindings.mapping.empty_filter": "Нет строк с таким статусом.",
     "bindings.mapping.filter": "Фильтр по совпадению",
@@ -2697,6 +2719,7 @@ export const catalogs = {
     "bindings.new_host.visible_only": "Показаны узлы, видимые учётной записи. Нужного узла нет — его нет или не хватает прав.",
     "bindings.offline.body": "Подключитесь через профиль, которым сделана копия. Сохранённые соответствия и предпросмотр работают без подключения.",
     "bindings.offline.check_all": "Для «Проверить все» нужно подключение.",
+    "bindings.offline.recalculate": "Чтобы пересчитать замену, подключитесь к серверу Zabbix, связанному с черновиком.",
     "bindings.offline.title": "Для подбора узлов нужно подключение",
     "bindings.outcome.changes": "изменится",
     "bindings.outcome.kept": "останется на {host}",
@@ -2722,6 +2745,9 @@ export const catalogs = {
     "bindings.reason.prototype_owner_unknown": "Прототип: его узел сети проверить нельзя",
     "bindings.reason.several_target_candidates": "На новом узле несколько элементов данных с тем же ключом",
     "bindings.reason.target_name_is_mask": "Видимое имя нового узла содержит «*»",
+    "bindings.reason.top_hosts_columns_unsupported": "Замена не поддерживает тип или настройки элемента данных как минимум одного столбца виджета «Топ узлов сети». Можно оставить исходный узел.",
+    "bindings.reason.top_hosts_columns_unverified": "Для каждого столбца значений виджета «Топ узлов сети» нужен один подходящий активный элемент данных на каждом узле. Проверьте элементы данных на обоих узлах или оставьте исходный узел.",
+    "bindings.reason.top_hosts_columns_verified": "Для каждого столбца значений в виджете «Топ узлов сети» найден ровно один соответствующий элемент данных на обоих узлах",
     "bindings.reason.units_differ": "Единицы измерения отличаются",
     "bindings.reason.unknown": "Код причины: {code}",
     "bindings.reason.unknown_field": "Неизвестное поле: сохраняется как есть",
@@ -3405,6 +3431,7 @@ export const catalogs = {
     "drafts.list.open_hint": "Щелчок по имени открывает черновик. Щелчок по остальной части строки или клавиша «Пробел» на имени показывает сведения.",
     "drafts.load_failed": "Не удалось загрузить локальные черновики",
     "drafts.name.source_connection": "({connection})",
+    "drafts.portable.bindings.fixed_graph": "Переносимая копия сохраняет фиксированные ряды и их цвета. Назначьте соответствующие элементы данных на целевом сервере Zabbix.",
     "drafts.portable.bindings.graphs_unresolved": "Классические графики потребуют привязки перед публикацией.",
     "drafts.portable.bindings.help": "Для каждого элемента данных выберите метрику каталога. Совпадение не подтверждает происхождение из шаблона. Укажите роли и слоты узлов.",
     "drafts.portable.bindings.lld_instance": "выбранный экземпляр LLD",
@@ -3420,6 +3447,7 @@ export const catalogs = {
     "drafts.portable.blocker.dashboard_period_unsupported": "Переносимый формат не сохраняет заданный для этой панели период отображения страниц. Можно взять отдельную страницу.",
     "drafts.portable.blocker.dashboard_rotation_unsupported": "Переносимый формат не сохраняет настройку автозапуска слайд-шоу этой панели. Можно взять отдельную страницу.",
     "drafts.portable.blocker.field_unsupported": "Это поле виджета не поддерживается при переносимом преобразовании.",
+    "drafts.portable.blocker.fixed_graph": "Эту копию с текущим выбором фиксированных рядов нельзя преобразовать. Проверьте подключение к источнику и изменения в копии.",
     "drafts.portable.blocker.graph_binding_required": "Сначала задайте переносимое сопоставление для полей графиков.",
     "drafts.portable.blocker.host_binding_required": "Сначала назначьте полям узлов сети переносимые роли.",
     "drafts.portable.blocker.item_binding_required": "Сначала назначьте полям элементов данных переносимые метрики.",
@@ -4096,6 +4124,7 @@ export const catalogs = {
     "publication.blocker.composition": "Проверьте настройки виджетов перед подготовкой этого изменения",
     "publication.blocker.connection": "Проверьте подключение к Zabbix и разрешение на запись",
     "publication.blocker.copy_connection": "Чтобы опубликовать копию, подключитесь к серверу Zabbix 8.0.0, с которого скопирована панель.",
+    "publication.blocker.copy_graph_inventory": "Для публикации копии нужно проверить все источники существующего виджета «График». Текущая учётная запись Zabbix видит только узлы сети в доступных ей группах.",
     "publication.blocker.details": "Подробности",
     "publication.blocker.graph_title_next": "Сохраните новый заголовок графика и подтвердите прежние источники ещё раз, затем проверьте обновление.",
     "publication.blocker.newer_draft": "После публикации сохранена новая версия черновика",
@@ -4278,6 +4307,21 @@ export const catalogs = {
     "publication.finding.unknown": "Код замечания: {code}",
     "publication.finding.write_contract_unverified": "Не подтверждено лабораторным контрактом: {contract}",
     "publication.finding.write_mode_required": "Подключение в режиме «Только чтение»: для публикации нужен режим «Чтение-запись».",
+    "publication.fixed_graph.changed": "Проверить фиксированные ряды не удалось. Заново загрузите видимые совпадения и выберите ряды.",
+    "publication.fixed_graph.dynamic": "Использовать динамическую маску",
+    "publication.fixed_graph.help": "Выберите ряды для личной копии из совпадений, видимых этой учётной записи Zabbix. Узлы, добавленные позже, не появятся автоматически.",
+    "publication.fixed_graph.patterns": "Маска узлов сети {host} · Маска элементов данных {item}",
+    "publication.fixed_graph.private_required": "Чтобы опубликовать копию с фиксированными рядами графика, выберите личный доступ.",
+    "publication.fixed_graph.recalculate": "Пересчитать замену",
+    "publication.fixed_graph.recalculate_required": "Фиксированные ряды или добавленные виджеты изменились. Перед публикацией пересчитайте замену и проверьте новые соответствия.",
+    "publication.fixed_graph.reload": "Обновить видимые совпадения",
+    "publication.fixed_graph.replacement_scope": "Для копии нужен проверенный подходящий элемент данных для каждого явного источника на старом узле сети.",
+    "publication.fixed_graph.save": "Сохранить фиксированные ряды",
+    "publication.fixed_graph.saved": "В черновике сохранено рядов: {count}",
+    "publication.fixed_graph.selected": "Выбрано рядов: {count}",
+    "publication.fixed_graph.title": "Фиксированные ряды графика",
+    "publication.fixed_graph.unavailable": "Фиксированные ряды недоступны для этого графика или подключения.",
+    "publication.fixed_graph.visible": "Совпадения, видимые этой учётной записи",
     "publication.history.damaged": "Некоторые записи журнала повреждены или недоступны; история может быть неполной.",
     "publication.history.empty": "Завершённых операций нет.",
     "publication.history.load_failed": "Не удалось обновить связанные панели и журнал. Показанные данные могут устареть; обновите их перед подготовкой изменений.",
@@ -5236,9 +5280,7 @@ export const placeholderTypes = {
   "bindings.mapping.column.source": {
     "host": "text"
   },
-  "bindings.mapping.column.target": {
-    "host": "text"
-  },
+  "bindings.mapping.column.target": {},
   "bindings.mapping.column.widget": {},
   "bindings.mapping.empty_filter": {},
   "bindings.mapping.filter": {},
@@ -5290,6 +5332,7 @@ export const placeholderTypes = {
   "bindings.new_host.visible_only": {},
   "bindings.offline.body": {},
   "bindings.offline.check_all": {},
+  "bindings.offline.recalculate": {},
   "bindings.offline.title": {},
   "bindings.outcome.changes": {},
   "bindings.outcome.kept": {
@@ -5317,6 +5360,9 @@ export const placeholderTypes = {
   "bindings.reason.prototype_owner_unknown": {},
   "bindings.reason.several_target_candidates": {},
   "bindings.reason.target_name_is_mask": {},
+  "bindings.reason.top_hosts_columns_unsupported": {},
+  "bindings.reason.top_hosts_columns_unverified": {},
+  "bindings.reason.top_hosts_columns_verified": {},
   "bindings.reason.units_differ": {},
   "bindings.reason.unknown": {
     "code": "technical"
@@ -6331,6 +6377,7 @@ export const placeholderTypes = {
   "drafts.name.source_connection": {
     "connection": "text"
   },
+  "drafts.portable.bindings.fixed_graph": {},
   "drafts.portable.bindings.graphs_unresolved": {},
   "drafts.portable.bindings.help": {},
   "drafts.portable.bindings.lld_instance": {},
@@ -6346,6 +6393,7 @@ export const placeholderTypes = {
   "drafts.portable.blocker.dashboard_period_unsupported": {},
   "drafts.portable.blocker.dashboard_rotation_unsupported": {},
   "drafts.portable.blocker.field_unsupported": {},
+  "drafts.portable.blocker.fixed_graph": {},
   "drafts.portable.blocker.graph_binding_required": {},
   "drafts.portable.blocker.host_binding_required": {},
   "drafts.portable.blocker.item_binding_required": {},
@@ -7263,6 +7311,7 @@ export const placeholderTypes = {
   "publication.blocker.composition": {},
   "publication.blocker.connection": {},
   "publication.blocker.copy_connection": {},
+  "publication.blocker.copy_graph_inventory": {},
   "publication.blocker.details": {},
   "publication.blocker.graph_title_next": {},
   "publication.blocker.newer_draft": {},
@@ -7551,6 +7600,28 @@ export const placeholderTypes = {
     "contract": "text"
   },
   "publication.finding.write_mode_required": {},
+  "publication.fixed_graph.changed": {},
+  "publication.fixed_graph.dynamic": {},
+  "publication.fixed_graph.help": {},
+  "publication.fixed_graph.patterns": {
+    "host": "text",
+    "item": "text"
+  },
+  "publication.fixed_graph.private_required": {},
+  "publication.fixed_graph.recalculate": {},
+  "publication.fixed_graph.recalculate_required": {},
+  "publication.fixed_graph.reload": {},
+  "publication.fixed_graph.replacement_scope": {},
+  "publication.fixed_graph.save": {},
+  "publication.fixed_graph.saved": {
+    "count": "number"
+  },
+  "publication.fixed_graph.selected": {
+    "count": "number"
+  },
+  "publication.fixed_graph.title": {},
+  "publication.fixed_graph.unavailable": {},
+  "publication.fixed_graph.visible": {},
   "publication.history.damaged": {},
   "publication.history.empty": {},
   "publication.history.load_failed": {},
@@ -9086,7 +9157,7 @@ export interface MessageParamsById {
     "host": string;
   };
   "bindings.mapping.column.target": {
-    "host": string;
+
   };
   "bindings.mapping.column.widget": {
 
@@ -9195,6 +9266,9 @@ export interface MessageParamsById {
   "bindings.offline.check_all": {
 
   };
+  "bindings.offline.recalculate": {
+
+  };
   "bindings.offline.title": {
 
   };
@@ -9268,6 +9342,15 @@ export interface MessageParamsById {
 
   };
   "bindings.reason.target_name_is_mask": {
+
+  };
+  "bindings.reason.top_hosts_columns_unsupported": {
+
+  };
+  "bindings.reason.top_hosts_columns_unverified": {
+
+  };
+  "bindings.reason.top_hosts_columns_verified": {
 
   };
   "bindings.reason.units_differ": {
@@ -11380,6 +11463,9 @@ export interface MessageParamsById {
   "drafts.name.source_connection": {
     "connection": string;
   };
+  "drafts.portable.bindings.fixed_graph": {
+
+  };
   "drafts.portable.bindings.graphs_unresolved": {
 
   };
@@ -11423,6 +11509,9 @@ export interface MessageParamsById {
 
   };
   "drafts.portable.blocker.field_unsupported": {
+
+  };
+  "drafts.portable.blocker.fixed_graph": {
 
   };
   "drafts.portable.blocker.graph_binding_required": {
@@ -13488,6 +13577,9 @@ export interface MessageParamsById {
   "publication.blocker.copy_connection": {
 
   };
+  "publication.blocker.copy_graph_inventory": {
+
+  };
   "publication.blocker.details": {
 
   };
@@ -14044,6 +14136,52 @@ export interface MessageParamsById {
     "contract": string;
   };
   "publication.finding.write_mode_required": {
+
+  };
+  "publication.fixed_graph.changed": {
+
+  };
+  "publication.fixed_graph.dynamic": {
+
+  };
+  "publication.fixed_graph.help": {
+
+  };
+  "publication.fixed_graph.patterns": {
+    "host": string;
+    "item": string;
+  };
+  "publication.fixed_graph.private_required": {
+
+  };
+  "publication.fixed_graph.recalculate": {
+
+  };
+  "publication.fixed_graph.recalculate_required": {
+
+  };
+  "publication.fixed_graph.reload": {
+
+  };
+  "publication.fixed_graph.replacement_scope": {
+
+  };
+  "publication.fixed_graph.save": {
+
+  };
+  "publication.fixed_graph.saved": {
+    "count": number;
+  };
+  "publication.fixed_graph.selected": {
+    "count": number;
+  };
+  "publication.fixed_graph.title": {
+
+  };
+  "publication.fixed_graph.unavailable": {
+
+  };
+  "publication.fixed_graph.visible": {
 
   };
   "publication.history.damaged": {

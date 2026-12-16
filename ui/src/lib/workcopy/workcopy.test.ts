@@ -244,6 +244,23 @@ describe('workcopy HTTP client', () => {
     expect(server.calls.at(-1)).toMatchObject({ method: 'POST', csrf: 'csrf-token', contentType: 'application/json', body: JSON.stringify({ revision: 2, catalogs: setup.catalogs, choices }) });
   });
 
+  it('prepares fixed graph bindings and surfaces stale source evidence', async () => {
+    const setup = { revision: 3, fixed_graph: true, catalogs: {}, items: [], patterns: [] };
+    const server = fakeServer((path, method) => {
+      if (path !== `/api/drafts/${COPY_ID}/portable-bindings`) return json({}, 404);
+      return method === 'GET'
+        ? json(setup)
+        : json({ code: 'fixed_graph_selection_changed', params: {} }, 409);
+    });
+    const { portable } = createHttpWorkcopyClients(server.fetcher);
+    expect(await portable.bindingSetup?.(COPY_ID)).toEqual({ status: 'ready', value: setup });
+    expect(await portable.createWithBindings?.(COPY_ID, setup, [])).toMatchObject({
+      status: 'failed',
+      failure: { code: 'fixed_graph_selection_changed', status: 409 }
+    });
+    expect(server.calls.at(-1)?.body).toBe(JSON.stringify({ revision: 3, catalogs: {}, choices: [] }));
+  });
+
   it('maps drafts with RFC 3339 times and keeps Zabbix IDs out of the model', async () => {
     const server = fakeServer((path) => {
       if (path === '/api/drafts') return json({ drafts: [wireSummary], damaged: [{ local_id: 'wc-x', code: 'workcopy_corrupt' }] });

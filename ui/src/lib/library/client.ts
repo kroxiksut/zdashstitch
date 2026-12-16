@@ -16,7 +16,7 @@ export interface CatalogSummary {
   diagnostics: string[];
 }
 
-export interface PackagePreview { file: string; sha256: string; size_bytes: number; entry_hashes: Record<string, string> | null; outcome: { status: 'ready' | 'invalid'; version?: 'v1' | 'v2'; kind?: 'page' | 'dashboard'; name?: string; pages?: number; widgets?: number; catalogs?: number; declared_compatibility?: { minimum: string; maximum_exclusive?: string }; registry_compatibility?: { knowledge: 'known' | 'unknown' | 'incompatible'; calculated: { minimum: string; maximum_exclusive?: string } | null; declared_outside_registry: boolean }; dashboards?: Array<{ id: string; name: string; pages: Array<{ id: string; name: string }> }> } }
+export interface PackagePreview { file: string; sha256: string; size_bytes: number; entry_hashes: Record<string, string> | null; outcome: { status: 'ready' | 'invalid'; version?: 'v5'; kind?: 'page' | 'dashboard'; name?: string; pages?: number; widgets?: number; catalogs?: number; declared_compatibility?: { minimum: string; maximum_exclusive?: string }; registry_compatibility?: { knowledge: 'known' | 'unknown' | 'incompatible'; calculated: { minimum: string; maximum_exclusive?: string } | null; declared_outside_registry: boolean } } }
 export interface PackageDownload { id: string; display_name: string; sha256: string; size_bytes: number; entry_hashes: Record<string, string> }
 export interface SensitiveScan { revision: number; findings: Array<{ kind: 'url' | 'email' | 'ip' | 'macro' | 'unknown' | 'metric_key' | 'mask' | 'path' | 'fqdn' | 'credential' | 'identifier' | 'free_text'; location: string; evidence: 'structural' | 'heuristic' | 'unanalysed' }>; truncated: boolean; unknown_objects: number; credential_candidates: number }
 export type ReusableWidgetType = 'item' | 'svggraph';
@@ -96,7 +96,7 @@ export const reusableId = (asset: ReusableAsset): string => asset.kind === 'styl
 export type RedactionTarget = { kind: 'project_id' } | { kind: 'dashboard_id' } | { kind: 'page_id'; page_index: number } | { kind: 'widget_id'; page_index: number; widget_index: number } | { kind: 'dashboard_name' } | { kind: 'page_name'; page_index: number } | { kind: 'widget_name'; page_index: number; widget_index: number } | { kind: 'widget_host_mask'; page_index: number; widget_index: number; field_index: number } | { kind: 'role_alias'; role_index: number } | { kind: 'slot_alias'; role_index: number; slot_index: number } | { kind: 'role_description'; role_index: number } | { kind: 'widget_unresolved_name'; page_index: number; widget_index: number; field_index: number } | { kind: 'widget_text'; page_index: number; widget_index: number; field_index: number } | { kind: 'widget_item_pattern'; page_index: number; widget_index: number; field_index: number } | { kind: 'catalog_template_name'; catalog_index: number } | { kind: 'catalog_metric_name'; catalog_index: number; metric_index: number } | { kind: 'catalog_metric_units'; catalog_index: number; metric_index: number } | { kind: 'catalog_metric_id'; catalog_index: number; metric_index: number } | { kind: 'catalog_id'; catalog_index: number } | { kind: 'catalog_selector_aliases'; catalog_index: number } | { kind: 'catalog_clear_uuids'; catalog_index: number } | { kind: 'catalog_clear_source'; catalog_index: number } | { kind: 'clear_provenance' } | { kind: 'remove_page'; page_index: number } | { kind: 'remove_widget'; page_index: number; widget_index: number };
 export interface RedactionChange { target: RedactionTarget; replacement: string; apply_to_matching?: boolean }
 export interface RedactionPreview { revision: number; sha256: string; changes: Array<{ target: RedactionTarget; request_index: number; before_chars: number; after_chars: number; before_masked: string }>; remaining: Omit<SensitiveScan, 'revision'> }
-export interface PackageSelection { file: string; dashboard_id: string | null; page_id: string | null }
+export interface PackageSelection { file: string }
 export interface PackageImportResult { file: string; outcome: { status: 'saved' | 'failed'; local_id?: string; kind?: 'page' | 'dashboard' } }
 
 export interface CatalogMetric {
@@ -259,7 +259,7 @@ export type CopiedGraphRows =
 type PortableMetric = { catalog: string; metric: string };
 export type PageLayout = { mode: 'auto'; w: number; h: number } | { mode: 'fixed'; x: number; y: number; w: number; h: number };
 export type PortablePageWidget = ({ id: string; layout: PageLayout } & (
-  | { type: 'zabbix'; name: string; widget_type: string; registry_state: 'known' | 'unknown'; fields: readonly unknown[] }
+  | { type: 'zabbix'; name: string; widget_type: string; header?: 'hidden'; registry_state: 'known' | 'unknown'; fields: readonly unknown[] }
   | ({ title: string } & (
   | { type: 'graph'; expansion: 'series_per_host'; series: Array<{ metric: PortableMetric; hosts: PageHostSelection; color?: string }> }
   | { type: 'item_value'; expansion: 'single' | 'widget_per_host'; metric: PortableMetric; hosts: PageHostSelection }

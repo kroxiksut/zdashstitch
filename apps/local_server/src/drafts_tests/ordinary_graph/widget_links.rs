@@ -312,7 +312,7 @@ fn composition(name: &str, items: &[Value], large: bool, rebind: bool) -> Compos
     Composition {
         dashboard: json!({"name":name,"display_period":"30","auto_start":"1","private":"1","pages":dashboard_pages}),
         project: json!({"project":{
-            "format":"zdashstitch.project/v2","project_id":"linked-graph","kind":"dashboard",
+            "format":"zdashstitch.project/v5","project_id":"linked-graph","kind":"dashboard",
             "provenance":{"kind":"local"},"declared_compatibility":{"minimum":"8.0.0"},
             "catalogs":[{"id":"fixture","file":"metrics/fixture.yaml"}],
             "roles":{"targets":{"cardinality":"many","slots":slots}},

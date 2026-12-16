@@ -904,12 +904,13 @@ async fn verify_portable_create_http(page_period: Option<u32>, ordinary_rows: bo
         portable_page["display_period"] = json!(period);
     }
     let bundle = serde_json::from_value(json!({"project":{
-        "format":if page_period.is_some() {"zdashstitch.project/v4"} else {"zdashstitch.project/v2"},
+        "format":"zdashstitch.project/v5",
         "project_id":"p504-fixture","kind":"dashboard",
         "provenance":{"kind":"local"},"declared_compatibility":{"minimum":"8.0.0"},
         "catalogs":refs,"roles":{"targets":{"cardinality":"many","slots":slots}},
         "root":{"id":"p504-fixture","kind":"global","name":"Graph","pages":[portable_page]}
-    },"catalogs":catalogs})).unwrap_or_else(|_| panic!("portable fixture"));
+    },"catalogs":catalogs}))
+    .unwrap_or_else(|_| panic!("portable fixture"));
     let draft = OfflineDashboardStore::new(app.storage.path().to_path_buf())
         .save_imported(bundle)
         .unwrap_or_else(|_| panic!("saved draft"));

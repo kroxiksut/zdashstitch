@@ -42,7 +42,7 @@ pub use model::{
     FieldAddress, PatternPlace, Source, SourceKind, SourceModel, SvgDataSet, WidgetAddress,
     WidgetSources, WidgetSupport, source_model,
 };
-pub(crate) use model::{clone_source_model, workcopy_source_model};
+pub(crate) use model::{clone_source_model, fixed_graph_copy_source_model, workcopy_source_model};
 pub use pattern::{is_mask, name_pattern_matches, same_visible_name};
 pub use resolve::{
     Evidence, GraphEvidence, ItemEvidence, ItemOrigin, KeptOnSource, MAX_LLD_CANDIDATES,
@@ -59,12 +59,22 @@ pub async fn resolve_replace_host_with<L: ResolverLookup>(
     model: &SourceModel,
     request: &ReplaceHostRequest,
 ) -> Result<ReplaceHostResolution, ResolverError> {
+    resolve_replace_host_with_checked_inventory(lookup, model, request, false).await
+}
+
+pub(crate) async fn resolve_replace_host_with_checked_inventory<L: ResolverLookup>(
+    lookup: &L,
+    model: &SourceModel,
+    request: &ReplaceHostRequest,
+    verify_count: bool,
+) -> Result<ReplaceHostResolution, ResolverError> {
     let source = collect_source_facts(lookup, model).await?;
-    let target = collect_target_facts(
+    let target = lookup::collect_target_facts_checked(
         lookup,
         model,
         &request.source_hostid,
         &request.target_hostid,
+        verify_count,
     )
     .await?;
     resolve_replace_host(model, request, &source, &target)

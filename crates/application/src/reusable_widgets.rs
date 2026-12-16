@@ -740,6 +740,7 @@ fn instantiate(
         id,
         widget_type: widget_type.to_owned(),
         name: blueprint.name.clone(),
+        header: None,
         registry_state: RegistryState::Known,
         fields,
         layout: Layout::Auto {
@@ -1136,7 +1137,7 @@ mod tests {
             .ancestors()
             .nth(2)
             .unwrap_or_else(|| panic!("workspace"))
-            .join("examples/page-v2.yaml");
+            .join("examples/page-v5.yaml");
         load_typed_project_file(&path).unwrap_or_else(|error| panic!("{error}"))
     }
 
@@ -1332,7 +1333,7 @@ mod tests {
             .ancestors()
             .nth(2)
             .unwrap_or_else(|| panic!("workspace"))
-            .join("examples/dashboard-v2.yaml");
+            .join("examples/dashboard-v5.yaml");
         let mut bundle = load_typed_project_file(&path).unwrap_or_else(|error| panic!("{error}"));
         let ProjectRoot::Dashboard(data) = &mut bundle.project.root else {
             panic!("dashboard")

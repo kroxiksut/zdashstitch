@@ -21,6 +21,9 @@ use crate::{
 use std::sync::atomic::{AtomicBool, Ordering};
 
 mod composition;
+#[cfg(test)]
+pub(in crate::create) mod fixed_clock_append;
+mod fixed_global_view;
 mod linked_period;
 mod mixed_repeated_title;
 mod ordinary_linked;
@@ -135,6 +138,7 @@ pub enum PortableUpdateReadback {
         widget: usize,
     },
     UpdatedGraph,
+    UpdatedFixedGlobalViewGraph,
     UpdatedOrdinaryLinkedGraph,
     UpdatedGraphAndItemReferences,
     UpdatedGraphAndItemGeometry,
@@ -288,6 +292,9 @@ impl PortableUpdateReadback {
         }
         if *self == Self::UpdatedOrdinaryLinkedGraph {
             return ordinary_linked::fingerprint(snapshot);
+        }
+        if *self == Self::UpdatedFixedGlobalViewGraph {
+            return fixed_global_view::fingerprint(snapshot);
         }
         if *self == Self::ExpandedRepeatedRole {
             return repeated_growth::observation_fingerprint(snapshot);
@@ -487,6 +494,7 @@ impl PortableUpdateReadback {
         let added = *self != Self::UpdatedGraph;
         let (page, first_widget, count) = match *self {
             Self::Exact
+            | Self::UpdatedFixedGlobalViewGraph
             | Self::UpdatedOrdinaryLinkedGraph
             | Self::UpdatedGraphAndItemReferences
             | Self::UpdatedGraphAndItemGeometry
@@ -2080,6 +2088,7 @@ fn differences(
     match *readback {
         PortableUpdateReadback::AppendedBlueprint
         | PortableUpdateReadback::AppendedBlueprintAt { .. }
+        | PortableUpdateReadback::UpdatedFixedGlobalViewGraph
         | PortableUpdateReadback::UpdatedOrdinaryLinkedGraph
         | PortableUpdateReadback::UpdatedLinkedPeriod => None,
         PortableUpdateReadback::LinkedComposition { .. }
@@ -2356,6 +2365,7 @@ impl ReadWriteGateway {
         target: VersionedDashboardSnapshot,
         change: PortableGraphChange,
     ) -> std::result::Result<VerifiedPortableUpdate, CreateRejection> {
+        target.check_portable_update_scope()?;
         let mixed_proof = graphs.iter().find_map(|graph| {
             graph.scoped_graph.as_ref().filter(|proof| {
                 proof.is_graph_and_item()
@@ -2831,9 +2841,12 @@ impl ReadWriteGateway {
     ) -> DashboardPublishOutcome {
         use DashboardPublishOutcome::*;
         let target = &update.target;
-        if !self
-            .portable_target_is_editable(target.dashboard_id())
-            .await
+        let fixed = update.readback == PortableUpdateReadback::UpdatedFixedGlobalViewGraph;
+        if (fixed && (!self.portable_fixed_update_contract_ready() || update.graphs.len() != 2))
+            || (!fixed && target.check_portable_update_scope().is_err())
+            || !self
+                .portable_target_is_editable(target.dashboard_id())
+                .await
         {
             return FailedBeforeSend;
         }
@@ -2846,6 +2859,14 @@ impl ReadWriteGateway {
             return FailedBeforeSend;
         }
         for graph in &update.graphs {
+            if fixed {
+                if graph.authority_fingerprint() != context.binding_fingerprint()
+                    || !fixed_global_view::recheck_sources(graph, self.reader()).await
+                {
+                    return FailedBeforeSend;
+                }
+                continue;
+            }
             let Some(proof) = &graph.scoped_graph else {
                 return FailedBeforeSend;
             };
@@ -2863,6 +2884,7 @@ impl ReadWriteGateway {
         if matches!(
             update.readback,
             PortableUpdateReadback::UpdatedLinkedPeriod
+                | PortableUpdateReadback::UpdatedFixedGlobalViewGraph
                 | PortableUpdateReadback::UpdatedGraph
                 | PortableUpdateReadback::UpdatedOrdinaryLinkedGraph
         ) && !self
@@ -2877,7 +2899,7 @@ impl ReadWriteGateway {
                 .await
         };
         let matches_target = |current: &VersionedDashboardSnapshot| {
-            if update.readback == PortableUpdateReadback::UpdatedOrdinaryLinkedGraph {
+            if fixed || update.readback == PortableUpdateReadback::UpdatedOrdinaryLinkedGraph {
                 return update.readback.fingerprint(target).is_some_and(|expected| {
                     update.readback.matches_fingerprint(current, &expected)
                 });
@@ -2885,7 +2907,9 @@ impl ReadWriteGateway {
             current.fingerprint() == target.fingerprint()
         };
         match read().await {
-            Ok(Some(current)) if matches_target(&current) => {}
+            Ok(Some(current))
+                if (fixed || current.check_portable_update_scope().is_ok())
+                    && matches_target(&current) => {}
             Ok(_) => return Conflict,
             Err(_) => return FailedBeforeSend,
         }
@@ -2894,6 +2918,9 @@ impl ReadWriteGateway {
             .as_ref()
             .is_some_and(|access| access.attempted.swap(true, Ordering::AcqRel))
             || !update.graphs.iter().all(|graph| {
+                if fixed {
+                    return fixed_global_view::reserve_send(graph);
+                }
                 graph
                     .scoped_graph
                     .as_ref()

@@ -385,6 +385,9 @@ pub struct Calculation {
     /// References of the source host outside the scope.
     pub out_of_scope: u32,
     pub scope_crossings: Vec<LinkCrossing>,
+    /// Commits to the item identities behind the name-based Top hosts columns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) top_hosts_evidence: Option<String>,
 }
 
 impl Calculation {
@@ -478,6 +481,7 @@ impl Calculation {
             unverified,
             out_of_scope: resolution.summary.out_of_scope,
             scope_crossings,
+            top_hosts_evidence: resolution.top_hosts_evidence.clone(),
         }
     }
 
@@ -485,6 +489,9 @@ impl Calculation {
     /// a field is either a binding or unverified.
     pub(crate) fn is_well_formed(&self, source_hostid: &str, target_hostid: &str) -> bool {
         if self.source_host.hostid != source_hostid
+            || self.top_hosts_evidence.as_ref().is_some_and(|digest| {
+                digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
             || self
                 .target_host
                 .as_ref()

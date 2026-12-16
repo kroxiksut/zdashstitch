@@ -443,8 +443,8 @@ mod tests {
             .ancestors()
             .nth(2)
             .expect("workspace");
-        let page = load_typed_project_file(&workspace.join("examples/page-v2.yaml")).expect("page");
-        let dashboard = load_typed_project_file(&workspace.join("examples/dashboard-v2.yaml"))
+        let page = load_typed_project_file(&workspace.join("examples/page-v5.yaml")).expect("page");
+        let dashboard = load_typed_project_file(&workspace.join("examples/dashboard-v5.yaml"))
             .expect("dashboard");
         let original_page = OfflinePageStore::new(source.path().to_owned())
             .save_imported(page)
@@ -514,7 +514,7 @@ mod tests {
 
     #[tokio::test]
     #[allow(clippy::expect_used, clippy::unwrap_used)]
-    async fn portable_import_requires_preview_and_explicit_legacy_root() {
+    async fn portable_import_requires_preview_and_authenticated_selection() {
         use sha2::Digest as _;
         let root = tempdir().expect("storage");
         let ui = tempdir().expect("ui");
@@ -536,8 +536,11 @@ mod tests {
             .ancestors()
             .nth(2)
             .expect("workspace");
-        let bytes =
-            std::fs::read(workspace.join("examples/db-pilot-package.zip")).expect("fixture");
+        let page = zdashstitch_core::formats::load_typed_project_file(
+            &workspace.join("examples/page-v5.yaml"),
+        )
+        .expect("fixture");
+        let bytes = zdashstitch_core::formats::build_typed_package_bytes(&page).expect("ZIP");
         let expected_hash = format!("{:x}", sha2::Sha256::digest(&bytes));
         let expected_size = bytes.len();
         let expected_entries =
@@ -576,14 +579,14 @@ mod tests {
                 .to_bytes(),
         )
         .expect("json");
-        assert_eq!(value[0]["outcome"]["version"], "v1");
+        assert_eq!(value[0]["outcome"]["version"], "v5");
         assert_eq!(value[0]["sha256"], expected_hash);
         assert_eq!(value[0]["size_bytes"], expected_size);
         assert_eq!(
             value[0]["entry_hashes"],
             serde_json::to_value(expected_entries).expect("entry JSON")
         );
-        let body = r#"{"selections":[{"file":"fixture.zip","dashboard_id":"db-pilot","page_id":"clickhouse"}]}"#;
+        let body = r#"{"selections":[{"file":"fixture.zip"}]}"#;
         let response = router
             .clone()
             .oneshot(request(&run, body, Some(&csrf)))
@@ -640,7 +643,7 @@ mod tests {
 
     #[tokio::test]
     #[allow(clippy::expect_used, clippy::unwrap_used)]
-    async fn portable_import_handles_multiple_versions_and_rejects_missing_selection() {
+    async fn portable_import_accepts_current_roots_and_rejects_legacy_package() {
         let root = tempdir().expect("storage");
         let ui = tempdir().expect("ui");
         let (security, code) = security();
@@ -661,15 +664,18 @@ mod tests {
             .ancestors()
             .nth(2)
             .expect("workspace");
+        let dashboard = std::fs::read(workspace.join("examples/db-pilot-package.zip"))
+            .expect("dashboard fixture");
         let legacy =
-            std::fs::read(workspace.join("examples/db-pilot-package.zip")).expect("fixture");
+            std::fs::read(workspace.join("fixtures/formats/v1/legacy-db-pilot-package.zip"))
+                .expect("historical fixture");
         let typed = zdashstitch_core::formats::load_typed_project_file(
-            &workspace.join("examples/page-v2.yaml"),
+            &workspace.join("examples/page-v5.yaml"),
         )
-        .expect("v2 fixture");
-        let typed = zdashstitch_core::formats::build_typed_package_bytes(&typed).expect("v2 zip");
+        .expect("v5 fixture");
+        let typed = zdashstitch_core::formats::build_typed_package_bytes(&typed).expect("v5 zip");
         transfers
-            .add_file(&set.id, "dashboard.zip", legacy.clone().into())
+            .add_file(&set.id, "dashboard.zip", dashboard.into())
             .expect("upload");
         transfers
             .add_file(&set.id, "legacy.zip", legacy.into())
@@ -704,10 +710,10 @@ mod tests {
                 .to_bytes(),
         )
         .expect("preview json");
-        assert_eq!(preview[2]["outcome"]["version"], "v2");
+        assert_eq!(preview[2]["outcome"]["version"], "v5");
         assert!(preview[2]["outcome"]["declared_compatibility"]["minimum"].is_string());
         assert!(preview[2]["outcome"]["registry_compatibility"]["knowledge"].is_string());
-        let body = r#"{"selections":[{"file":"dashboard.zip","dashboard_id":"db-pilot","page_id":null},{"file":"legacy.zip","dashboard_id":null,"page_id":null},{"file":"page.zip","dashboard_id":null,"page_id":null}]}"#;
+        let body = r#"{"selections":[{"file":"dashboard.zip"},{"file":"legacy.zip"},{"file":"page.zip"}]}"#;
         let response = router
             .clone()
             .oneshot(request(&run, body))
@@ -755,7 +761,7 @@ mod tests {
             .nth(2)
             .expect("workspace");
         let bundle = zdashstitch_core::formats::load_typed_project_file(
-            &workspace.join("examples/clock-page-v2.yaml"),
+            &workspace.join("examples/clock-page-v5.yaml"),
         )
         .expect("fixture");
         let store =
@@ -862,7 +868,7 @@ mod tests {
         assert_eq!(preview[0]["outcome"]["kind"], "page");
         assert!(preview[0]["entry_hashes"].is_null());
         let run = format!("/api/library/package-import/{}/run", set.id);
-        let body = r#"{"selections":[{"file":"page.yaml","dashboard_id":null,"page_id":null}]}"#;
+        let body = r#"{"selections":[{"file":"page.yaml"}]}"#;
         let response = router
             .clone()
             .oneshot(api_request(
@@ -922,7 +928,7 @@ mod tests {
             .nth(2)
             .expect("workspace");
         let bundle = zdashstitch_core::formats::load_typed_project_file(
-            &workspace.join("examples/clock-page-v2.yaml"),
+            &workspace.join("examples/clock-page-v5.yaml"),
         )
         .expect("fixture");
         let store =
@@ -1133,7 +1139,7 @@ mod tests {
             .nth(2)
             .expect("workspace");
         let mut bundle = zdashstitch_core::formats::load_typed_project_file(
-            &workspace.join("examples/clock-page-v2.yaml"),
+            &workspace.join("examples/clock-page-v5.yaml"),
         )
         .expect("fixture");
         let ProjectRoot::Page(page) = &mut bundle.project.root else {

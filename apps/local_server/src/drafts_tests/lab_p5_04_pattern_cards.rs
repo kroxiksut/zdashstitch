@@ -718,7 +718,7 @@ async fn draft(
         }
     }
     let bundle = serde_json::from_value(json!({"project":{
-        "format":"zdashstitch.project/v2","project_id":"masked-cards","kind":"dashboard",
+        "format":"zdashstitch.project/v5","project_id":"masked-cards","kind":"dashboard",
         "provenance":{"kind":"local"},"declared_compatibility":{"minimum":"8.0.0"},"catalogs":catalog_refs,
         "roles":{"targets":{"cardinality":"many","slots":["slot-0","slot-1","slot-2"]}},
         "root":{"id":"masked-cards","kind":"global","name":title,"pages":[{"id":"page","name":"Metrics","widgets":widgets}]}

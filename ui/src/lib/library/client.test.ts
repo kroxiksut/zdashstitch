@@ -49,7 +49,7 @@ describe('template library client', () => {
     const preview = await client.previewRedaction('page', 'page-id', 4, changes);
     expect((await client.exportRedaction('page', 'page-id', 4, changes, preview.sha256)).id).toBe('download');
   });
-  it('previews a package and submits an explicit legacy page selection', async () => {
+  it('previews a current package and submits its file selection', async () => {
     const calls: string[] = [];
     const fetcher: typeof fetch = async (input, init) => {
       const path = String(input); calls.push(path);
@@ -57,17 +57,17 @@ describe('template library client', () => {
       expect(new Headers(init?.headers).get(CSRF_HEADER)).toBe('test-csrf');
       if (path === '/api/upload-sets') return Response.json({ id: 'set' });
       if (path.startsWith('/api/uploads/')) return Response.json({});
-      if (path.endsWith('/inspect')) return Response.json([{ file: 'legacy.zip', outcome: { status: 'ready', version: 'v1', dashboards: [] } }]);
+      if (path.endsWith('/inspect')) return Response.json([{ file: 'panel.zip', outcome: { status: 'ready', version: 'v5', kind: 'dashboard' } }]);
       if (path.endsWith('/run')) {
-        expect(JSON.parse(String(init?.body))).toEqual({ selections: [{ file: 'legacy.zip', dashboard_id: 'db', page_id: 'page' }] });
-        return Response.json([{ file: 'legacy.zip', outcome: { status: 'saved', kind: 'page', local_id: 'pg' } }]);
+        expect(JSON.parse(String(init?.body))).toEqual({ selections: [{ file: 'panel.zip' }] });
+        return Response.json([{ file: 'panel.zip', outcome: { status: 'saved', kind: 'page', local_id: 'pg' } }]);
       }
       throw new Error('unexpected path');
     };
     const client = createCatalogClient(fetcher);
-    const preview = await client.inspectPackages([new File(['data'], 'legacy.zip')]);
-    expect(preview.files[0]?.outcome.version).toBe('v1');
-    const result = await client.importPackages(preview.id, [{ file: 'legacy.zip', dashboard_id: 'db', page_id: 'page' }]);
+    const preview = await client.inspectPackages([new File(['data'], 'panel.zip')]);
+    expect(preview.files[0]?.outcome.version).toBe('v5');
+    const result = await client.importPackages(preview.id, [{ file: 'panel.zip' }]);
     expect(result[0]?.outcome.kind).toBe('page');
     expect(calls).toContain('/api/library/package-import/set/inspect');
   });

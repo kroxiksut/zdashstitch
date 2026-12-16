@@ -16,15 +16,18 @@ use super::state::{
     FieldChange, Freshness, KeptList, ReplaceHostLog, RowView, added_references, apply_changes,
     changes, decision_error, kept_list, rows,
 };
-use crate::publisher::CompatibilityReport;
+use crate::publisher::{
+    CompatibilityFinding, CompatibilityReport, FindingCode, FindingGroup, FindingSeverity,
+};
 use crate::resolver::{
-    ReplaceHostRequest, ResolveScope, ResolverLookup, resolve_replace_host_with,
-    workcopy_source_model,
+    ReplaceHostRequest, ResolveScope, ResolverLookup, SourceModel, fixed_graph_copy_source_model,
+    resolve_replace_host_with_checked_inventory, workcopy_source_model,
 };
 use crate::workcopy::formats::WorkcopyFile;
 use crate::workcopy::operations::{
     ConfirmKeptEntry, DecisionEntry, OP_REPLACE_HOST, OP_REPLACE_HOST_CONFIRM_KEPT,
-    OP_REPLACE_HOST_DECISION, OP_VERSION_1, Operation, ReplaceHostEntry, parse_log, to_log,
+    OP_REPLACE_HOST_DECISION, OP_VERSION_1, Operation, REPLACE_COMPOSITION_STALE, ReplaceHostEntry,
+    parse_log, to_log,
 };
 use crate::workcopy::{DraftKind, WorkcopyError, WorkcopyService, is_workcopy_id};
 
@@ -214,6 +217,72 @@ struct Fresh<'a> {
     checked_at_ms: u64,
 }
 
+pub(crate) fn replacement_input(
+    base: &VersionedDashboardSnapshot,
+    operations: &[Operation],
+) -> Result<Option<(VersionedDashboardSnapshot, String)>, WorkcopyError> {
+    let Some(fixed) = operations.iter().find_map(|op| match op {
+        Operation::FixedGraph(entry) => Some(entry),
+        _ => None,
+    }) else {
+        return Ok(None);
+    };
+    let additions: Vec<_> = operations
+        .iter()
+        .filter_map(|op| match op {
+            Operation::AddWidget(entry) => Some(entry),
+            _ => None,
+        })
+        .collect();
+    let unavailable = || WorkcopyError::new("fixed_graph_unavailable");
+    let widgets = additions
+        .iter()
+        .map(|entry| {
+            let (widget, bindings, pattern) = entry.publication_input().ok_or_else(unavailable)?;
+            if pattern.is_some()
+                || base.raw_api_document()["pages"][0]["dashboard_pageid"] != entry.page_id
+            {
+                return Err(unavailable());
+            }
+            Ok((widget, bindings))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let input = fixed
+        .selection
+        .replacement_input(base, widgets)
+        .ok_or_else(unavailable)?;
+    Ok(Some((input, fixed.copy_fingerprint(&additions)?)))
+}
+
+pub(crate) fn check_composition_identity<L: ResolverLookup>(
+    file: &WorkcopyFile,
+    lookup: &L,
+    operations: &[Operation],
+) -> Result<(), WorkcopyError> {
+    if operations
+        .iter()
+        .any(|op| matches!(op, Operation::FixedGraph(_)))
+        && (lookup.identity_fingerprint().is_none()
+            || lookup.identity_fingerprint() != file.source.server_identity_fingerprint.as_deref())
+    {
+        return Err(WorkcopyError::new("draft_other_connection"));
+    }
+    Ok(())
+}
+
+fn model_for(
+    snapshot: &VersionedDashboardSnapshot,
+    composed: bool,
+) -> Result<SourceModel, WorkcopyError> {
+    let registry = WorkcopyService::registry_for_version(snapshot.server_version())?;
+    let source = if composed {
+        fixed_graph_copy_source_model(snapshot, &registry)
+    } else {
+        workcopy_source_model(snapshot, &registry)
+    };
+    source.map_err(|error| WorkcopyError::from_resolver(&error))
+}
+
 impl WorkcopyService {
     fn build_preview(
         &self,
@@ -224,20 +293,29 @@ impl WorkcopyService {
         fresh: Option<Fresh<'_>>,
     ) -> Result<ReplaceHostPreview, WorkcopyError> {
         let log = ReplaceHostLog::of(operations).ok_or_else(not_calculated)?;
-        let raw = base.raw_api_document();
+        let input = replacement_input(base, operations)?;
+        let (snapshot, fingerprint) = input
+            .as_ref()
+            .map_or((base, None), |(snapshot, fingerprint)| {
+                (snapshot, Some(fingerprint.as_str()))
+            });
+        let composition_changed = fingerprint != log.entry.composition_fingerprint.as_deref();
+        let raw = snapshot.raw_api_document();
         let page = draft_page(file, raw)?;
         let session_version = session.server_version();
         let freshness = Freshness {
             server_version: session_version.as_deref(),
             fresh: fresh.as_ref().map(|fresh| fresh.calculation),
         };
-        let rows = rows(&log, &freshness);
+        let rows = if composition_changed {
+            Vec::new()
+        } else {
+            rows(&log, &freshness)
+        };
         let kept = kept_list(&log, &rows)?;
         let changes = changes(&rows);
-        let local = materialize(base, &changes)?;
-        let registry = Self::registry_for_version(base.server_version())?;
-        let model = workcopy_source_model(base, &registry)
-            .map_err(|error| WorkcopyError::from_resolver(&error))?;
+        let local = materialize(snapshot, &changes)?;
+        let model = model_for(snapshot, input.is_some())?;
         let scope = log.entry.scope.to_resolve();
         let diff = structural_diff(&model, raw, &rows, &scope, page.as_ref().map(|page| page.0));
         let added = fresh
@@ -256,6 +334,16 @@ impl WorkcopyService {
         });
         if base.adapter_id() == AdapterProfile::V8_0.adapter_id() {
             report_unknown_fields(&mut report, &model, &scope);
+        }
+        if composition_changed {
+            report.findings.push(
+                CompatibilityFinding::new(
+                    FindingCode::BindingStale,
+                    FindingSeverity::BlocksPublication,
+                    FindingGroup::Bindings,
+                )
+                .with_param("reason", "replace_host_composition_changed"),
+            );
         }
         let entry = log.entry;
         Ok(ReplaceHostPreview {
@@ -294,7 +382,33 @@ impl WorkcopyService {
         if file.revision != revision {
             return Err(WorkcopyError::new("workcopy_changed_concurrently"));
         }
-        file.operations = to_log(operations)?;
+        if operations
+            .iter()
+            .any(|op| matches!(op, Operation::FixedGraph(_)))
+            && operations
+                .iter()
+                .any(|op| !op.compatible_with_fixed_graph())
+        {
+            return Err(WorkcopyError::new("fixed_graph_unavailable"));
+        }
+        let mut next = to_log(operations)?;
+        let is_composition =
+            |entry: &&Value| matches!(entry["op"].as_str(), Some("fixed_graph" | "add_widget"));
+        if file
+            .operations
+            .iter()
+            .chain(&next)
+            .any(|entry| entry["op"] == "fixed_graph")
+            && !file
+                .operations
+                .iter()
+                .filter(is_composition)
+                .eq(next.iter().filter(is_composition))
+            && let Some(replacement) = next.iter_mut().find(|entry| entry["op"] == OP_REPLACE_HOST)
+        {
+            replacement["composition_fingerprint"] = REPLACE_COMPOSITION_STALE.into();
+        }
+        file.operations = next;
         parse_log(&file.operations, &file.base.fingerprint)?;
         file.revision = file.revision.saturating_add(1);
         file.updated_at_ms = crate::workcopy::now_ms().max(file.updated_at_ms);
@@ -318,6 +432,7 @@ impl WorkcopyService {
         &self,
         lookup: &L,
         base: &VersionedDashboardSnapshot,
+        input: Option<&VersionedDashboardSnapshot>,
         request: &ReplaceHostRequest,
     ) -> Result<Calculation, WorkcopyError> {
         if let Some(version) = lookup.server_version()
@@ -327,17 +442,18 @@ impl WorkcopyService {
                 &zdashstitch_zabbix::ZabbixError::UnsupportedVersion(version.to_string()),
             ));
         }
-        let registry = Self::registry_for_version(base.server_version())?;
-        let model = workcopy_source_model(base, &registry)
-            .map_err(|error| WorkcopyError::from_resolver(&error))?;
-        let resolution = resolve_replace_host_with(lookup, &model, request)
-            .await
-            .map_err(|error| WorkcopyError::from_resolver(&error))?;
-        Ok(Calculation::from_resolution(
+        let model = model_for(input.unwrap_or(base), input.is_some())?;
+        let resolution =
+            resolve_replace_host_with_checked_inventory(lookup, &model, request, input.is_some())
+                .await
+                .map_err(|error| WorkcopyError::from_resolver(&error))?;
+        let mut calculation = Calculation::from_resolution(
             &resolution,
             &base.server_version().to_string(),
             crate::workcopy::now_ms(),
-        ))
+        );
+        calculation.base_fingerprint = base.storage_fingerprint().to_owned();
+        Ok(calculation)
     }
 
     /// P2-03A: calculates ReplaceHost over Base with read-only lookups and
@@ -400,6 +516,7 @@ impl WorkcopyService {
     ) -> Result<ReplaceHostPreview, WorkcopyError> {
         check_hosts(request)?;
         let (file, base, mut operations) = self.load_log(local_id)?;
+        check_composition_identity(&file, lookup, &operations)?;
         let page = draft_page(&file, base.raw_api_document())?;
         let scope = effective_scope(&request.scope, base.raw_api_document(), page.as_ref())?;
         let stored_scope = ReplaceScope::from_resolve(&scope);
@@ -421,9 +538,28 @@ impl WorkcopyService {
             target_hostid: request.target_hostid.clone(),
             scope,
         };
-        let calculation = self.calculate(lookup, &base, &effective).await?;
+        let input = replacement_input(&base, &operations)?;
+        let composition_fingerprint = input.as_ref().map(|(_, fingerprint)| fingerprint.clone());
+        let calculation = self
+            .calculate(
+                lookup,
+                &base,
+                input.as_ref().map(|(snapshot, _)| snapshot),
+                &effective,
+            )
+            .await?;
+        if let Some(position) = existing
+            && let Operation::ReplaceHost(entry) = &operations[position]
+            && entry.composition_fingerprint != composition_fingerprint
+        {
+            let seq = entry.seq;
+            operations.retain(|operation| operation.replace_seq() != Some(seq));
+        }
         match existing.map(|position| &mut operations[position]) {
-            Some(Operation::ReplaceHost(entry)) => entry.calculation = calculation,
+            Some(Operation::ReplaceHost(entry)) => {
+                entry.calculation = calculation;
+                entry.composition_fingerprint = composition_fingerprint;
+            }
             _ => {
                 let seq = next_seq(&operations);
                 operations.push(Operation::ReplaceHost(ReplaceHostEntry {
@@ -435,6 +571,7 @@ impl WorkcopyService {
                     target_hostid: effective.target_hostid,
                     scope: stored_scope,
                     calculation,
+                    composition_fingerprint,
                 }));
             }
         }
@@ -453,6 +590,7 @@ impl WorkcopyService {
         session: SessionContext<'_>,
     ) -> Result<ReplaceHostPreview, WorkcopyError> {
         let (file, base, operations) = self.load_log(local_id)?;
+        check_composition_identity(&file, lookup, &operations)?;
         if lookup
             .server_version()
             .is_some_and(|version| version != base.server_version())
@@ -467,7 +605,20 @@ impl WorkcopyService {
             target_hostid: entry.target_hostid.clone(),
             scope: entry.scope.to_resolve(),
         };
-        let fresh = self.calculate(lookup, &base, &request).await?;
+        let input = replacement_input(&base, &operations)?;
+        if entry.composition_fingerprint.as_ref()
+            != input.as_ref().map(|(_, fingerprint)| fingerprint)
+        {
+            return self.build_preview(&file, &base, &operations, session, None);
+        }
+        let fresh = self
+            .calculate(
+                lookup,
+                &base,
+                input.as_ref().map(|(snapshot, _)| snapshot),
+                &request,
+            )
+            .await?;
         self.build_preview(
             &file,
             &base,
@@ -508,6 +659,7 @@ impl WorkcopyService {
         session: SessionContext<'_>,
     ) -> Result<ReplaceHostPreview, WorkcopyError> {
         let (file, base, mut operations) = self.load_log(local_id)?;
+        require_current_composition(&base, &operations)?;
         let entry = ReplaceHostLog::of(&operations)
             .ok_or_else(not_calculated)?
             .entry
@@ -567,6 +719,7 @@ impl WorkcopyService {
         session: SessionContext<'_>,
     ) -> Result<ReplaceHostPreview, WorkcopyError> {
         let (file, base, mut operations) = self.load_log(local_id)?;
+        require_current_composition(&base, &operations)?;
         let log = ReplaceHostLog::of(&operations).ok_or_else(not_calculated)?;
         let current = rows(
             &log,
@@ -673,7 +826,25 @@ pub(crate) fn materialize_existing_widgets(
     base: VersionedDashboardSnapshot,
     operations: &[Operation],
 ) -> Result<VersionedDashboardSnapshot, WorkcopyError> {
-    let local = if let Some(log) = ReplaceHostLog::of(operations) {
+    if operations
+        .iter()
+        .any(|op| matches!(op, Operation::FixedGraph(_)))
+    {
+        return Err(WorkcopyError::new("fixed_graph_unavailable"));
+    }
+    let local = materialize_replacement(base, operations)?;
+    crate::workcopy::reusable::overlay_style(local, operations)
+}
+
+/// Replay the replacement of Base fields only. Other operations must be
+/// verified and materialized by their own copy codec before publication.
+pub(crate) fn materialize_replacement(
+    base: VersionedDashboardSnapshot,
+    operations: &[Operation],
+) -> Result<VersionedDashboardSnapshot, WorkcopyError> {
+    if let Some(log) = ReplaceHostLog::of(operations) {
+        let input = require_current_composition(&base, operations)?;
+        let snapshot = input.as_ref().map_or(&base, |(snapshot, _)| snapshot);
         let current = rows(
             &log,
             &Freshness {
@@ -681,11 +852,24 @@ pub(crate) fn materialize_existing_widgets(
                 fresh: None,
             },
         );
-        materialize(&base, &changes(&current))?
+        materialize(snapshot, &changes(&current))
     } else {
-        base
-    };
-    crate::workcopy::reusable::overlay_style(local, operations)
+        Ok(base)
+    }
+}
+
+fn require_current_composition(
+    base: &VersionedDashboardSnapshot,
+    operations: &[Operation],
+) -> Result<Option<(VersionedDashboardSnapshot, String)>, WorkcopyError> {
+    let input = replacement_input(base, operations)?;
+    if let Some(log) = ReplaceHostLog::of(operations)
+        && log.entry.composition_fingerprint.as_ref()
+            != input.as_ref().map(|(_, fingerprint)| fingerprint)
+    {
+        return Err(WorkcopyError::new("replace_host_composition_changed"));
+    }
+    Ok(input)
 }
 
 #[cfg(test)]

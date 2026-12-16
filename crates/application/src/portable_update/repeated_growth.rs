@@ -199,11 +199,7 @@ pub(super) async fn plan(
             dashboardid,
         ))
         .map_err(CreatePlanError::Journal)?;
-    let target = reader
-        .dashboard_snapshot(&request.connection_id, dashboardid)
-        .await
-        .map_err(|error| CreatePlanError::Read(error.failure()))?
-        .ok_or_else(stale)?;
+    let target = super::read_update_target(reader, &request.connection_id, dashboardid).await?;
     let before = PortableUpdateReadback::repeated_growth_baseline_fingerprint(&baseline)
         .ok_or_else(stale)?;
     if PortableUpdateReadback::repeated_growth_baseline_fingerprint(&target).as_deref()

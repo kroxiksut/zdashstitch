@@ -507,14 +507,14 @@ zabbix_export:
         StatusCode::OK,
     )
     .await;
-    assert_eq!(preview[0]["outcome"]["version"], "v2");
+    assert_eq!(preview[0]["outcome"]["version"], "v5");
     assert_eq!(preview[0]["outcome"]["kind"], "dashboard");
     let imported = request(
         &app,
         "POST",
         &format!("{import_root}/run"),
         Some(json!({
-            "selections":[{"file":"memory.zip","dashboard_id":null,"page_id":null}]
+            "selections":[{"file":"memory.zip"}]
         })),
         StatusCode::OK,
     )

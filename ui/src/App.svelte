@@ -385,7 +385,8 @@
           writable: connections.header.mode === 'read_write',
           version: activeId ? (connections.profile(activeId)?.last_check?.server_version ?? null) : null,
           endpoint: activeId ? (connections.profile(activeId)?.endpoint_display ?? null) : null,
-          localId: activeId
+          localId: activeId,
+          contextGeneration: connections.list?.active?.context_generation
         }
       : null}
     {demo}

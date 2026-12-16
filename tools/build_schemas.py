@@ -12,16 +12,10 @@ rect={'oneOf':[
 ]}
 role_ref={'type':'object','required':['role','selection'],'properties':{'role':slug,'selection':{'enum':['all','one','slot']},'slot_id':slug},'allOf':[{'if':{'properties':{'selection':{'const':'slot'}},'required':['selection']},'then':{'required':['slot_id']},'else':{'not':{'required':['slot_id']}}}],'additionalProperties':False}
 series={'type':'object','required':['metric','hosts'],'properties':{'metric':source_ref,'hosts':role_ref,'color':{'type':'string','pattern':'^#[0-9a-fA-F]{6}$'}},'additionalProperties':False}
-graph={'type':'object','required':['id','type','title','expansion','series','layout'],'properties':{'id':slug,'type':{'const':'graph'},'title':nonempty,'expansion':{'const':'series_per_host'},'series':{'type':'array','minItems':1,'maxItems':32,'items':series},'layout':rect},'additionalProperties':False}
+graph={'type':'object','required':['id','type','title','expansion','series','layout'],'properties':{'id':slug,'type':{'const':'graph'},'title':nonempty,'expansion':{'const':'series_per_host'},'series':{'type':'array','minItems':1,'items':series},'layout':rect},'additionalProperties':False}
 item={'type':'object','required':['id','type','title','expansion','metric','hosts','layout'],'properties':{'id':slug,'type':{'const':'item_value'},'title':nonempty,'expansion':{'enum':['single','widget_per_host']},'metric':source_ref,'hosts':role_ref,'layout':rect},'additionalProperties':False}
-page={'type':'object','required':['id','name','widgets'],'properties':{'id':slug,'name':nonempty,'widgets':{'type':'array','maxItems':256,'items':{'oneOf':[graph,item]}}},'additionalProperties':False}
-dash={'type':'object','required':['id','name','kind','pages'],'properties':{'id':slug,'name':nonempty,'kind':{'const':'global'},'pages':{'type':'array','minItems':1,'maxItems':32,'items':page}},'additionalProperties':False}
-project={'$schema':'https://json-schema.org/draft/2020-12/schema','$id':'https://zdashstitch.example/schemas/project-v1.schema.json','title':'ZDashstitch portable project v1', 'type':'object','required':['format','project_id','catalogs','roles','dashboards'],'properties':{
- 'format':{'const':'zdashstitch.project/v1'},'project_id':slug,
- 'catalogs':{'type':'array','minItems':1,'maxItems':32,'items':{'type':'object','required':['id','file'],'properties':{'id':slug,'file':{'type':'string','pattern':'^metrics/[a-z][a-z0-9_-]{1,63}\\.ya?ml$'}},'additionalProperties':False}},
- 'roles':{'type':'object','minProperties':1,'maxProperties':64,'patternProperties':{'^[a-z][a-z0-9_-]{1,63}$':{'type':'object','required':['cardinality'],'properties':{'cardinality':{'enum':['one','many']},'description':{'type':'string','maxLength':300},'slots':{'type':'array','minItems':1,'maxItems':256,'uniqueItems':True,'items':slug}},'additionalProperties':False}},'additionalProperties':False},
- 'dashboards':{'type':'array','minItems':1,'maxItems':16,'items':dash}
- },'additionalProperties':False}
+catalogs={'type':'array','minItems':0,'items':{'type':'object','required':['id','file'],'properties':{'id':slug,'file':{'type':'string','pattern':'^metrics/[a-z][a-z0-9_-]{1,63}\\.ya?ml$'}},'additionalProperties':False}}
+roles={'type':'object','minProperties':0,'patternProperties':{'^[a-z][a-z0-9_-]{1,63}$':{'type':'object','required':['cardinality'],'properties':{'cardinality':{'enum':['one','many']},'description':{'type':'string','maxLength':300},'slots':{'type':'array','minItems':1,'uniqueItems':True,'items':slug}},'additionalProperties':False}},'additionalProperties':False}
 version_pattern = r'^[1-9][0-9]*\.[0-9]+(?:\.[0-9]+)?(?:[A-Za-z][A-Za-z0-9._-]*)?$'
 version_range={'type':'object','required':['minimum'],'properties':{
  'minimum':{'type':'string','pattern':version_pattern},
@@ -57,68 +51,30 @@ zabbix_field={'type':'object','required':['name','field_type','registry_state','
 zabbix_widget={'type':'object','required':['id','type','widget_type','name','registry_state','fields','layout'],'properties':{
  'id':slug,'type':{'const':'zabbix'},'widget_type':{'type':'string','pattern':'^[a-z][a-z0-9._-]{0,127}$'},
  'name':{'type':'string','maxLength':200},'registry_state':registry_state,
+ 'header':{'const':'hidden'},
  'fields':{'type':'array','maxItems':1024,'items':zabbix_field},'layout':rect
 },'additionalProperties':False}
-page_v2={'type':'object','required':['id','name','widgets'],'properties':{'id':slug,'name':nonempty,'widgets':{'type':'array','maxItems':256,'items':{'oneOf':[graph,item,zabbix_widget]}}},'additionalProperties':False}
-dash_v2={'type':'object','required':['id','name','kind','pages'],'properties':{'id':slug,'name':nonempty,'kind':{'const':'global'},'pages':{'type':'array','minItems':1,'maxItems':50,'items':page_v2}},'additionalProperties':False}
-project_v2={'$schema':'https://json-schema.org/draft/2020-12/schema','$id':'https://zdashstitch.example/schemas/project-v2.schema.json','title':'ZDashstitch typed portable project v2', 'type':'object',
- 'required':['format','project_id','kind','declared_compatibility','provenance','catalogs','roles','root'],
- 'properties':{
-  'format':{'const':'zdashstitch.project/v2'},'project_id':slug,'kind':{'enum':['dashboard','page']},
-  'declared_compatibility':version_range,'provenance':provenance,
-  'catalogs':{**project['properties']['catalogs'],'minItems':0},
-  'roles':{**project['properties']['roles'],'minProperties':0},
-  'root':{'oneOf':[dash_v2,page_v2]}
- },
- 'allOf':[
-  {'if':{'properties':{'kind':{'const':'dashboard'}},'required':['kind']},'then':{'properties':{'root':dash_v2}}},
-  {'if':{'properties':{'kind':{'const':'page'}},'required':['kind']},'then':{'properties':{'root':page_v2}}},
-  {'if':{'properties':{'kind':{'const':'page'},'provenance':{'properties':{'kind':{'const':'migrated_v1'}},'required':['kind']}},'required':['kind','provenance']},'then':{'properties':{'provenance':{'required':['source_page_id']}}}},
-  {'if':{'properties':{'kind':{'const':'dashboard'},'provenance':{'properties':{'kind':{'const':'migrated_v1'}},'required':['kind']}},'required':['kind','provenance']},'then':{'properties':{'provenance':{'not':{'required':['source_page_id']}}}}}
- ],'additionalProperties':False}
-dash_v3=copy.deepcopy(dash_v2)
-dash_v3['required'].append('rotation')
-dash_v3['properties']['rotation']={
+page={'type':'object','required':['id','name','widgets'],'properties':{'id':slug,'name':{'type':'string','maxLength':200},'display_period':{'type':'integer','enum':[0,10,30,60,120,600,1800,3600]},'widgets':{'type':'array','maxItems':256,'items':{'oneOf':[graph,item,zabbix_widget]}}},'additionalProperties':False}
+rotation={
  'type':'object','required':['auto_start','display_period'],'additionalProperties':False,
  'properties':{'auto_start':{'type':'boolean'},'display_period':{'type':'integer','enum':[10,30,60,120,600,1800,3600]}}
 }
-project_v3=copy.deepcopy(project_v2)
-project_v3['$id']='https://zdashstitch.example/schemas/project-v3.schema.json'
-project_v3['title']='ZDashstitch typed portable project v3'
-project_v3['properties']['format']['const']='zdashstitch.project/v3'
-project_v3['properties']['root']['oneOf'][0]=dash_v3
-project_v3['allOf'][0]['then']['properties']['root']=dash_v3
-page_v4=copy.deepcopy(page_v2)
-page_v4['properties']['display_period']={'type':'integer','enum':[0,10,30,60,120,600,1800,3600]}
-dash_v4=copy.deepcopy(dash_v3)
-dash_v4['required'].remove('rotation')
-dash_v4['properties']['pages']['items']=page_v4
-project_v4=copy.deepcopy(project_v3)
-project_v4['$id']='https://zdashstitch.example/schemas/project-v4.schema.json'
-project_v4['title']='ZDashstitch typed portable project v4'
-project_v4['properties']['format']['const']='zdashstitch.project/v4'
-project_v4['properties']['root']['oneOf']=[dash_v4,page_v4]
-project_v4['allOf'][0]['then']['properties']['root']=dash_v4
-project_v4['allOf'][1]['then']['properties']['root']=page_v4
-# v5 removes the portable-format row-count cap; archive/document byte and
-# depth budgets remain independent safeguards. Server capabilities are
-# validated by the target adapter, never inferred from this schema.
-graph_v5=copy.deepcopy(graph)
-del graph_v5['properties']['series']['maxItems']
-page_v5=copy.deepcopy(page_v4)
-page_v5['properties']['widgets']['items']['oneOf'][0]=graph_v5
-dash_v5=copy.deepcopy(dash_v4)
-dash_v5['properties']['pages']['items']=page_v5
-project_v5=copy.deepcopy(project_v4)
-project_v5['$id']='https://zdashstitch.example/schemas/project-v5.schema.json'
-project_v5['title']='ZDashstitch typed portable project v5'
-project_v5['properties']['format']['const']='zdashstitch.project/v5'
-del project_v5['properties']['catalogs']['maxItems']
-del project_v5['properties']['roles']['maxProperties']
-del project_v5['properties']['roles']['patternProperties']['^[a-z][a-z0-9_-]{1,63}$']['properties']['slots']['maxItems']
-project_v5['properties']['root']['oneOf']=[dash_v5,page_v5]
-project_v5['allOf'][0]['then']['properties']['root']=dash_v5
-project_v5['allOf'][1]['then']['properties']['root']=page_v5
+dash={'type':'object','required':['id','name','kind','pages'],'properties':{'id':slug,'name':nonempty,'kind':{'const':'global'},'rotation':rotation,'pages':{'type':'array','minItems':1,'maxItems':50,'items':page}},'additionalProperties':False}
+project={'$schema':'https://json-schema.org/draft/2020-12/schema','$id':'https://zdashstitch.example/schemas/project-v5.schema.json','title':'ZDashstitch typed portable project v5', 'type':'object',
+ 'required':['format','project_id','kind','declared_compatibility','provenance','catalogs','roles','root'],
+ 'properties':{
+  'format':{'const':'zdashstitch.project/v5'},'project_id':slug,'kind':{'enum':['dashboard','page']},
+  'declared_compatibility':version_range,'provenance':provenance,
+  'catalogs':catalogs,
+  'roles':roles,
+  'root':{'oneOf':[dash,page]}
+ },
+ 'allOf':[
+  {'if':{'properties':{'kind':{'const':'dashboard'}},'required':['kind']},'then':{'properties':{'root':dash}}},
+  {'if':{'properties':{'kind':{'const':'page'}},'required':['kind']},'then':{'properties':{'root':page}}},
+  {'if':{'properties':{'kind':{'const':'page'},'provenance':{'properties':{'kind':{'const':'migrated_v1'}},'required':['kind']}},'required':['kind','provenance']},'then':{'properties':{'provenance':{'required':['source_page_id']}}}},
+  {'if':{'properties':{'kind':{'const':'dashboard'},'provenance':{'properties':{'kind':{'const':'migrated_v1'}},'required':['kind']}},'required':['kind','provenance']},'then':{'properties':{'provenance':{'not':{'required':['source_page_id']}}}}}
+ ],'additionalProperties':False}
 selector={'oneOf':[
  {'type':'object','required':['kind','value'],'properties':{'kind':{'const':'key'},'value':{'type':'string','minLength':1,'maxLength':512}},'additionalProperties':False},
  {'type':'object','required':['kind','value'],'properties':{'kind':{'const':'alias'},'value':slug},'additionalProperties':False}
@@ -194,6 +150,6 @@ deployment_v2['properties'].update({'root_id':slug,'source_revision':{'type':'in
     'adapter_id':{'type':'string','pattern':'^[a-z][a-z0-9._-]{1,63}$'},
  'dashboard_name':{'type':'string','minLength':1,'maxLength':255}})
 
-for filename,obj in [('project-v1.schema.json',project),('project-v2.schema.json',project_v2),('project-v3.schema.json',project_v3),('project-v4.schema.json',project_v4),('project-v5.schema.json',project_v5),('metrics-v1.schema.json',metric_schema),('metrics-v2.schema.json',metric_schema_v2),('local-bindings-v1.schema.json',local),('deployment-state-v1.schema.json',deployment),('deployment-state-v2.schema.json',deployment_v2),*reusable_schemas(root)]:
+for filename,obj in [('project-v5.schema.json',project),('metrics-v1.schema.json',metric_schema),('metrics-v2.schema.json',metric_schema_v2),('local-bindings-v1.schema.json',local),('deployment-state-v1.schema.json',deployment),('deployment-state-v2.schema.json',deployment_v2),*reusable_schemas(root)]:
  (root/'schemas'/filename).write_bytes((json.dumps(obj,ensure_ascii=False,indent=2)+'\n').encode('utf-8'))
  print(filename)

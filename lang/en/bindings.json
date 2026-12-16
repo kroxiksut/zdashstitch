@@ -312,10 +312,8 @@
     }
   },
   "bindings.mapping.column.target": {
-    "message": "Target ({host})",
-    "placeholders": {
-      "host": "text"
-    }
+    "message": "After replacement",
+    "placeholders": {}
   },
   "bindings.mapping.column.match": {
     "message": "Match",
@@ -653,6 +651,18 @@
     "message": "Changing the host field of this widget type is not supported",
     "placeholders": {}
   },
+  "bindings.reason.top_hosts_columns_verified": {
+    "message": "Each item value column in Top hosts has exactly one matching item on both hosts",
+    "placeholders": {}
+  },
+  "bindings.reason.top_hosts_columns_unverified": {
+    "message": "Each item value column in Top hosts needs one enabled, matching item on each host. Check the items on both hosts or keep the original host.",
+    "placeholders": {}
+  },
+  "bindings.reason.top_hosts_columns_unsupported": {
+    "message": "This replacement does not support the item type or settings of at least one Top hosts column. You can keep the original host.",
+    "placeholders": {}
+  },
   "bindings.reason.pattern_field_not_supported": {
     "message": "Changing this pattern field is not supported",
     "placeholders": {}
@@ -876,6 +886,10 @@
   },
   "bindings.offline.check_all": {
     "message": "«Check all» needs a connection.",
+    "placeholders": {}
+  },
+  "bindings.offline.recalculate": {
+    "message": "Connect to the draft’s Zabbix server to recalculate the replacement.",
     "placeholders": {}
   },
   "bindings.load_failed": {

@@ -428,7 +428,19 @@ fn apply_freshness(
     {
         None => mark(row, RowCheck::Stale, CheckReason::ReferenceGone),
         Some(fresh_binding) => {
-            if !fresh_matches(stored, fresh_binding) {
+            let top_hosts = stored.widget_type == "tophosts";
+            let keep_top_hosts = top_hosts
+                && matches!(row.decision, Some(RowDecision::KeepOnSource))
+                && row.decision_state == DecisionState::Applied;
+            let same = if keep_top_hosts {
+                stored.source == fresh_binding.source
+                    && stored.applicability == fresh_binding.applicability
+                    && stored.widgetid == fresh_binding.widgetid
+            } else {
+                fresh_matches(stored, fresh_binding)
+                    && (!top_hosts || calculation.top_hosts_evidence == fresh.top_hosts_evidence)
+            };
+            if !same {
                 mark(row, RowCheck::Stale, CheckReason::ResolutionChanged);
             }
             if row.decision_state == DecisionState::Applied

@@ -22,7 +22,7 @@ async fn portable_history_http_reopens_and_pages_equal_timestamps_by_draft() {
         .parent()
         .and_then(Path::parent)
         .unwrap_or_else(|| panic!("workspace root"));
-    let clock = root.join("examples/clock-page-v2.yaml");
+    let clock = root.join("examples/clock-page-v5.yaml");
     let bundle = load_typed_project_file(&clock).unwrap_or_else(|error| panic!("page: {error}"));
     let page = store
         .save_imported(bundle)
@@ -172,7 +172,7 @@ async fn portable_dashboard_rotation_is_preserved_by_conversion_and_local_edits(
     let draft = &loaded["dashboard"];
     let project = &draft["bundle"]["project"];
     let rotation = json!({"auto_start":false, "display_period":120});
-    assert_eq!(project["format"], "zdashstitch.project/v4");
+    assert_eq!(project["format"], "zdashstitch.project/v5");
     assert_eq!(project["root"]["pages"][0]["display_period"], 0);
     assert_eq!(project["root"]["rotation"], rotation);
     let (status, updated) = app.call("POST", &local, Some(json!({"expected_revision":draft["revision"], "name":"Renamed draft", "page_order":[project["root"]["pages"][0]["id"]], "append_page_ids":[]}))).await;
@@ -235,7 +235,7 @@ async fn portable_page_period_survives_copy_library_and_composition_with_v2() {
         panic!("page")
     };
     assert_eq!(root.display_period, Some(60));
-    assert_eq!(page.bundle.project.format, TypedProjectFormat::V4);
+    assert_eq!(page.bundle.project.format, TypedProjectFormat::V5);
     let yaml = pages.export_yaml(id).expect("YAML").expect("file");
     assert_eq!(
         from_yaml_str::<TypedProject>(std::str::from_utf8(&yaml).expect("utf8")).expect("parse"),
@@ -272,7 +272,7 @@ async fn portable_page_period_survives_copy_library_and_composition_with_v2() {
     let old = dashboards
         .save_imported(
             serde_json::from_value(json!({
-                "project":{"format":"zdashstitch.project/v2","project_id":"old","kind":"dashboard",
+                "project":{"format":"zdashstitch.project/v5","project_id":"old","kind":"dashboard",
                     "provenance":{"kind":"local"},"declared_compatibility":{"minimum":"8.0.0"},
                     "catalogs":[],"roles":{},"root":{"id":"old","kind":"global","name":"Old",
                         "pages":[{"id":"old-page","name":"Existing","widgets":[]}]}},
@@ -296,7 +296,7 @@ async fn portable_page_period_survives_copy_library_and_composition_with_v2() {
     let ProjectRoot::Dashboard(root) = &composed.bundle.project.root else {
         panic!("dashboard")
     };
-    assert_eq!(composed.bundle.project.format, TypedProjectFormat::V4);
+    assert_eq!(composed.bundle.project.format, TypedProjectFormat::V5);
     assert_eq!(root.rotation, None);
     assert_eq!(root.pages[0].display_period, None);
     assert_eq!(root.pages[1].display_period, Some(60));
@@ -311,7 +311,7 @@ async fn portable_source_addresses_and_host_confirmation_use_saved_revision() {
     .await;
     let _connection = app.connect().await;
     let bundle = serde_json::from_value(json!({
-        "project":{"format":"zdashstitch.project/v2","project_id":"sample","kind":"dashboard",
+        "project":{"format":"zdashstitch.project/v5","project_id":"sample","kind":"dashboard",
             "provenance":{"kind":"local"},"declared_compatibility":{"minimum":"7.4.0"},
             "catalogs":[{"id":"metrics","file":"metrics/metrics.yaml"}],
             "roles":{"hosts":{"cardinality":"many","slots":["first","second"]}},

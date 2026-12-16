@@ -76,7 +76,7 @@ fn offline_preview_rejects_stale_base_and_locally_changed_source_settings() {
 fn offline_preview_persists_locally_but_exports_v2_and_v3_without_evidence() {
     use crate::offline_dashboards::OfflineDashboardStore;
     use crate::offline_pages::OfflinePageStore;
-    use crate::portable_import::{InspectedPackage, inspect_package};
+    use crate::portable_import::inspect_package;
 
     let root = tempfile::tempdir().expect("storage");
     let dir = root.path().to_owned();
@@ -128,7 +128,7 @@ fn offline_preview_persists_locally_but_exports_v2_and_v3_without_evidence() {
             .unwrap()
             .unwrap(),
     ] {
-        let Ok(InspectedPackage::Typed(imported)) = inspect_package(&bytes) else {
+        let Ok(imported) = inspect_package(&bytes) else {
             panic!("import")
         };
         match imported.project.kind {

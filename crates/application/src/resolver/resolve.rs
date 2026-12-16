@@ -21,13 +21,15 @@
 //!   Base version (P2-04H, 7.4.16), otherwise `unsupported`. A same-name
 //!   graph of another template (or of none) is only `compatible` and never
 //!   applied automatically (`origin_differs` blocks the change);
-//! - host fields and patterns outside data sets are kept on the source.
+//! - the scoped Zabbix 8.0.0 Top hosts field requires item evidence for each column.
+//! - other host fields and patterns outside data sets are kept on the source.
 
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 use zdashstitch_zabbix::{
     AdapterProfile, GraphDetails, HostDetails, ItemDetails, ItemFlags, ItemPrototypeDetails,
+    TopHostsEvidence,
 };
 
 use super::ResolverError;
@@ -268,6 +270,7 @@ pub struct ReplaceHostResolution {
     pub unverified: Vec<UnverifiedSource>,
     pub scope_crossings: Vec<ScopeCrossing>,
     pub summary: ResolutionSummary,
+    pub(crate) top_hosts_evidence: Option<String>,
 }
 
 /// Resolves every reference of `request.source_hostid` in scope. Pure.
@@ -298,6 +301,7 @@ pub fn resolve_replace_host(
     let context = Context {
         profile: model.profile,
         explicit_lld_choice: model.explicit_lld_choice,
+        fixed_graph_copy: model.fixed_graph_copy,
         request,
         source,
         target,
@@ -359,6 +363,16 @@ pub fn resolve_replace_host(
         out_of_scope,
         changed_widgets: count(changed_widgets.len()),
     };
+    let top_hosts_evidence = match &target.top_hosts_evidence {
+        TopHostsEvidence::Verified(digest)
+            if rows
+                .iter()
+                .any(|row| row.reasons.contains(&ReasonCode::TopHostsColumnsVerified)) =>
+        {
+            Some(digest.clone())
+        }
+        _ => None,
+    };
     Ok(ReplaceHostResolution {
         dashboardid: model.dashboardid.clone(),
         snapshot_fingerprint: model.snapshot_fingerprint.clone(),
@@ -369,6 +383,7 @@ pub fn resolve_replace_host(
         unverified,
         scope_crossings: model.links.crossing(&request.scope),
         summary,
+        top_hosts_evidence,
     })
 }
 
@@ -405,6 +420,7 @@ enum Relation {
 struct Context<'a> {
     profile: AdapterProfile,
     explicit_lld_choice: bool,
+    fixed_graph_copy: bool,
     request: &'a ReplaceHostRequest,
     source: &'a SourceFacts,
     target: &'a TargetFacts,
@@ -519,12 +535,22 @@ impl Context<'_> {
                 row.source = SourceValue::Host {
                     hostid: hostid.clone(),
                 };
-                if let Some(target) = &self.target.target_host {
+                let top_hosts =
+                    row.widget_type == "tophosts" && row.applicability == Applicability::Editable;
+                let top_reason = top_hosts.then_some(match &self.target.top_hosts_evidence {
+                    TopHostsEvidence::Verified(_) => ReasonCode::TopHostsColumnsVerified,
+                    TopHostsEvidence::Unsupported => ReasonCode::TopHostsColumnsUnsupported,
+                    TopHostsEvidence::Unverified => ReasonCode::TopHostsColumnsUnverified,
+                });
+                row.reasons.extend(top_reason);
+                if let Some(target) = &self.target.target_host
+                    && top_reason.is_none_or(|reason| reason == ReasonCode::TopHostsColumnsVerified)
+                {
                     row.target = Some(TargetValue::Host {
                         hostid: target.hostid.clone(),
                     });
                     row.match_status = MatchStatus::Exact;
-                } else {
+                } else if self.target.target_host.is_none() {
                     row.reasons.push(ReasonCode::NotFoundOrNoAccess);
                 }
             }
@@ -605,6 +631,11 @@ impl Context<'_> {
             .filter(|candidate| {
                 candidate.key == item.key
                     && (!self.explicit_lld_choice || candidate.flags != ItemFlags::Discovered)
+                    && (!self.fixed_graph_copy
+                        || candidate.enabled == Some(true)
+                            && candidate.flags == ItemFlags::Plain
+                            && candidate.value_type == item.value_type
+                            && candidate.units == item.units)
             })
             .collect();
         match same_key.as_slice() {

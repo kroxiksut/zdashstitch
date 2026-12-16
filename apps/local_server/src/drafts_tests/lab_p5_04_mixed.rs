@@ -736,7 +736,7 @@ async fn mixed_draft_with_detail(
             }));
     }
     let bundle = serde_json::from_value(json!({"project":{
-        "format":"zdashstitch.project/v2","project_id":"mixed-fixture","kind":"dashboard",
+        "format":"zdashstitch.project/v5","project_id":"mixed-fixture","kind":"dashboard",
         "provenance":{"kind":"local"},"declared_compatibility":{"minimum":"8.0.0"},
         "catalogs":refs,"roles":{"targets":{"cardinality":"many","slots":slots}},
         "root":{"id":"mixed-fixture","kind":"global","name":"Mixed","pages":pages}

@@ -30,7 +30,7 @@
 ### Архитектура
 
 - [`architecture/ARCHITECTURE_MAP.md`](architecture/ARCHITECTURE_MAP.md) — границы компонентов и поток данных.
-- [`architecture/domain_model_v1_ru.md`](architecture/domain_model_v1_ru.md) — Dashboard/Page/Widget, snapshot/workcopy, проекты Dashboard/Page и конфликт legacy `project/v1`.
+- [`architecture/domain_model_v1_ru.md`](architecture/domain_model_v1_ru.md) — Dashboard/Page/Widget, snapshot/workcopy и типизированные проекты Dashboard/Page. ADR-015 фиксирует переход к одному экспериментальному формату.
 - [`architecture/format_contract_v1_ru.md`](architecture/format_contract_v1_ru.md) — контракты переносимых и локальных данных.
 - [`architecture/adapter_contract_v1_ru.md`](architecture/adapter_contract_v1_ru.md) — версионный адаптер Zabbix и безопасная граница публикации.
 - [`architecture/ui_i18n_theme_contract_v1_ru.md`](architecture/ui_i18n_theme_contract_v1_ru.md) — граница пользовательских сообщений, вклад переводчиков и правила светлой/тёмной тем.
