@@ -377,6 +377,7 @@ async fn fixed_graph_selection_changes_and_reopens_under_revision_and_inventory_
 }
 
 #[tokio::test]
+#[allow(clippy::expect_used)]
 async fn fixed_graph_ports_fresh_rows_with_headers_and_requires_target_binding_after_import() {
     use zdashstitch_application::catalog_library::ImportedTemplate;
 

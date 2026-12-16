@@ -2590,3 +2590,6 @@ XERJ v1.0.0-rc.106 подтверждён установленным бинар�
 Запросы XERJ `verify_eight_zero_portable_fixed_global_view`, `verify_eight_zero_ordinary_linked_graph_update`, `materialize_portable_fixed_global_view` и `still_current_deployment` сверены по актуальным исходникам. Индекс сообщал об отставании.
 
 После включения Update `cargo test --locked --offline -p zdashstitch-zabbix -p zdashstitch-application -p zdashstitch-local-server --lib -q` прошёл. В приложении 329 успешных тестов, в локальном сервере 249, в адаптере 215. Пропущено 125 тестов, падений нет.
+## 2026-12-16 — исправление проверок CI после перехода на project/v5
+
+Workflow спецификаций проверяет существующие примеры project/v5 вместо удалённых v2/v4. В тестовых функциях и модулях с диагностическими `expect` добавлены точечные исключения Clippy; рабочий код и допуски публикации не изменены. Локально прошли все примеры и пакет, 257 Python-тестов, `cargo clippy --locked --offline --workspace --all-targets -- -D warnings`, `cargo fmt --all -- --check` и тест `portable_append_clock_candidate`. Проверки Rust выполнены на Windows; повторный Linux CI ещё нужен. XERJ: `continuous integration synthetic example validation project v5 schema`, `clippy expect_used allow test module`; устаревшие результаты сверены с текущими файлами.

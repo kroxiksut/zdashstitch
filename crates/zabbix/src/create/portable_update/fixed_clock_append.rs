@@ -118,6 +118,7 @@ fn insertion(target: &Value, clock: &Value, anchor: &str) -> Option<Insertion> {
 }
 
 /// Candidate only. This module cannot issue an adapter plan or journal record.
+#[allow(clippy::expect_used)]
 pub(in crate::create) fn run_candidate_checks(mut target: Value) {
     target["private"] = json!("1");
     target["userid"] = json!("3");

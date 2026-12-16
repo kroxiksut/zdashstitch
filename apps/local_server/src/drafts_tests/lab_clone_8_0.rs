@@ -9,6 +9,7 @@ mod added_card;
 #[path = "lab_clone_8_0/fixed_graph.rs"]
 mod fixed_graph;
 #[path = "lab_clone_8_0/portable_fixed_update.rs"]
+#[allow(clippy::expect_used)]
 mod portable_fixed_update;
 #[path = "lab_clone_8_0/replace_host.rs"]
 mod replace_host;

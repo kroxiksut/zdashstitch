@@ -5,6 +5,7 @@ use super::*;
 use zdashstitch_zabbix::{Authentication, ZabbixClient, ZabbixEndpoint};
 
 #[path = "portable_fixed.rs"]
+#[allow(clippy::expect_used)]
 mod portable_fixed;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
