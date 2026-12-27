@@ -16,6 +16,7 @@ mod compatibility;
 pub mod connections;
 mod copied_graph_rows;
 mod create_dashboard;
+pub mod dashboard_files;
 mod generated_message_ids;
 pub mod library_index;
 pub mod offline_dashboards;

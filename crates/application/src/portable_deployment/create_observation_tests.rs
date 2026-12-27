@@ -14,6 +14,7 @@ use crate::publish_journal::{
     Finish, JournalSource, JournalTarget, OperationKind, OperationRecord, PublishJournal,
 };
 
+mod fixed_clock_append;
 mod mixed_title_retention;
 mod mixed_title_update;
 

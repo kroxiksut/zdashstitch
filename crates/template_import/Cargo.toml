@@ -16,5 +16,8 @@ sha2.workspace = true
 thiserror.workspace = true
 zdashstitch-core = { path = "../core" }
 
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
+
 [lints]
 workspace = true

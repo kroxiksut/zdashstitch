@@ -1,0 +1,430 @@
+{
+  "name": "Fixture Dashboard",
+  "dashboardid": "30",
+  "display_period": 30,
+  "auto_start": 1,
+  "pages": [
+    {
+      "dashboard_pageid": "40",
+      "name": "",
+      "display_period": 0,
+      "widgets": [
+        {
+          "type": "tophosts",
+          "view_mode": 0,
+          "fields": [
+            {
+              "name": "hostids.0",
+              "type": 3,
+              "value": "80"
+            },
+            {
+              "name": "columns.0.name",
+              "type": 1,
+              "value": "Metric 0"
+            },
+            {
+              "name": "columns.0.data",
+              "type": 0,
+              "value": 2
+            },
+            {
+              "name": "columns.0.item",
+              "type": 1,
+              "value": "Metric 0"
+            },
+            {
+              "name": "columns.1.name",
+              "type": 1,
+              "value": "Metric 1"
+            },
+            {
+              "name": "columns.1.data",
+              "type": 0,
+              "value": 1
+            },
+            {
+              "name": "columns.1.item",
+              "type": 1,
+              "value": "Metric 1"
+            },
+            {
+              "name": "columns.2.name",
+              "type": 1,
+              "value": "Metric 2"
+            },
+            {
+              "name": "columns.2.data",
+              "type": 0,
+              "value": 1
+            },
+            {
+              "name": "columns.2.item",
+              "type": 1,
+              "value": "Metric 2"
+            },
+            {
+              "name": "columns.3.name",
+              "type": 1,
+              "value": "Metric 3"
+            },
+            {
+              "name": "columns.3.data",
+              "type": 0,
+              "value": 1
+            },
+            {
+              "name": "columns.3.item",
+              "type": 1,
+              "value": "Metric 3"
+            },
+            {
+              "name": "columns.4.name",
+              "type": 1,
+              "value": "Metric 4"
+            },
+            {
+              "name": "columns.4.data",
+              "type": 0,
+              "value": 1
+            },
+            {
+              "name": "columns.4.item",
+              "type": 1,
+              "value": "Metric 4"
+            },
+            {
+              "name": "columns.5.name",
+              "type": 1,
+              "value": "Metric 5"
+            },
+            {
+              "name": "columns.5.data",
+              "type": 0,
+              "value": 1
+            },
+            {
+              "name": "columns.5.item",
+              "type": 1,
+              "value": "Metric 5"
+            },
+            {
+              "name": "columns.1.min",
+              "type": 1,
+              "value": "0"
+            },
+            {
+              "name": "columns.1.max",
+              "type": 1,
+              "value": "100"
+            },
+            {
+              "name": "columns.1.display",
+              "type": 0,
+              "value": 3
+            },
+            {
+              "name": "columns.5.decimal_places",
+              "type": 0,
+              "value": 0
+            },
+            {
+              "name": "column",
+              "type": 0,
+              "value": 1
+            },
+            {
+              "name": "columns.1.base_color",
+              "type": 1,
+              "value": "3366FF"
+            },
+            {
+              "name": "reference",
+              "type": 1,
+              "value": "FGHIJ"
+            },
+            {
+              "name": "columnsthresholds.1.color.0",
+              "type": 1,
+              "value": "CC0000"
+            },
+            {
+              "name": "columnsthresholds.1.threshold.0",
+              "type": 1,
+              "value": "25"
+            },
+            {
+              "name": "columnsthresholds.1.color.1",
+              "type": 1,
+              "value": "CC0000"
+            },
+            {
+              "name": "columnsthresholds.1.threshold.1",
+              "type": 1,
+              "value": "50"
+            },
+            {
+              "name": "columnsthresholds.1.color.2",
+              "type": 1,
+              "value": "CC0000"
+            },
+            {
+              "name": "columnsthresholds.1.threshold.2",
+              "type": 1,
+              "value": "75"
+            }
+          ],
+          "widgetid": "100",
+          "name": "",
+          "x": 0,
+          "y": 0,
+          "width": 24,
+          "height": 6
+        },
+        {
+          "type": "item",
+          "view_mode": 1,
+          "fields": [
+            {
+              "name": "itemid.0",
+              "type": 4,
+              "value": "91"
+            },
+            {
+              "name": "show.0",
+              "type": 0,
+              "value": 1
+            },
+            {
+              "name": "show.1",
+              "type": 0,
+              "value": 2
+            },
+            {
+              "name": "show.2",
+              "type": 0,
+              "value": 4
+            },
+            {
+              "name": "units_show",
+              "type": 0,
+              "value": 0
+            },
+            {
+              "name": "units_bold",
+              "type": 0,
+              "value": 0
+            },
+            {
+              "name": "desc_bold",
+              "type": 0,
+              "value": 1
+            },
+            {
+              "name": "description",
+              "type": 1,
+              "value": "CPU"
+            }
+          ],
+          "widgetid": "101",
+          "name": "",
+          "x": 0,
+          "y": 6,
+          "width": 24,
+          "height": 6
+        },
+        {
+          "type": "systeminfo",
+          "view_mode": 0,
+          "fields": [],
+          "widgetid": "102",
+          "name": "",
+          "x": 0,
+          "y": 12,
+          "width": 24,
+          "height": 6
+        },
+        {
+          "type": "clock",
+          "view_mode": 1,
+          "fields": [
+            {
+              "name": "time_bold",
+              "type": 0,
+              "value": 1
+            },
+            {
+              "name": "time_sec",
+              "type": 0,
+              "value": 0
+            },
+            {
+              "name": "clock_type",
+              "type": 0,
+              "value": 1
+            },
+            {
+              "name": "show.0",
+              "type": 0,
+              "value": 2
+            },
+            {
+              "name": "show.1",
+              "type": 0,
+              "value": 3
+            }
+          ],
+          "widgetid": "103",
+          "name": "",
+          "x": 0,
+          "y": 18,
+          "width": 24,
+          "height": 6
+        },
+        {
+          "type": "svggraph",
+          "view_mode": "1",
+          "fields": [
+            {
+              "name": "lefty",
+              "type": 0,
+              "value": 0
+            },
+            {
+              "name": "righty",
+              "type": 0,
+              "value": 0
+            },
+            {
+              "name": "axisx",
+              "type": 0,
+              "value": 0
+            },
+            {
+              "name": "legend",
+              "type": 0,
+              "value": 0
+            },
+            {
+              "name": "reference",
+              "type": 1,
+              "value": "ABCDE"
+            },
+            {
+              "name": "time_period.from",
+              "type": 1,
+              "value": "now-1h"
+            },
+            {
+              "name": "time_period.to",
+              "type": 1,
+              "value": "now"
+            },
+            {
+              "name": "show_hostnames",
+              "type": 0,
+              "value": 1
+            },
+            {
+              "name": "ds.0.dataset_type",
+              "type": 0,
+              "value": "0"
+            },
+            {
+              "name": "ds.0.itemids.0",
+              "type": 4,
+              "value": "201"
+            },
+            {
+              "name": "ds.0.itemids.1",
+              "type": 4,
+              "value": "202"
+            },
+            {
+              "name": "ds.0.color.0",
+              "type": 1,
+              "value": "ABCDEF"
+            },
+            {
+              "name": "ds.0.color.1",
+              "type": 1,
+              "value": "414243"
+            }
+          ],
+          "widgetid": "104",
+          "name": "",
+          "x": 0,
+          "y": 24,
+          "width": 24,
+          "height": 6
+        },
+        {
+          "type": "hostavail",
+          "view_mode": 0,
+          "fields": [
+            {
+              "name": "interface_type.0",
+              "type": 0,
+              "value": 1
+            }
+          ],
+          "widgetid": "105",
+          "name": "",
+          "x": 0,
+          "y": 30,
+          "width": 24,
+          "height": 6
+        },
+        {
+          "type": "problemsbysv",
+          "view_mode": 0,
+          "fields": [
+            {
+              "name": "show_type",
+              "type": 0,
+              "value": 1
+            },
+            {
+              "name": "reference",
+              "type": 1,
+              "value": "KLMNO"
+            }
+          ],
+          "widgetid": "106",
+          "name": "",
+          "x": 0,
+          "y": 36,
+          "width": 24,
+          "height": 6
+        },
+        {
+          "type": "problems",
+          "view_mode": 0,
+          "fields": [
+            {
+              "name": "show",
+              "type": 0,
+              "value": 3
+            },
+            {
+              "name": "show_tags",
+              "type": 0,
+              "value": 3
+            },
+            {
+              "name": "reference",
+              "type": 1,
+              "value": "PQRST"
+            }
+          ],
+          "widgetid": "107",
+          "name": "",
+          "x": 0,
+          "y": 42,
+          "width": 24,
+          "height": 6
+        }
+      ]
+    }
+  ]
+}

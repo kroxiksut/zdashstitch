@@ -14,7 +14,9 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, File, OpenOptions};
 
-use super::record::{Committed, Damage, LineFile, MAX_PORTABLE_JOURNAL_FILE_BYTES, split};
+use super::record::{
+    Committed, Damage, FIXED_CLOCK_PROJECTED, LineFile, MAX_PORTABLE_JOURNAL_FILE_BYTES, split,
+};
 use super::{JournalError, JournalState};
 use crate::settings::cap_metadata_is_reparse;
 use crate::workcopy::store::{LocalStore, restrict_file, sync_dir};
@@ -173,7 +175,15 @@ where
     }
     file.seek(SeekFrom::End(0))
         .map_err(|error| write_error(&error))?;
-    write_line(&mut file, &bytes, state)
+    let result = write_line(&mut file, &bytes, state);
+    if result.is_err() && line.evidence.as_deref() == Some(FIXED_CLOCK_PROJECTED) {
+        // A visible but unsynced marker must not release the target lock.
+        // Revert to the previously committed server outcome before retrying.
+        let length = u64::try_from(committed.committed_len).unwrap_or(u64::MAX);
+        file.set_len(length).map_err(|error| write_error(&error))?;
+        file.sync_all().map_err(|error| write_error(&error))?;
+    }
+    result
 }
 
 /// Operation IDs of the journal files, sorted. Entries that are not

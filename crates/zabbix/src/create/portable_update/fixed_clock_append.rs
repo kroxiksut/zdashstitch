@@ -1,10 +1,18 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use serde_json::{Value, json};
 
 use super::{PortableUpdateReadback, graph_8_0, is_private_owner, placeholder_ids, rect, text};
 use crate::create::clone_8_0::portable_fixed;
-use crate::{VersionedDashboardSnapshot, is_valid_dashboard_name};
+use crate::create::{CreateRejection, CreateRejectionCode};
+use crate::dashboard_access::SharingRole;
+use crate::{ReadWriteGateway, VersionedDashboardSnapshot, is_valid_dashboard_name};
+
+const CONTRACT: &str = "append_portable_fixed_global_view_clock_page_8_0_0";
+// Requires a separate laboratory contract, including subsequent linked Update.
+pub(super) const VERIFIED: bool = true;
 
 fn clock_page(page: &Value, stored: bool) -> Option<()> {
     let page_fields = ["name", "display_period", "widgets", "dashboard_pageid"];
@@ -51,7 +59,13 @@ fn clock_page(page: &Value, stored: bool) -> Option<()> {
     Some(())
 }
 
-fn retained_fixed_page(raw: &Value) -> Option<Value> {
+pub(super) fn retained_fixed_page(raw: &Value) -> Option<Value> {
+    let retained = retained_page_with_clock(raw)?;
+    portable_fixed::readback_fingerprint(&retained)?;
+    Some(retained)
+}
+
+pub(super) fn retained_page_with_clock(raw: &Value) -> Option<Value> {
     let [fixed, clock] = raw["pages"].as_array()?.as_slice() else {
         return None;
     };
@@ -59,11 +73,10 @@ fn retained_fixed_page(raw: &Value) -> Option<Value> {
     graph_8_0::unique_composition_ids(raw)?;
     let mut retained = raw.clone();
     retained["pages"] = json!([fixed]);
-    portable_fixed::readback_fingerprint(&retained)?;
     Some(retained)
 }
 
-fn fingerprint(snapshot: &VersionedDashboardSnapshot) -> Option<String> {
+pub(super) fn fingerprint(snapshot: &VersionedDashboardSnapshot) -> Option<String> {
     let raw = snapshot.raw_api_document();
     let access = crate::DashboardAccessState::read(raw)?;
     is_private_owner(raw, &access.owner).then_some(())?;
@@ -89,6 +102,100 @@ fn fingerprint(snapshot: &VersionedDashboardSnapshot) -> Option<String> {
 struct Insertion {
     params: Value,
     expected: Value,
+}
+
+pub(super) struct ScopedAppend {
+    role: SharingRole,
+    authority: String,
+    attempted: AtomicBool,
+}
+
+impl ScopedAppend {
+    pub(super) async fn recheck(&self, gateway: &ReadWriteGateway) -> bool {
+        let context = gateway.publication_context();
+        context.is_live_authenticated()
+            && context.binding_fingerprint() == self.authority
+            && matches!(gateway.reader().matches_live_version().await, Ok(true))
+            && matches!(gateway.reader().eight_zero_sharing_role().await,
+                Ok(Some(role)) if role == self.role && !role.super_admin)
+    }
+
+    pub(super) fn reserve_send(&self) -> bool {
+        !self.attempted.swap(true, Ordering::AcqRel)
+    }
+}
+
+impl ReadWriteGateway {
+    pub fn portable_fixed_clock_append_contract_ready(&self) -> bool {
+        VERIFIED && graph_8_0::exact_version(&self.capabilities().version)
+    }
+
+    /// Validate the complete private dashboard and an independent Clock page.
+    pub async fn verify_eight_zero_portable_fixed_clock_append(
+        &self,
+        target: VersionedDashboardSnapshot,
+        clock: &Value,
+        anchor: &str,
+    ) -> Result<super::VerifiedPortableUpdate, CreateRejection> {
+        let unverified = || {
+            CreateRejection::new(CreateRejectionCode::ContractUnverified).with("contract", CONTRACT)
+        };
+        let reader = self.reader();
+        let context = self.publication_context();
+        let raw = target.raw_api_document();
+        if !self.portable_fixed_clock_append_contract_ready()
+            || !context.is_live_authenticated()
+            || self.capabilities().version != *target.server_version()
+            || !is_private_owner(raw, reader.identity().account_userid())
+            || !self
+                .portable_target_is_editable(target.dashboard_id())
+                .await
+        {
+            return Err(unverified());
+        }
+        let role = reader
+            .eight_zero_sharing_role()
+            .await
+            .ok()
+            .flatten()
+            .filter(|role| !role.super_admin)
+            .ok_or_else(unverified)?;
+        let before = super::fixed_global_view::fingerprint(&target).ok_or_else(unverified)?;
+        let change = insertion(raw, clock, anchor).ok_or_else(unverified)?;
+        let candidate = VersionedDashboardSnapshot::from_adapter_raw(
+            target.connection_id().to_owned(),
+            target.server_version().clone(),
+            change.expected,
+        )
+        .map_err(|_| unverified())?;
+        let readback = PortableUpdateReadback::AppendedFixedGlobalViewClockPage;
+        let expected = readback.fingerprint(&candidate).ok_or_else(unverified)?;
+        let proof = ScopedAppend {
+            role,
+            authority: context.binding_fingerprint().to_owned(),
+            attempted: AtomicBool::new(false),
+        };
+        if !matches!(
+            reader.dashboard_snapshot(target.connection_id(), target.dashboard_id()).await,
+            Ok(Some(current)) if super::fixed_global_view::fingerprint(&current).as_deref() == Some(&before),
+        ) || !proof.recheck(self).await
+        {
+            return Err(unverified());
+        }
+        let name = clock["name"].as_str().ok_or_else(unverified)?.to_owned();
+        Ok(super::VerifiedPortableUpdate {
+            target,
+            graphs: Vec::new(),
+            params: change.params,
+            expected,
+            readback,
+            differences: vec![super::PortableUpdateDifference::AddPage { name, number: 2 }],
+            repeats_append: false,
+            access: None,
+            previous_mixed_sources: None,
+            fixed_clock_append: Some(proof),
+        })
+    }
 }
 
 fn insertion(target: &Value, clock: &Value, anchor: &str) -> Option<Insertion> {
@@ -117,8 +224,8 @@ fn insertion(target: &Value, clock: &Value, anchor: &str) -> Option<Insertion> {
     Some(Insertion { params, expected })
 }
 
-/// Candidate only. This module cannot issue an adapter plan or journal record.
 #[allow(clippy::expect_used)]
+#[cfg(test)]
 pub(in crate::create) fn run_candidate_checks(mut target: Value) {
     target["private"] = json!("1");
     target["userid"] = json!("3");
@@ -172,7 +279,16 @@ pub(in crate::create) fn run_candidate_checks(mut target: Value) {
     assert!(
         PortableUpdateReadback::UpdatedFixedGlobalViewGraph
             .fingerprint(&snapshot(observed.clone()))
-            .is_none()
+            .is_some()
+    );
+    let update_before = PortableUpdateReadback::UpdatedFixedGlobalViewGraph
+        .fingerprint(&snapshot(observed.clone()))
+        .expect("all existing IDs");
+    let mut different_ids = observed.clone();
+    different_ids["pages"][1]["dashboard_pageid"] = json!("99");
+    assert_ne!(
+        PortableUpdateReadback::UpdatedFixedGlobalViewGraph.fingerprint(&snapshot(different_ids)),
+        Some(update_before)
     );
     let old_widgets = observed["pages"][0]["widgets"]
         .as_array_mut()
@@ -218,10 +334,11 @@ pub(in crate::create) fn run_candidate_checks(mut target: Value) {
             .fingerprint(&snapshot(target))
             .is_some()
     );
-    assert!(
+    assert_eq!(
         serde_json::from_value::<PortableUpdateReadback>(
             json!({"kind":"appended_fixed_global_view_clock_page"})
         )
-        .is_err()
+        .expect("readback kind"),
+        PortableUpdateReadback::AppendedFixedGlobalViewClockPage,
     );
 }

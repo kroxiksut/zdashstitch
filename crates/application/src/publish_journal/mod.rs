@@ -192,6 +192,8 @@ pub struct JournalEntry {
     pub state: JournalState,
     /// Write requests sent: always 0 or 1.
     pub sends: u8,
+    /// Durable projection of a verified fixed Clock Append to its target link.
+    pub(crate) fixed_clock_projection_committed: bool,
     pub observed_fingerprint: Option<String>,
     /// The confirmed new dashboard of a create (O-022).
     pub created_dashboardid: Option<String>,
@@ -210,6 +212,19 @@ pub struct JournalEntry {
 }
 
 impl JournalEntry {
+    pub fn is_fixed_clock_append(&self) -> bool {
+        self.portable_update.as_ref().is_some_and(|update| {
+            update.readback
+                == zdashstitch_zabbix::PortableUpdateReadback::AppendedFixedGlobalViewClockPage
+        })
+    }
+
+    pub fn targets_deployment(&self, id: &str) -> bool {
+        self.portable_update
+            .as_ref()
+            .and_then(|update| update.deployment_id.as_deref())
+            == Some(id)
+    }
     pub fn is_portable_update(&self) -> bool {
         self.portable_update.is_some() && self.intent != "append_blueprint"
     }
@@ -221,9 +236,11 @@ impl JournalEntry {
     }
 
     pub fn needs_portable_update_projection(&self) -> bool {
-        self.portable_update
-            .as_ref()
-            .is_some_and(|operation| operation.deployment_id.is_some())
+        !self.fixed_clock_projection_committed
+            && self
+                .portable_update
+                .as_ref()
+                .is_some_and(|operation| operation.deployment_id.is_some())
             && matches!(
                 self.state,
                 JournalState::Verified | JournalState::ReconciledVerified
@@ -247,6 +264,10 @@ impl JournalEntry {
         &self,
         deployment: &zdashstitch_core::formats::DeploymentStateV2,
     ) -> bool {
+        if self.is_fixed_clock_append() {
+            return self.targets_deployment(&deployment.deployment_id)
+                && !self.fixed_clock_projection_committed;
+        }
         deployment.last_operation_id != self.operation_id
             && self.portable_update.as_ref().is_some_and(|update| {
                 update.deployment_id.as_deref() == Some(&deployment.deployment_id)
@@ -697,7 +718,11 @@ impl PublishJournal {
             unfinished: listing
                 .entries
                 .into_iter()
-                .filter(|entry| entry.progress.blocks_target())
+                .filter(|entry| {
+                    entry.progress.blocks_target()
+                        || (entry.is_fixed_clock_append()
+                            && entry.needs_portable_update_projection())
+                })
                 .collect(),
             damaged: listing.damaged,
         })
@@ -767,9 +792,9 @@ impl PublishJournal {
             .into_iter()
             .map(|stored| stored.state)
             .collect();
-        if let Some(entry) =
-            pending.find(|entry| entry.portable_update_projection_pending(&dependencies))
-        {
+        if let Some(entry) = pending.find(|entry| {
+            entry.is_fixed_clock_append() || entry.portable_update_projection_pending(&dependencies)
+        }) {
             return Err(JournalError::new("target_blocked")
                 .with("operation_id", &entry.operation_id)
                 .with("state", entry.state.as_str()));
@@ -965,6 +990,73 @@ impl PublishJournal {
                 line.evidence = Some(result.evidence.to_owned());
                 line.observed_fingerprint = result.observed_fingerprint;
                 line.created_dashboardid = result.created_dashboardid;
+            },
+        )
+    }
+
+    /// Marks an already durable projection. The marker is not a new server
+    /// outcome and is accepted only for the verified fixed Clock Append.
+    pub(crate) fn commit_fixed_clock_projection(
+        &self,
+        operation_id: &str,
+    ) -> Result<(), JournalError> {
+        let _guard =
+            crate::snapshot_guard::lock().map_err(|_| JournalError::new("storage_unavailable"))?;
+        let entry = self.entry(operation_id)?;
+        if entry.fixed_clock_projection_committed {
+            return Ok(());
+        }
+        if !entry.is_fixed_clock_append()
+            || !entry.needs_portable_update_projection()
+            || entry.sends != 1
+            || entry.observed_fingerprint.as_deref() != Some(&entry.expected_fingerprint)
+        {
+            return Err(JournalError::new("journal_transition_invalid"));
+        }
+        let deployment_id = entry
+            .portable_update
+            .as_ref()
+            .and_then(|update| update.deployment_id.as_deref())
+            .ok_or_else(|| JournalError::new("journal_transition_invalid"))?;
+        let deployments = crate::portable_deployment::load(&self.store)
+            .map_err(|error| JournalError::new(error.code()))?;
+        let stored = deployments
+            .iter()
+            .find(|stored| stored.state.deployment_id == deployment_id)
+            .ok_or_else(|| JournalError::new("deployment_read_back_unverified"))?;
+        let state = &stored.state;
+        if state.last_operation_id != entry.operation_id
+            || state.connection_id != entry.connection_id
+            || state.server_identity_fingerprint != entry.server_identity
+            || state.target_server_version != entry.server_version
+            || stored.endpoint_fingerprint != entry.endpoint_fingerprint
+            || !matches!(&entry.target, JournalTarget::ExistingDashboard {dashboardid, ..} if *dashboardid == state.dashboard.dashboardid)
+            || !stored.snapshot().is_ok_and(|snapshot| {
+                zdashstitch_zabbix::PortableUpdateReadback::AppendedFixedGlobalViewClockPage
+                    .matches_fingerprint(&snapshot, &entry.expected_fingerprint)
+            })
+        {
+            return Err(JournalError::new("deployment_read_back_unverified"));
+        }
+        let directory = file::directory(&self.store, false)?
+            .ok_or_else(|| JournalError::new("operation_not_found"))?;
+        file::append(
+            &directory,
+            &file::file_name(operation_id),
+            entry.state,
+            |lines| {
+                let current = replay(operation_id, lines).map_err(|damage| damage.error)?;
+                if current.state != entry.state || current.fixed_clock_projection_committed {
+                    return Err(JournalError::new("journal_transition_invalid"));
+                }
+                let mut line = LineFile::transition(
+                    operation_id,
+                    lines.len(),
+                    entry.state,
+                    crate::workcopy::now_ms(),
+                );
+                line.evidence = Some(record::FIXED_CLOCK_PROJECTED.to_owned());
+                Ok(line)
             },
         )
     }

@@ -21,7 +21,7 @@
     mixedPreview?: MixedLayoutPreview | null;
     defaultZoom?: EditorPreferences['default_zoom']; showGrid?: boolean;
     onchange: (index: number, layout: PageLayout, action: 'move' | 'resize') => void;
-    onremove: (index: number) => void; onduplicate: (index: number) => void;
+    onremove?: (index: number) => void; onduplicate?: (index: number) => void;
     selectedIds?: string[]; onselection?: (ids: string[]) => void;
     ongroupmove?: (changes: LayoutChange[]) => void; ongroupremove?: (ids: string[]) => void;
     findings?: readonly EditorFinding[];
@@ -127,8 +127,8 @@
     if (selectionKey(event)) return;
     if (inList && event.key === ' ') { event.preventDefault(); select(index, undefined, true); return; }
     if (disabled) return;
-    if (event.key === 'Delete') { event.preventDefault(); if (selectedIds.length > 1 && ongroupremove) ongroupremove(selectedIds); else onremove(index); return; }
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'd') { event.preventDefault(); onduplicate(index); return; }
+    if (event.key === 'Delete') { event.preventDefault(); if (selectedIds.length > 1 && ongroupremove) ongroupremove(selectedIds); else onremove?.(index); return; }
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'd') { event.preventDefault(); onduplicate?.(index); return; }
     const delta = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, number[]>)[event.key];
     const layout = widgets[index].layout;
     if (!delta || layout?.mode !== 'fixed') return;
@@ -152,7 +152,7 @@
 
 <section aria-labelledby="editor-canvas-title" class="editor-canvas">
   <h3 id="editor-canvas-title">{i18n.t('offline_editor.canvas')}</h3>
-  <p id="editor-canvas-help">{i18n.t('offline_editor.canvas_help')}</p>
+  <p id="editor-canvas-help">{onremove && onduplicate ? i18n.t('offline_editor.canvas_help') : i18n.t('dashboard_file.canvas_help')}</p>
   <p class="muted">{i18n.t('offline_editor.preview_local_help')}</p>
   <div class="actions">
     <button type="button" disabled={gesture !== null} onclick={() => chosenZoom = Math.max(.25, zoom / 1.25)}>{i18n.t('offline_editor.zoom_out')}</button>

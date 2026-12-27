@@ -43,8 +43,12 @@ use crate::{
 #[path = "reusable_routes.rs"]
 mod reusable_routes;
 
+#[path = "dashboard_files.rs"]
+mod dashboard_files;
+
 pub(super) fn routes() -> Router<LocalSecurity> {
     Router::new()
+        .merge(dashboard_files::routes())
         .merge(reusable_routes::routes())
         .route("/library/export-jobs", post(create_export_job))
         .route("/library/export-jobs/{id}", get(export_job_status))

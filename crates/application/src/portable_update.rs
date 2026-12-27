@@ -28,6 +28,7 @@ use crate::{
     workcopy::{WorkcopyError, WorkcopyService},
 };
 
+mod fixed_clock_append;
 mod fixed_global_view;
 mod linked_period;
 mod mixed_repeated_title;
@@ -255,6 +256,9 @@ impl PortableUpdateRecord {
                 && mapping.valid_pages();
         }
         match (intent, &self.readback, &self.deployment_id) {
+            ("append_page", PortableUpdateReadback::AppendedFixedGlobalViewClockPage, Some(id)) => {
+                page && is_operation_id(id)
+            }
             ("append_blueprint", PortableUpdateReadback::AppendedBlueprint, None) => {
                 crate::workcopy::is_workcopy_id(id)
             }
@@ -507,7 +511,10 @@ impl VerifiedPortableUpdatePlan {
                 id_set.extend(before.iter().cloned());
             }
         }
-        let ids: Vec<_> = id_set.into_iter().collect();
+        let ids: Vec<_> = id_set
+            .into_iter()
+            .filter(|id| self.update.fixed_clickhouse_preview_item(id).is_none())
+            .collect();
         let items = reader
             .items_by_ids(&ids)
             .await
@@ -515,9 +522,19 @@ impl VerifiedPortableUpdatePlan {
         let not_visible =
             || CreatePlanError::Workcopy(WorkcopyError::new("portable_diff_item_not_visible"));
         let item = |id: &str| {
+            if let Some((host, name, key)) = self.update.fixed_clickhouse_preview_item(id) {
+                return Ok((host, Some(name), key));
+            }
             items
                 .iter()
                 .find(|item| item.itemid == id)
+                .map(|item| {
+                    (
+                        item.hostid.as_str(),
+                        item.owner_name.as_deref(),
+                        item.name.as_str(),
+                    )
+                })
                 .ok_or_else(not_visible)
         };
         use PortableUpdateDifference::*;
@@ -592,26 +609,26 @@ impl VerifiedPortableUpdatePlan {
                         let next = (!after.is_empty()).then(|| item(after)).transpose()?;
                         let show_owner = previous
                             .zip(next)
-                            .is_some_and(|(previous, next)| previous.hostid != next.hostid)
+                            .is_some_and(|(previous, next)| previous.0 != next.0)
                             || next.is_none()
                             || (previous.is_none()
-                                && matches!(
-                                    self.metadata.readback,
-                                    PortableUpdateReadback::ExpandedMixedHosts
-                                        | PortableUpdateReadback::ExpandedRepeatedRole
-                                        | PortableUpdateReadback::ExpandedSharedGraphs
-                                        | PortableUpdateReadback::ExpandedSharedMixed { .. }
-                                        | PortableUpdateReadback::ExpandedIndependentRole { .. }
-                                ));
-                        let display = |row: &zdashstitch_zabbix::ItemDetails| {
+                                && (self.update.fixed_clickhouse_preview_item(after).is_some()
+                                    || matches!(
+                                        self.metadata.readback,
+                                        PortableUpdateReadback::ExpandedMixedHosts
+                                            | PortableUpdateReadback::ExpandedRepeatedRole
+                                            | PortableUpdateReadback::ExpandedSharedGraphs
+                                            | PortableUpdateReadback::ExpandedSharedMixed { .. }
+                                            | PortableUpdateReadback::ExpandedIndependentRole { .. }
+                                    )));
+                        let display = |(_, owner, name): (&str, Option<&str>, &str)| {
                             if show_owner {
-                                row.owner_name
-                                    .as_ref()
+                                owner
                                     .filter(|owner| !owner.is_empty())
-                                    .map(|owner| format!("{owner} / {}", row.name))
+                                    .map(|owner| format!("{owner} / {name}"))
                                     .ok_or_else(not_visible)
                             } else {
-                                Ok(row.name.clone())
+                                Ok(name.to_owned())
                             }
                         };
                         PortableUpdatePreviewChange::Field {
@@ -727,6 +744,17 @@ impl VerifiedPortableUpdatePlan {
                     ) || self.metadata.deployment_id.as_deref().is_some_and(|id| {
                         linked_period::still_current_deployment(service, &self.request, id, target)
                     }))
+                    && (self.metadata.readback
+                        != PortableUpdateReadback::AppendedFixedGlobalViewClockPage
+                        || self.metadata.deployment_id.as_deref().is_some_and(|id| {
+                            fixed_clock_append::still_current_deployment(
+                                service,
+                                reader,
+                                &self.request,
+                                id,
+                                target,
+                            )
+                        }))
                     && handle.admit_send()
             })
             .await;
@@ -845,6 +873,19 @@ pub async fn plan_portable_update(
         }
     };
     let mut source_name = source_name;
+    if let PortableUpdateIntent::AppendPage {
+        after_pageid: Some(_),
+        source_page_id,
+        ..
+    } = &request.intent
+        && let Some(clock) = fixed_clock_append::clock_page(&bundle, source_page_id.as_deref())
+        && client.portable_fixed_clock_append_contract_ready()
+    {
+        return fixed_clock_append::plan(
+            service, journal, session, client, request, &bundle, clock,
+        )
+        .await;
+    }
     let mut map_deployment = false;
     let mut ordinary_link = None;
     let mut scope = None;

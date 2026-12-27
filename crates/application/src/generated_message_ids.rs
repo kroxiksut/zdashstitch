@@ -722,6 +722,116 @@ impl MessageId {
     pub const COPY_TITLE: Self = Self("copy.title");
     pub const COPY_WIDGET_AS_IS: Self = Self("copy.widget.as_is");
     pub const COPY_WIDGET_EDITABLE: Self = Self("copy.widget.editable");
+    pub const DASHBOARD_FILE_ADD_CLOCK: Self = Self("dashboard_file.add_clock");
+    pub const DASHBOARD_FILE_ADD_DATASET: Self = Self("dashboard_file.add_dataset");
+    pub const DASHBOARD_FILE_ADD_PAGE: Self = Self("dashboard_file.add_page");
+    pub const DASHBOARD_FILE_ADDED: Self = Self("dashboard_file.added");
+    pub const DASHBOARD_FILE_AGG_ALL: Self = Self("dashboard_file.agg_all");
+    pub const DASHBOARD_FILE_AGG_AVG: Self = Self("dashboard_file.agg_avg");
+    pub const DASHBOARD_FILE_AGG_COUNT: Self = Self("dashboard_file.agg_count");
+    pub const DASHBOARD_FILE_AGG_FIRST: Self = Self("dashboard_file.agg_first");
+    pub const DASHBOARD_FILE_AGG_LAST: Self = Self("dashboard_file.agg_last");
+    pub const DASHBOARD_FILE_AGG_MAX: Self = Self("dashboard_file.agg_max");
+    pub const DASHBOARD_FILE_AGG_MIN: Self = Self("dashboard_file.agg_min");
+    pub const DASHBOARD_FILE_AGG_NONE: Self = Self("dashboard_file.agg_none");
+    pub const DASHBOARD_FILE_AGG_SUM: Self = Self("dashboard_file.agg_sum");
+    pub const DASHBOARD_FILE_AGGREGATE: Self = Self("dashboard_file.aggregate");
+    pub const DASHBOARD_FILE_APPROX_HELP: Self = Self("dashboard_file.approx_help");
+    pub const DASHBOARD_FILE_APPROXIMATION: Self = Self("dashboard_file.approximation");
+    pub const DASHBOARD_FILE_AXIS: Self = Self("dashboard_file.axis");
+    pub const DASHBOARD_FILE_BAD_HOST: Self = Self("dashboard_file.bad_host");
+    pub const DASHBOARD_FILE_BAD_INTERVAL: Self = Self("dashboard_file.bad_interval");
+    pub const DASHBOARD_FILE_BASE_COLOR: Self = Self("dashboard_file.base_color");
+    pub const DASHBOARD_FILE_BLOCKED: Self = Self("dashboard_file.blocked");
+    pub const DASHBOARD_FILE_CANVAS_HELP: Self = Self("dashboard_file.canvas_help");
+    pub const DASHBOARD_FILE_CATALOG: Self = Self("dashboard_file.catalog");
+    pub const DASHBOARD_FILE_CHOOSE: Self = Self("dashboard_file.choose");
+    pub const DASHBOARD_FILE_CLOSE: Self = Self("dashboard_file.close");
+    pub const DASHBOARD_FILE_CONFIRM_PAGE: Self = Self("dashboard_file.confirm_page");
+    pub const DASHBOARD_FILE_CONFIRM_WIDGET: Self = Self("dashboard_file.confirm_widget");
+    pub const DASHBOARD_FILE_COPY: Self = Self("dashboard_file.copy");
+    pub const DASHBOARD_FILE_COPY_PAGE: Self = Self("dashboard_file.copy_page");
+    pub const DASHBOARD_FILE_COPY_WIDGET: Self = Self("dashboard_file.copy_widget");
+    pub const DASHBOARD_FILE_DASHBOARD: Self = Self("dashboard_file.dashboard");
+    pub const DASHBOARD_FILE_DATASET: Self = Self("dashboard_file.dataset");
+    pub const DASHBOARD_FILE_DATASET_HELP: Self = Self("dashboard_file.dataset_help");
+    pub const DASHBOARD_FILE_DESTINATION: Self = Self("dashboard_file.destination");
+    pub const DASHBOARD_FILE_DIRTY: Self = Self("dashboard_file.dirty");
+    pub const DASHBOARD_FILE_DISCARD: Self = Self("dashboard_file.discard");
+    pub const DASHBOARD_FILE_DRAW_BAR: Self = Self("dashboard_file.draw_bar");
+    pub const DASHBOARD_FILE_DRAW_LINE: Self = Self("dashboard_file.draw_line");
+    pub const DASHBOARD_FILE_DRAW_POINTS: Self = Self("dashboard_file.draw_points");
+    pub const DASHBOARD_FILE_DRAW_STAIRCASE: Self = Self("dashboard_file.draw_staircase");
+    pub const DASHBOARD_FILE_DRAW_TYPE: Self = Self("dashboard_file.draw_type");
+    pub const DASHBOARD_FILE_DROP: Self = Self("dashboard_file.drop");
+    pub const DASHBOARD_FILE_DROP_DATASET: Self = Self("dashboard_file.drop_dataset");
+    pub const DASHBOARD_FILE_DUPLICATE: Self = Self("dashboard_file.duplicate");
+    pub const DASHBOARD_FILE_EXTRA: Self = Self("dashboard_file.extra");
+    pub const DASHBOARD_FILE_FILL: Self = Self("dashboard_file.fill");
+    pub const DASHBOARD_FILE_FULL: Self = Self("dashboard_file.full");
+    pub const DASHBOARD_FILE_GAP_CONNECTED: Self = Self("dashboard_file.gap_connected");
+    pub const DASHBOARD_FILE_GAP_HELP: Self = Self("dashboard_file.gap_help");
+    pub const DASHBOARD_FILE_GAP_INACTIVE: Self = Self("dashboard_file.gap_inactive");
+    pub const DASHBOARD_FILE_GAP_LAST: Self = Self("dashboard_file.gap_last");
+    pub const DASHBOARD_FILE_GAP_NONE: Self = Self("dashboard_file.gap_none");
+    pub const DASHBOARD_FILE_GAP_ZERO: Self = Self("dashboard_file.gap_zero");
+    pub const DASHBOARD_FILE_GRAPH: Self = Self("dashboard_file.graph");
+    pub const DASHBOARD_FILE_GROUPING: Self = Self("dashboard_file.grouping");
+    pub const DASHBOARD_FILE_HELP: Self = Self("dashboard_file.help");
+    pub const DASHBOARD_FILE_HISTORY: Self = Self("dashboard_file.history");
+    pub const DASHBOARD_FILE_HOST: Self = Self("dashboard_file.host");
+    pub const DASHBOARD_FILE_INTERVAL: Self = Self("dashboard_file.interval");
+    pub const DASHBOARD_FILE_INTERVAL_HELP: Self = Self("dashboard_file.interval_help");
+    pub const DASHBOARD_FILE_INVALID: Self = Self("dashboard_file.invalid");
+    pub const DASHBOARD_FILE_INVALID_GRAPH: Self = Self("dashboard_file.invalid_graph");
+    pub const DASHBOARD_FILE_LEFT: Self = Self("dashboard_file.left");
+    pub const DASHBOARD_FILE_LEGEND: Self = Self("dashboard_file.legend");
+    pub const DASHBOARD_FILE_LEGEND_AGGREGATION: Self = Self("dashboard_file.legend_aggregation");
+    pub const DASHBOARD_FILE_LEGEND_COLUMNS: Self = Self("dashboard_file.legend_columns");
+    pub const DASHBOARD_FILE_LEGEND_FIXED: Self = Self("dashboard_file.legend_fixed");
+    pub const DASHBOARD_FILE_LEGEND_MODE: Self = Self("dashboard_file.legend_mode");
+    pub const DASHBOARD_FILE_LEGEND_ROWS: Self = Self("dashboard_file.legend_rows");
+    pub const DASHBOARD_FILE_LEGEND_SHOW: Self = Self("dashboard_file.legend_show");
+    pub const DASHBOARD_FILE_LEGEND_STATISTICS: Self = Self("dashboard_file.legend_statistics");
+    pub const DASHBOARD_FILE_LEGEND_VARIABLE: Self = Self("dashboard_file.legend_variable");
+    pub const DASHBOARD_FILE_LIMIT: Self = Self("dashboard_file.limit");
+    pub const DASHBOARD_FILE_LINE_WIDTH: Self = Self("dashboard_file.line_width");
+    pub const DASHBOARD_FILE_METRIC: Self = Self("dashboard_file.metric");
+    pub const DASHBOARD_FILE_METRIC_HELP: Self = Self("dashboard_file.metric_help");
+    pub const DASHBOARD_FILE_METRICS: Self = Self("dashboard_file.metrics");
+    pub const DASHBOARD_FILE_MISSING_DATA: Self = Self("dashboard_file.missing_data");
+    pub const DASHBOARD_FILE_NAMES: Self = Self("dashboard_file.names");
+    pub const DASHBOARD_FILE_NO_CATALOG: Self = Self("dashboard_file.no_catalog");
+    pub const DASHBOARD_FILE_NO_SOURCES: Self = Self("dashboard_file.no_sources");
+    pub const DASHBOARD_FILE_PAGE: Self = Self("dashboard_file.page");
+    pub const DASHBOARD_FILE_PER_ITEM: Self = Self("dashboard_file.per_item");
+    pub const DASHBOARD_FILE_PER_SET: Self = Self("dashboard_file.per_set");
+    pub const DASHBOARD_FILE_PICK: Self = Self("dashboard_file.pick");
+    pub const DASHBOARD_FILE_POINT_SIZE: Self = Self("dashboard_file.point_size");
+    pub const DASHBOARD_FILE_PROTECTED: Self = Self("dashboard_file.protected");
+    pub const DASHBOARD_FILE_READY: Self = Self("dashboard_file.ready");
+    pub const DASHBOARD_FILE_REMOVE_PAGE: Self = Self("dashboard_file.remove_page");
+    pub const DASHBOARD_FILE_REMOVE_WIDGET: Self = Self("dashboard_file.remove_widget");
+    pub const DASHBOARD_FILE_REPLACE: Self = Self("dashboard_file.replace");
+    pub const DASHBOARD_FILE_REPLACE_APPLY: Self = Self("dashboard_file.replace_apply");
+    pub const DASHBOARD_FILE_REPLACE_COUNT: Self = Self("dashboard_file.replace_count");
+    pub const DASHBOARD_FILE_REPLACE_NOTE: Self = Self("dashboard_file.replace_note");
+    pub const DASHBOARD_FILE_RIGHT: Self = Self("dashboard_file.right");
+    pub const DASHBOARD_FILE_SAVE_ERROR: Self = Self("dashboard_file.save_error");
+    pub const DASHBOARD_FILE_SERIES: Self = Self("dashboard_file.series");
+    pub const DASHBOARD_FILE_SERIES_COLOR: Self = Self("dashboard_file.series_color");
+    pub const DASHBOARD_FILE_SERIES_DISPLAY_LIMIT: Self = Self("dashboard_file.series_display_limit");
+    pub const DASHBOARD_FILE_SOURCE: Self = Self("dashboard_file.source");
+    pub const DASHBOARD_FILE_STACKED: Self = Self("dashboard_file.stacked");
+    pub const DASHBOARD_FILE_STACKED_BAR_HELP: Self = Self("dashboard_file.stacked_bar_help");
+    pub const DASHBOARD_FILE_STYLE_HELP: Self = Self("dashboard_file.style_help");
+    pub const DASHBOARD_FILE_TARGET: Self = Self("dashboard_file.target");
+    pub const DASHBOARD_FILE_TITLE: Self = Self("dashboard_file.title");
+    pub const DASHBOARD_FILE_TRANSPARENCY: Self = Self("dashboard_file.transparency");
+    pub const DASHBOARD_FILE_UNAVAILABLE: Self = Self("dashboard_file.unavailable");
+    pub const DASHBOARD_FILE_VALUE: Self = Self("dashboard_file.value");
+    pub const DASHBOARD_FILE_WARNING: Self = Self("dashboard_file.warning");
+    pub const DASHBOARD_FILE_WIDGET_KIND: Self = Self("dashboard_file.widget_kind");
     pub const DASHBOARDS_PERMISSION_NOT_VISIBLE_OR_DENIED: Self = Self("dashboards.permission.not_visible_or_denied");
     pub const DASHBOARDS_SUMMARY_PAGES_WIDGETS: Self = Self("dashboards.summary.pages_widgets");
     pub const DASHBOARDS_VISIBILITY_PRIVATE: Self = Self("dashboards.visibility.private");
@@ -1894,6 +2004,7 @@ impl MessageId {
     pub const PUBLICATION_PORTABLE_EQUIVALENT_PAGE_EXISTS: Self = Self("publication.portable.equivalent_page_exists");
     pub const PUBLICATION_PORTABLE_FINISH_EDIT: Self = Self("publication.portable.finish_edit");
     pub const PUBLICATION_PORTABLE_FINISH_REVIEW: Self = Self("publication.portable.finish_review");
+    pub const PUBLICATION_PORTABLE_FIXED_GRAPH_CREATE_UNAVAILABLE: Self = Self("publication.portable.fixed_graph_create_unavailable");
     pub const PUBLICATION_PORTABLE_GRAPH_CREATE_UNVERIFIED: Self = Self("publication.portable.graph_create_unverified");
     pub const PUBLICATION_PORTABLE_LATER_LOCAL_REVISION: Self = Self("publication.portable.later_local_revision");
     pub const PUBLICATION_PORTABLE_LINK_MAPPING_UNAVAILABLE: Self = Self("publication.portable.link_mapping_unavailable");
@@ -2472,6 +2583,7 @@ impl MessageId {
     pub const TEMPLATE_IMPORT_CATALOG_USE_LATER: Self = Self("template_import.catalog_use_later");
     pub const TEMPLATE_IMPORT_CATALOGS: Self = Self("template_import.catalogs");
     pub const TEMPLATE_IMPORT_CHOOSE: Self = Self("template_import.choose");
+    pub const TEMPLATE_IMPORT_DUPLICATE_METRIC: Self = Self("template_import.duplicate_metric");
     pub const TEMPLATE_IMPORT_EMPTY: Self = Self("template_import.empty");
     pub const TEMPLATE_IMPORT_HELP: Self = Self("template_import.help");
     pub const TEMPLATE_IMPORT_INSPECT: Self = Self("template_import.inspect");
@@ -3245,6 +3357,116 @@ impl MessageId {
         Self::COPY_TITLE,
         Self::COPY_WIDGET_AS_IS,
         Self::COPY_WIDGET_EDITABLE,
+        Self::DASHBOARD_FILE_ADD_CLOCK,
+        Self::DASHBOARD_FILE_ADD_DATASET,
+        Self::DASHBOARD_FILE_ADD_PAGE,
+        Self::DASHBOARD_FILE_ADDED,
+        Self::DASHBOARD_FILE_AGG_ALL,
+        Self::DASHBOARD_FILE_AGG_AVG,
+        Self::DASHBOARD_FILE_AGG_COUNT,
+        Self::DASHBOARD_FILE_AGG_FIRST,
+        Self::DASHBOARD_FILE_AGG_LAST,
+        Self::DASHBOARD_FILE_AGG_MAX,
+        Self::DASHBOARD_FILE_AGG_MIN,
+        Self::DASHBOARD_FILE_AGG_NONE,
+        Self::DASHBOARD_FILE_AGG_SUM,
+        Self::DASHBOARD_FILE_AGGREGATE,
+        Self::DASHBOARD_FILE_APPROX_HELP,
+        Self::DASHBOARD_FILE_APPROXIMATION,
+        Self::DASHBOARD_FILE_AXIS,
+        Self::DASHBOARD_FILE_BAD_HOST,
+        Self::DASHBOARD_FILE_BAD_INTERVAL,
+        Self::DASHBOARD_FILE_BASE_COLOR,
+        Self::DASHBOARD_FILE_BLOCKED,
+        Self::DASHBOARD_FILE_CANVAS_HELP,
+        Self::DASHBOARD_FILE_CATALOG,
+        Self::DASHBOARD_FILE_CHOOSE,
+        Self::DASHBOARD_FILE_CLOSE,
+        Self::DASHBOARD_FILE_CONFIRM_PAGE,
+        Self::DASHBOARD_FILE_CONFIRM_WIDGET,
+        Self::DASHBOARD_FILE_COPY,
+        Self::DASHBOARD_FILE_COPY_PAGE,
+        Self::DASHBOARD_FILE_COPY_WIDGET,
+        Self::DASHBOARD_FILE_DASHBOARD,
+        Self::DASHBOARD_FILE_DATASET,
+        Self::DASHBOARD_FILE_DATASET_HELP,
+        Self::DASHBOARD_FILE_DESTINATION,
+        Self::DASHBOARD_FILE_DIRTY,
+        Self::DASHBOARD_FILE_DISCARD,
+        Self::DASHBOARD_FILE_DRAW_BAR,
+        Self::DASHBOARD_FILE_DRAW_LINE,
+        Self::DASHBOARD_FILE_DRAW_POINTS,
+        Self::DASHBOARD_FILE_DRAW_STAIRCASE,
+        Self::DASHBOARD_FILE_DRAW_TYPE,
+        Self::DASHBOARD_FILE_DROP,
+        Self::DASHBOARD_FILE_DROP_DATASET,
+        Self::DASHBOARD_FILE_DUPLICATE,
+        Self::DASHBOARD_FILE_EXTRA,
+        Self::DASHBOARD_FILE_FILL,
+        Self::DASHBOARD_FILE_FULL,
+        Self::DASHBOARD_FILE_GAP_CONNECTED,
+        Self::DASHBOARD_FILE_GAP_HELP,
+        Self::DASHBOARD_FILE_GAP_INACTIVE,
+        Self::DASHBOARD_FILE_GAP_LAST,
+        Self::DASHBOARD_FILE_GAP_NONE,
+        Self::DASHBOARD_FILE_GAP_ZERO,
+        Self::DASHBOARD_FILE_GRAPH,
+        Self::DASHBOARD_FILE_GROUPING,
+        Self::DASHBOARD_FILE_HELP,
+        Self::DASHBOARD_FILE_HISTORY,
+        Self::DASHBOARD_FILE_HOST,
+        Self::DASHBOARD_FILE_INTERVAL,
+        Self::DASHBOARD_FILE_INTERVAL_HELP,
+        Self::DASHBOARD_FILE_INVALID,
+        Self::DASHBOARD_FILE_INVALID_GRAPH,
+        Self::DASHBOARD_FILE_LEFT,
+        Self::DASHBOARD_FILE_LEGEND,
+        Self::DASHBOARD_FILE_LEGEND_AGGREGATION,
+        Self::DASHBOARD_FILE_LEGEND_COLUMNS,
+        Self::DASHBOARD_FILE_LEGEND_FIXED,
+        Self::DASHBOARD_FILE_LEGEND_MODE,
+        Self::DASHBOARD_FILE_LEGEND_ROWS,
+        Self::DASHBOARD_FILE_LEGEND_SHOW,
+        Self::DASHBOARD_FILE_LEGEND_STATISTICS,
+        Self::DASHBOARD_FILE_LEGEND_VARIABLE,
+        Self::DASHBOARD_FILE_LIMIT,
+        Self::DASHBOARD_FILE_LINE_WIDTH,
+        Self::DASHBOARD_FILE_METRIC,
+        Self::DASHBOARD_FILE_METRIC_HELP,
+        Self::DASHBOARD_FILE_METRICS,
+        Self::DASHBOARD_FILE_MISSING_DATA,
+        Self::DASHBOARD_FILE_NAMES,
+        Self::DASHBOARD_FILE_NO_CATALOG,
+        Self::DASHBOARD_FILE_NO_SOURCES,
+        Self::DASHBOARD_FILE_PAGE,
+        Self::DASHBOARD_FILE_PER_ITEM,
+        Self::DASHBOARD_FILE_PER_SET,
+        Self::DASHBOARD_FILE_PICK,
+        Self::DASHBOARD_FILE_POINT_SIZE,
+        Self::DASHBOARD_FILE_PROTECTED,
+        Self::DASHBOARD_FILE_READY,
+        Self::DASHBOARD_FILE_REMOVE_PAGE,
+        Self::DASHBOARD_FILE_REMOVE_WIDGET,
+        Self::DASHBOARD_FILE_REPLACE,
+        Self::DASHBOARD_FILE_REPLACE_APPLY,
+        Self::DASHBOARD_FILE_REPLACE_COUNT,
+        Self::DASHBOARD_FILE_REPLACE_NOTE,
+        Self::DASHBOARD_FILE_RIGHT,
+        Self::DASHBOARD_FILE_SAVE_ERROR,
+        Self::DASHBOARD_FILE_SERIES,
+        Self::DASHBOARD_FILE_SERIES_COLOR,
+        Self::DASHBOARD_FILE_SERIES_DISPLAY_LIMIT,
+        Self::DASHBOARD_FILE_SOURCE,
+        Self::DASHBOARD_FILE_STACKED,
+        Self::DASHBOARD_FILE_STACKED_BAR_HELP,
+        Self::DASHBOARD_FILE_STYLE_HELP,
+        Self::DASHBOARD_FILE_TARGET,
+        Self::DASHBOARD_FILE_TITLE,
+        Self::DASHBOARD_FILE_TRANSPARENCY,
+        Self::DASHBOARD_FILE_UNAVAILABLE,
+        Self::DASHBOARD_FILE_VALUE,
+        Self::DASHBOARD_FILE_WARNING,
+        Self::DASHBOARD_FILE_WIDGET_KIND,
         Self::DASHBOARDS_PERMISSION_NOT_VISIBLE_OR_DENIED,
         Self::DASHBOARDS_SUMMARY_PAGES_WIDGETS,
         Self::DASHBOARDS_VISIBILITY_PRIVATE,
@@ -4417,6 +4639,7 @@ impl MessageId {
         Self::PUBLICATION_PORTABLE_EQUIVALENT_PAGE_EXISTS,
         Self::PUBLICATION_PORTABLE_FINISH_EDIT,
         Self::PUBLICATION_PORTABLE_FINISH_REVIEW,
+        Self::PUBLICATION_PORTABLE_FIXED_GRAPH_CREATE_UNAVAILABLE,
         Self::PUBLICATION_PORTABLE_GRAPH_CREATE_UNVERIFIED,
         Self::PUBLICATION_PORTABLE_LATER_LOCAL_REVISION,
         Self::PUBLICATION_PORTABLE_LINK_MAPPING_UNAVAILABLE,
@@ -4995,6 +5218,7 @@ impl MessageId {
         Self::TEMPLATE_IMPORT_CATALOG_USE_LATER,
         Self::TEMPLATE_IMPORT_CATALOGS,
         Self::TEMPLATE_IMPORT_CHOOSE,
+        Self::TEMPLATE_IMPORT_DUPLICATE_METRIC,
         Self::TEMPLATE_IMPORT_EMPTY,
         Self::TEMPLATE_IMPORT_HELP,
         Self::TEMPLATE_IMPORT_INSPECT,

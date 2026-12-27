@@ -1080,7 +1080,11 @@ fn compose_with_removed(
     existing: Option<&OfflinePage>,
     removed: &RemovedWidgets,
 ) -> Result<TypedPortableBundle, WorkcopyError> {
-    if request.name.trim().is_empty()
+    // Imported server pages can have an empty name. Keeping that exact
+    // existing name must not prevent editing a widget on the page.
+    let preserves_empty_name = request.name.is_empty() && existing.is_some_and(|page|
+        matches!(&page.bundle.project.root, ProjectRoot::Page(root) if root.name.is_empty()));
+    if (request.name.trim().is_empty() && !preserves_empty_name)
         || (existing.is_none() && request.catalogs.is_empty())
         || (existing.is_none() && request.widgets.is_empty())
         || request.widgets.len() > MAX_WIDGETS_PER_PAGE
@@ -1784,11 +1788,52 @@ mod tests {
             panic!("imported root");
         };
         assert!(page.name.is_empty());
+        let named = store
+            .create(request.clone())
+            .unwrap_or_else(|error| panic!("named page: {error}"));
         request.name.clear();
         assert_eq!(
-            store.create(request).err().map(|error| error.code()),
+            store
+                .create(request.clone())
+                .err()
+                .map(|error| error.code()),
             Some("offline_page_invalid")
         );
+        assert_eq!(
+            store
+                .update(
+                    &named.local_id,
+                    UpdatePage {
+                        expected_revision: named.revision,
+                        confirmed_widget_removals: Vec::new(),
+                        page: request.clone(),
+                    }
+                )
+                .err()
+                .map(|error| error.code()),
+            Some("offline_page_invalid")
+        );
+        request.catalogs.clear();
+        let changed = store
+            .update(
+                &imported.local_id,
+                UpdatePage {
+                    expected_revision: imported.revision,
+                    confirmed_widget_removals: Vec::new(),
+                    page: request,
+                },
+            )
+            .unwrap_or_else(|error| panic!("unchanged imported name: {error}"));
+        assert!(
+            matches!(&changed.bundle.project.root, ProjectRoot::Page(root) if root.name.is_empty())
+        );
+        let bytes = store
+            .export_package(&changed.local_id)
+            .unwrap_or_else(|error| panic!("export: {error}"))
+            .unwrap_or_else(|| panic!("exported package"));
+        let roundtrip = zdashstitch_core::formats::read_typed_package_bytes(&bytes)
+            .unwrap_or_else(|error| panic!("read exported package: {error}"));
+        assert!(matches!(&roundtrip.project.root, ProjectRoot::Page(root) if root.name.is_empty()));
     }
 
     #[test]

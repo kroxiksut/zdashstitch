@@ -23,6 +23,7 @@ use super::{
 pub(crate) const JOURNAL_FORMAT: &str = "zdashstitch.journal/v0";
 pub(crate) const JOURNAL_FORMAT_FAMILY: &str = "zdashstitch.journal/";
 pub(crate) const LOCAL_ONLY: &str = "local_only";
+pub(super) const FIXED_CLOCK_PROJECTED: &str = "fixed_clock_projection_committed";
 
 /// Upper bound of one journal file; a normal operation has 3–6 short lines.
 pub(crate) const MAX_JOURNAL_FILE_BYTES: usize = 64 * 1024;
@@ -467,6 +468,7 @@ pub(crate) fn replay(operation_id: &str, lines: &[LineFile]) -> Result<JournalEn
         transitions: Vec::with_capacity(lines.len()),
         state: JournalState::Confirmed,
         sends: 0,
+        fixed_clock_projection_committed: false,
         observed_fingerprint: None,
         created_dashboardid: None,
         reported_dashboardid: None,
@@ -493,6 +495,26 @@ pub(crate) fn replay(operation_id: &str, lines: &[LineFile]) -> Result<JournalEn
             return Err(fail("operation"));
         }
         let state = JournalState::from_code(&line.state).ok_or_else(|| fail("state"))?;
+        if line.evidence.as_deref() == Some(FIXED_CLOCK_PROJECTED) {
+            if !entry.is_fixed_clock_append()
+                || entry.fixed_clock_projection_committed
+                || previous != Some(state)
+                || !matches!(
+                    state,
+                    JournalState::Verified | JournalState::ReconciledVerified
+                )
+                || entry.sends != 1
+                || entry.observed_fingerprint.as_deref() != Some(&entry.expected_fingerprint)
+                || line.observed_fingerprint.is_some()
+                || line.created_dashboardid.is_some()
+                || line.reported_dashboardid.is_some()
+                || line.closed_by.is_some()
+            {
+                return Err(fail("projection"));
+            }
+            entry.fixed_clock_projection_committed = true;
+            continue;
+        }
         if !transition_allowed(previous, state) {
             return Err(fail("transition"));
         }

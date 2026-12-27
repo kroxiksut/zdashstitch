@@ -32,6 +32,10 @@ export function isPageSaveRetryable(failure: unknown): boolean {
   return !(failure instanceof Error && failure.message === 'offline_page_invalid');
 }
 
+export function canSavePageName(name: string, savedName?: string): boolean {
+  return !!name.trim() || (name === '' && savedName === '');
+}
+
 /** Reconcile a lost local HTTP response by reading, never by a blind second write. */
 export async function saveKnownPage(client: {
   updatePage: (id: string, revision: number, content: NewOfflinePage, confirmedRemovals?: string[]) => Promise<OfflinePage>;

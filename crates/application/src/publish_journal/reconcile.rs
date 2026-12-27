@@ -156,7 +156,8 @@ pub async fn reconcile_update(
     if entry.kind != OperationKind::Update {
         return Err(JournalError::new("reconcile_kind_mismatch").with("kind", entry.kind.as_str()));
     }
-    let replay_link = entry.needs_portable_update_projection();
+    let replay_link =
+        entry.needs_portable_update_projection() || entry.fixed_clock_projection_committed;
     match entry.progress {
         JournalProgress::NeedsReconciliation => {}
         JournalProgress::Finished if replay_link => {}

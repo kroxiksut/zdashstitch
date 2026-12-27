@@ -13,23 +13,30 @@ fn as_str(value: &Value) -> &str {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires isolated source and rebound target hosts on the authorized Zabbix 8.0.0 lab"]
 async fn lab_z80_portable_fixed_global_view_create() {
-    fixed_global_view_flow(false).await;
+    fixed_global_view_flow(false, false).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires isolated Zabbix 8.0.0 lab fixture and the separate Update lab build"]
 async fn lab_z80_portable_fixed_global_view_update() {
-    fixed_global_view_flow(true).await;
+    fixed_global_view_flow(true, false).await;
 }
 
-async fn fixed_global_view_flow(update: bool) {
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires isolated Zabbix 8.0.0 lab fixture and separate Append contract build"]
+async fn lab_z80_portable_fixed_global_view_append() {
+    fixed_global_view_flow(true, true).await;
+}
+
+async fn fixed_global_view_flow(update: bool, append: bool) {
     let (mut app, lab, proxy_task, connection, fixture) = connect_lab(FixtureKind::Composite).await;
     assert_eq!(fixture["mode"], "global-view");
     assert_eq!(fixture["portable_fixed"], true);
     let template_metrics = fixture["template_metrics"] == true;
+    let clickhouse_reference = fixture["clickhouse_reference"] == true;
     assert_eq!(fixture["portable_update"].is_object(), update);
     if update {
-        assert!(!template_metrics && fixture["active_agent"] != true);
+        assert!((!template_metrics || clickhouse_reference) && fixture["active_agent"] != true);
     }
     let inputs = fixture["portable_items"]
         .as_array()
@@ -115,6 +122,15 @@ async fn fixed_global_view_flow(update: bool) {
         }
         metrics.push(metric);
     }
+    if let Some(metric) = fixture["portable_update"]["distinct_metric"].as_object() {
+        let catalog = fixture["portable_update"]["distinct_catalog"]
+            .as_str()
+            .unwrap_or("fixed-metrics");
+        catalogs.get_mut(catalog).expect("selected metric catalog")["metrics"]
+            .as_array_mut()
+            .expect("manual metrics")
+            .push(Value::Object(metric.clone()));
+    }
     let slot = |host: &Value| {
         format!(
             "node-{}",
@@ -186,12 +202,19 @@ async fn fixed_global_view_flow(update: bool) {
         .unwrap_or_else(|| panic!("converted draft"));
     let package =
         build_typed_package_bytes(&converted.bundle).unwrap_or_else(|_| panic!("portable ZIP"));
-    let imported = store
-        .save_imported(
-            read_typed_package_bytes(&package).unwrap_or_else(|_| panic!("portable ZIP import")),
-        )
-        .unwrap_or_else(|_| panic!("save independent imported draft"));
-    let contract = if template_metrics {
+    let imported = if fixture["portable_update"]["growth"] == true {
+        converted
+    } else {
+        store
+            .save_imported(
+                read_typed_package_bytes(&package)
+                    .unwrap_or_else(|_| panic!("portable ZIP import")),
+            )
+            .unwrap_or_else(|_| panic!("save independent imported draft"))
+    };
+    let contract = if clickhouse_reference {
+        "create_portable_fixed_global_view_clickhouse_reference_8_0_0"
+    } else if template_metrics {
         "create_portable_fixed_global_view_template_metrics_8_0_0"
     } else if fixture["active_agent"] == true {
         "create_portable_fixed_global_view_active_agent_8_0_0"
@@ -348,13 +371,15 @@ async fn fixed_global_view_flow(update: bool) {
     for (phase, item, edit, restore) in [
         (
             "item units drift",
-            if template_metrics {
+            if clickhouse_reference {
+                &fixture["reference_lineage"]["prior"]["parent"]
+            } else if template_metrics {
                 &fixture["agent_parent"]
             } else {
                 &inputs[0]["target"]
             },
             json!({"units":"ms"}),
-            json!({"units":inputs[0]["units"]}),
+            json!({"units": inputs[usize::from(clickhouse_reference)]["units"]}),
         ),
         (
             "duplicate Top hosts column",
@@ -387,59 +412,71 @@ async fn fixed_global_view_flow(update: bool) {
         lab.changed_evidence.store(0, Ordering::SeqCst);
         assert_ne!(refused["state"], "verified");
         assert_eq!(lab.sends.load(Ordering::SeqCst), 0);
-        let preview = draft_plan(&app, "HTTP master preprocessing drift").await;
-        change(&lab, "item.update", json!({
+        if clickhouse_reference {
+            for mode in [106, 107, 108] {
+                let preview = draft_plan(&app, "ClickHouse source identity drift").await;
+                lab.changed_evidence.store(mode, Ordering::SeqCst);
+                let (_, refused) = confirm(&app, &preview).await;
+                lab.changed_evidence.store(0, Ordering::SeqCst);
+                assert_ne!(refused["state"], "verified");
+                assert_eq!(lab.sends.load(Ordering::SeqCst), 0);
+            }
+        }
+        if !clickhouse_reference {
+            let preview = draft_plan(&app, "HTTP master preprocessing drift").await;
+            change(&lab, "item.update", json!({
             "itemid":fixture["http_parent"],
             "preprocessing":[{"type":12,"params":"$.alternative","error_handler":0,"error_handler_params":""}]
         })).await;
-        let (_, refused) = confirm(&app, &preview).await;
-        assert_ne!(refused["state"], "verified");
-        assert_eq!(lab.sends.load(Ordering::SeqCst), 0);
-        change(&lab, "item.update", json!({
+            let (_, refused) = confirm(&app, &preview).await;
+            assert_ne!(refused["state"], "verified");
+            assert_eq!(lab.sends.load(Ordering::SeqCst), 0);
+            change(&lab, "item.update", json!({
             "itemid":fixture["http_parent"],
             "preprocessing":[{"type":12,"params":"$.data","error_handler":0,"error_handler_params":""}]
         })).await;
-        let preview = draft_plan(&app, "HTTP master body drift").await;
-        change(
-            &lab,
-            "item.update",
-            json!({
-                "itemid":fixture["http_parent"],"posts":"synthetic body"
-            }),
-        )
-        .await;
-        let (_, refused) = confirm(&app, &preview).await;
-        assert_ne!(refused["state"], "verified");
-        assert_eq!(lab.sends.load(Ordering::SeqCst), 0);
-        change(
-            &lab,
-            "item.update",
-            json!({
-                "itemid":fixture["http_parent"],"posts":""
-            }),
-        )
-        .await;
-        let preview = draft_plan(&app, "HTTP master timeout drift").await;
-        let timeout = as_str(&fixture["http_timeout"]);
-        change(
-            &lab,
-            "item.update",
-            json!({
-                "itemid":fixture["http_parent"],"timeout":if timeout.is_empty() {"3s"} else {""}
-            }),
-        )
-        .await;
-        let (_, refused) = confirm(&app, &preview).await;
-        assert_ne!(refused["state"], "verified");
-        assert_eq!(lab.sends.load(Ordering::SeqCst), 0);
-        change(
-            &lab,
-            "item.update",
-            json!({
-                "itemid":fixture["http_parent"],"timeout":timeout
-            }),
-        )
-        .await;
+            let preview = draft_plan(&app, "HTTP master body drift").await;
+            change(
+                &lab,
+                "item.update",
+                json!({
+                    "itemid":fixture["http_parent"],"posts":"synthetic body"
+                }),
+            )
+            .await;
+            let (_, refused) = confirm(&app, &preview).await;
+            assert_ne!(refused["state"], "verified");
+            assert_eq!(lab.sends.load(Ordering::SeqCst), 0);
+            change(
+                &lab,
+                "item.update",
+                json!({
+                    "itemid":fixture["http_parent"],"posts":""
+                }),
+            )
+            .await;
+            let preview = draft_plan(&app, "HTTP master timeout drift").await;
+            let timeout = as_str(&fixture["http_timeout"]);
+            change(
+                &lab,
+                "item.update",
+                json!({
+                    "itemid":fixture["http_parent"],"timeout":if timeout.is_empty() {"3s"} else {""}
+                }),
+            )
+            .await;
+            let (_, refused) = confirm(&app, &preview).await;
+            assert_ne!(refused["state"], "verified");
+            assert_eq!(lab.sends.load(Ordering::SeqCst), 0);
+            change(
+                &lab,
+                "item.update",
+                json!({
+                    "itemid":fixture["http_parent"],"timeout":timeout
+                }),
+            )
+            .await;
+        }
         let preview = draft_plan(&app, "template rights drift").await;
         let rights = |permission| {
             json!({
@@ -473,10 +510,18 @@ async fn fixed_global_view_flow(update: bool) {
         assert_eq!(lab.sends.load(Ordering::SeqCst), 0);
     }
     let preview = draft_plan(&app, "private Create and reconciliation").await;
-    lab.drop_response.store(true, Ordering::SeqCst);
+    let lose_response = fixture["reference_ack"] != true;
+    lab.drop_response.store(lose_response, Ordering::SeqCst);
     let (status, unknown) = confirm(&app, &preview).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(unknown["state"], "unknown_outcome");
+    assert_eq!(
+        unknown["state"],
+        if lose_response {
+            "unknown_outcome"
+        } else {
+            "verified"
+        }
+    );
     assert_eq!(lab.sends.load(Ordering::SeqCst), 1);
     assert_eq!(confirm(&app, &preview).await.0, StatusCode::NOT_FOUND);
     lab.hide_copy.store(false, Ordering::SeqCst);
@@ -486,7 +531,7 @@ async fn fixed_global_view_flow(update: bool) {
         "/api/publication/journal/{}/reconcile",
         as_str(&preview["plan"]["plan_id"])
     );
-    for _ in 0..2 {
+    for _ in 0..if lose_response { 2 } else { 0 } {
         let (status, _) = app.call("POST", &reconcile, Some(json!({}))).await;
         assert_eq!(status, StatusCode::OK, "read-only reconciliation");
     }
@@ -496,7 +541,7 @@ async fn fixed_global_view_flow(update: bool) {
     assert_eq!(links["recovery"], json!([]));
     let id = as_str(&links["deployments"][0]["dashboard"]["dashboardid"]);
     assert_ne!(id, lab.source);
-    let created = observer
+    let mut created = observer
         .dashboard_snapshot(&connection, id)
         .await
         .unwrap_or_else(|_| panic!("read-back"))
@@ -600,6 +645,23 @@ async fn fixed_global_view_flow(update: bool) {
         .unwrap_or_else(|| panic!("source fixture"));
     assert_eq!(original.fingerprint(), after.fingerprint());
     assert_eq!(lab.sends.load(Ordering::SeqCst), 1);
+    let append_operation = if append {
+        let (after_append, operation) = super::super::portable_fixed_update::append_clock(
+            &mut app,
+            &lab,
+            &observer,
+            &connection,
+            &imported.bundle,
+            &imported.local_id,
+            &links["deployments"][0],
+            &created,
+        )
+        .await;
+        created = after_append;
+        Some(operation)
+    } else {
+        None
+    };
     if update {
         use super::super::portable_fixed_update::{self, UpdateCase};
         portable_fixed_update::exercise(UpdateCase {
@@ -620,6 +682,26 @@ async fn fixed_global_view_flow(update: bool) {
             .expect("source read after Update")
             .expect("source fixture after Update");
         assert_eq!(original.fingerprint(), after_update.fingerprint());
+        if let Some(operation) = append_operation {
+            let (_, before_reconcile) = app.call("GET", &format!("{root}/deployments"), None).await;
+            assert_eq!(
+                app.call(
+                    "POST",
+                    &format!("/api/publication/journal/{operation}/reconcile"),
+                    Some(json!({}))
+                )
+                .await
+                .0,
+                StatusCode::OK
+            );
+            let (_, after_reconcile) = app.call("GET", &format!("{root}/deployments"), None).await;
+            assert_eq!(
+                before_reconcile["deployments"],
+                after_reconcile["deployments"]
+            );
+            assert_eq!(after_reconcile["recovery"], json!([]));
+            assert_eq!(lab.sends.load(Ordering::SeqCst), 3);
+        }
     }
     proxy_task.abort();
 }

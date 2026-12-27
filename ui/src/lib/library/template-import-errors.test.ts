@@ -10,6 +10,8 @@ describe('template import diagnostics', () => {
     expect(templateImportError(ru, 'template_export_version')).toContain('7.4 или 8.0');
     expect(templateImportError(en, 'template_export_empty')).toContain('no templates');
     expect(templateImportError(en, 'template_export_size')).toContain('larger');
+    expect(templateImportError(ru, 'duplicate_metric')).toContain('повторяется');
+    expect(templateImportError(en, 'duplicate_metric')).toContain('duplicate');
     expect(templateImportError(en, 'other_error')).toContain('other_error');
   });
 });

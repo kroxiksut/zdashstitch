@@ -75,8 +75,9 @@ pub(super) async fn plan(
     let mut desired = materialized.as_document().clone();
     let mapping = PlannedDeployment::from_materialized(&bundle.project, false, [&desired])
         .map_err(CreatePlanError::Workcopy)?;
-    if mapped_pages(&mapping, target.raw_api_document()).map_err(CreatePlanError::Workcopy)?
-        != state.dashboard.pages
+    let mut managed = target.raw_api_document().clone();
+    managed["pages"] = serde_json::json!([target.raw_api_document()["pages"][0]]);
+    if mapped_pages(&mapping, &managed).map_err(CreatePlanError::Workcopy)? != state.dashboard.pages
     {
         return Err(stale());
     }

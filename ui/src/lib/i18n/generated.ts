@@ -717,6 +717,116 @@ export const catalogs = {
     "copy.title": "Copy {dashboard_name} from server",
     "copy.widget.as_is": "copied as is",
     "copy.widget.editable": "editing supported",
+    "dashboard_file.add_clock": "Add clock",
+    "dashboard_file.add_dataset": "Add data set",
+    "dashboard_file.add_page": "Add page",
+    "dashboard_file.added": "Widget added to the page.",
+    "dashboard_file.agg_all": "All",
+    "dashboard_file.agg_avg": "Average",
+    "dashboard_file.agg_count": "Count",
+    "dashboard_file.agg_first": "First value",
+    "dashboard_file.agg_last": "Last value",
+    "dashboard_file.agg_max": "Maximum",
+    "dashboard_file.agg_min": "Minimum",
+    "dashboard_file.agg_none": "None",
+    "dashboard_file.agg_sum": "Sum",
+    "dashboard_file.aggregate": "Aggregation function",
+    "dashboard_file.approx_help": "Approximation determines what to display when several values fit in one pixel. All is available only for unstacked lines.",
+    "dashboard_file.approximation": "Approximation",
+    "dashboard_file.axis": "Y axis",
+    "dashboard_file.bad_host": "Use a different name of up to 128 characters with Latin letters, digits, spaces, dots, underscores or hyphens.",
+    "dashboard_file.bad_interval": "Enter a whole number of seconds from 1 second to 25 years, for example 30s, 5m or 1h.",
+    "dashboard_file.base_color": "Base color",
+    "dashboard_file.blocked": "This host has an unsupported reference. No replacements have been applied.",
+    "dashboard_file.canvas_help": "Select a widget to edit its title. Use the arrow keys to move it or Ctrl+arrows to resize it. You can also enter coordinates and dimensions.",
+    "dashboard_file.catalog": "Metric catalog",
+    "dashboard_file.choose": "Open dashboard file",
+    "dashboard_file.close": "Close file",
+    "dashboard_file.confirm_page": "Delete this page and its widgets from the copy?",
+    "dashboard_file.confirm_widget": "Delete the selected widget from the copy?",
+    "dashboard_file.copy": "Download edited copy",
+    "dashboard_file.copy_page": "Duplicate page",
+    "dashboard_file.copy_widget": "Copy widget",
+    "dashboard_file.dashboard": "Dashboard",
+    "dashboard_file.dataset": "Data set {number}",
+    "dashboard_file.dataset_help": "Each data set has its own settings.",
+    "dashboard_file.destination": "Destination page",
+    "dashboard_file.dirty": "Unsaved changes. Download a copy before leaving.",
+    "dashboard_file.discard": "Close without downloading the latest changes?",
+    "dashboard_file.draw_bar": "Bar",
+    "dashboard_file.draw_line": "Line",
+    "dashboard_file.draw_points": "Points",
+    "dashboard_file.draw_staircase": "Staircase",
+    "dashboard_file.draw_type": "Draw type · data set {number}",
+    "dashboard_file.drop": "Remove series",
+    "dashboard_file.drop_dataset": "Remove data set {number}",
+    "dashboard_file.duplicate": "This item on this host is already in the graph.",
+    "dashboard_file.extra": "Add series",
+    "dashboard_file.fill": "Fill",
+    "dashboard_file.full": "There is no space on the destination page.",
+    "dashboard_file.gap_connected": "Connected",
+    "dashboard_file.gap_help": "Applies to all series in the data set. Item history stays unchanged.",
+    "dashboard_file.gap_inactive": "Points and bars ignore missing data settings. Switching back to a line or staircase restores the selected mode.",
+    "dashboard_file.gap_last": "Last known",
+    "dashboard_file.gap_none": "None (leave a gap)",
+    "dashboard_file.gap_zero": "Treat as 0",
+    "dashboard_file.graph": "Graph",
+    "dashboard_file.grouping": "Aggregate",
+    "dashboard_file.help": "Open a global dashboard export (YAML, JSON or XML, up to 2 MiB). Edit names, slideshow settings and widget layout. Download the whole file and import it in Zabbix.",
+    "dashboard_file.history": "Changes to apply when saving",
+    "dashboard_file.host": "Technical host name",
+    "dashboard_file.interval": "Aggregation interval",
+    "dashboard_file.interval_help": "Enter seconds or a time with a unit such as 30s, 5m or 1h. Turning off aggregation resets the interval to 1h.",
+    "dashboard_file.invalid": "Could not open this file. Select a Zabbix 8.0 export containing only global dashboards. Check the file size, names and layout.",
+    "dashboard_file.invalid_graph": "Check the aggregation intervals in the graph data sets.",
+    "dashboard_file.left": "Left",
+    "dashboard_file.legend": "Graph legend",
+    "dashboard_file.legend_aggregation": "Show aggregation function",
+    "dashboard_file.legend_columns": "Number of columns",
+    "dashboard_file.legend_fixed": "Fixed",
+    "dashboard_file.legend_mode": "Row count mode",
+    "dashboard_file.legend_rows": "Number of rows",
+    "dashboard_file.legend_show": "Show legend",
+    "dashboard_file.legend_statistics": "Display min/avg/max",
+    "dashboard_file.legend_variable": "Variable",
+    "dashboard_file.limit": "Download and reopen the copy to continue after 64 operations.",
+    "dashboard_file.line_width": "Line width",
+    "dashboard_file.metric": "Metric and key",
+    "dashboard_file.metric_help": "Choose a template item and enter the technical host name used in Zabbix. Discovery prototypes require a concrete item and are excluded.",
+    "dashboard_file.metrics": "Add a widget from a metric catalog",
+    "dashboard_file.missing_data": "Missing data · data set {number}",
+    "dashboard_file.names": "Dashboard names must be unique, nonempty and have no leading or trailing spaces.",
+    "dashboard_file.no_catalog": "Import a template into the library to choose metrics.",
+    "dashboard_file.no_sources": "No explicit host references found. Text and patterns are not replaced.",
+    "dashboard_file.page": "Page",
+    "dashboard_file.per_item": "Each item",
+    "dashboard_file.per_set": "Data set",
+    "dashboard_file.pick": "Select a metric",
+    "dashboard_file.point_size": "Point size",
+    "dashboard_file.protected": "Copying and deletion are unavailable for linked or unsupported widgets and pages that contain them.",
+    "dashboard_file.ready": "Download requested. Check the saved file before closing.",
+    "dashboard_file.remove_page": "Delete page",
+    "dashboard_file.remove_widget": "Delete widget",
+    "dashboard_file.replace": "Replace host in this dashboard",
+    "dashboard_file.replace_apply": "Apply replacement",
+    "dashboard_file.replace_count": "References to change across all pages: {count}",
+    "dashboard_file.replace_note": "Only exact references on this dashboard will change. Patterns and text stay unchanged. Check the target items and graphs in Zabbix before import.",
+    "dashboard_file.right": "Right",
+    "dashboard_file.save_error": "Could not prepare the copy. Check the names and ensure the original file has not changed. Your edits are still open.",
+    "dashboard_file.series": "Series {number}",
+    "dashboard_file.series_color": "Series {number} color",
+    "dashboard_file.series_display_limit": "Zabbix 8.0.0 displays up to {limit} explicitly selected series per graph across all item list data sets. The file retains all selected series.",
+    "dashboard_file.source": "Source host",
+    "dashboard_file.stacked": "Stack values",
+    "dashboard_file.stacked_bar_help": "Stacked bars use the average if no aggregation is set. The default interval is one hour.",
+    "dashboard_file.style_help": "Transparency ranges from 0 to 10. At 0 the series is opaque. At 10 it is invisible.",
+    "dashboard_file.target": "New technical host name",
+    "dashboard_file.title": "Edit a Zabbix 8.0 dashboard file",
+    "dashboard_file.transparency": "Transparency",
+    "dashboard_file.unavailable": "Could not open this catalog version. Select the catalog again.",
+    "dashboard_file.value": "Item value",
+    "dashboard_file.warning": "The copy includes all dashboards and may contain sensitive data. Check names and missing references before confirming import in Zabbix.",
+    "dashboard_file.widget_kind": "Widget type",
     "dashboards.permission.not_visible_or_denied": "No dashboards found, or your account cannot view them",
     "dashboards.summary.pages_widgets": "{pages, plural, one {# page} other {# pages}}, {widgets, plural, one {# widget} other {# widgets}}",
     "dashboards.visibility.private": "Private",
@@ -1889,6 +1999,7 @@ export const catalogs = {
     "publication.portable.equivalent_page_exists": "The target dashboard already contains an identical page.",
     "publication.portable.finish_edit": "Finish the current action and save the draft changes before publishing.",
     "publication.portable.finish_review": "Confirm or cancel the new source selection before preparing publication.",
+    "publication.portable.fixed_graph_create_unavailable": "Creating a dashboard with this three-row graph is unavailable. You can check an update to a dashboard linked to this draft.",
     "publication.portable.graph_create_unverified": "Creation of this graph could not be verified. Check the user role and confirm the selected hosts and items again.",
     "publication.portable.later_local_revision": "Local draft revision {local} was saved after revision {published}, which is linked to this publication.",
     "publication.portable.link_mapping_unavailable": "The widget mapping is unavailable. The server will check whether changes are supported during preparation.",
@@ -2467,6 +2578,7 @@ export const catalogs = {
     "template_import.catalog_use_later": "Use saved catalogs to build a local page in Drafts. Select catalog versions and metrics there; the page keeps its selected copies.",
     "template_import.catalogs": "Metric catalogs",
     "template_import.choose": "Upload through the browser",
+    "template_import.duplicate_metric": "The template contains a duplicate item or prototype identifier. Check UUIDs and keys in the export. No entries were merged.",
     "template_import.empty": "No metric catalogs have been saved yet.",
     "template_import.help": "Choose Zabbix 7.4 or 8.0 template exports in YAML, JSON or XML. Review the result before saving catalogs locally.",
     "template_import.inspect": "Inspect files",
@@ -3239,6 +3351,116 @@ export const catalogs = {
     "copy.title": "Скопировать «{dashboard_name}» с сервера",
     "copy.widget.as_is": "копируется как есть",
     "copy.widget.editable": "изменение поддерживается",
+    "dashboard_file.add_clock": "Добавить часы",
+    "dashboard_file.add_dataset": "Добавить набор данных",
+    "dashboard_file.add_page": "Добавить страницу",
+    "dashboard_file.added": "Виджет добавлен на страницу.",
+    "dashboard_file.agg_all": "Все",
+    "dashboard_file.agg_avg": "Среднее",
+    "dashboard_file.agg_count": "Количество",
+    "dashboard_file.agg_first": "Первое значение",
+    "dashboard_file.agg_last": "Последнее значение",
+    "dashboard_file.agg_max": "Максимум",
+    "dashboard_file.agg_min": "Минимум",
+    "dashboard_file.agg_none": "Нет",
+    "dashboard_file.agg_sum": "Сумма",
+    "dashboard_file.aggregate": "Функция агрегации",
+    "dashboard_file.approx_help": "Аппроксимация определяет, что показать, когда в один пиксель попадает несколько значений. «Все» доступно только для линий без накопления.",
+    "dashboard_file.approximation": "Аппроксимация",
+    "dashboard_file.axis": "Ось Y",
+    "dashboard_file.bad_host": "Введите другое имя длиной до 128 символов. Допустимы латинские буквы, цифры, пробелы, точки, дефисы и подчёркивания.",
+    "dashboard_file.bad_interval": "Нужен целый интервал от 1 секунды до 25 лет. Примеры — 30s, 5m, 1h.",
+    "dashboard_file.base_color": "Базовый цвет",
+    "dashboard_file.blocked": "Для этого узла сети есть неподдерживаемая ссылка. Замена не выполнена.",
+    "dashboard_file.canvas_help": "Выберите виджет, чтобы изменить название. Стрелки перемещают виджет, Ctrl и стрелки меняют размер. Координаты и размеры можно ввести вручную.",
+    "dashboard_file.catalog": "Каталог метрик",
+    "dashboard_file.choose": "Открыть файл панелей",
+    "dashboard_file.close": "Закрыть файл",
+    "dashboard_file.confirm_page": "Удалить эту страницу со всеми виджетами из копии файла?",
+    "dashboard_file.confirm_widget": "Удалить выбранный виджет из копии файла?",
+    "dashboard_file.copy": "Скачать изменённую копию",
+    "dashboard_file.copy_page": "Создать копию страницы",
+    "dashboard_file.copy_widget": "Копировать виджет",
+    "dashboard_file.dashboard": "Панель",
+    "dashboard_file.dataset": "Набор данных {number}",
+    "dashboard_file.dataset_help": "У каждого набора свои настройки.",
+    "dashboard_file.destination": "Страница для копии",
+    "dashboard_file.dirty": "Есть несохранённые изменения. Перед выходом скачайте копию.",
+    "dashboard_file.discard": "Закрыть файл, не скачав последние изменения?",
+    "dashboard_file.draw_bar": "Столбцы",
+    "dashboard_file.draw_line": "Линия",
+    "dashboard_file.draw_points": "Точки",
+    "dashboard_file.draw_staircase": "Лестница",
+    "dashboard_file.draw_type": "Тип отображения · набор {number}",
+    "dashboard_file.drop": "Убрать ряд",
+    "dashboard_file.drop_dataset": "Удалить набор данных {number}",
+    "dashboard_file.duplicate": "Этот элемент данных узла сети уже есть на графике.",
+    "dashboard_file.extra": "Добавить ряд",
+    "dashboard_file.fill": "Заливка",
+    "dashboard_file.full": "На выбранной странице недостаточно места.",
+    "dashboard_file.gap_connected": "Соединение",
+    "dashboard_file.gap_help": "Режим применяется ко всем рядам набора. История элементов данных не меняется.",
+    "dashboard_file.gap_inactive": "Для точек и столбцов обработка пропусков не применяется. Выбранный режим сохранится при возврате к линии или лестнице.",
+    "dashboard_file.gap_last": "Последние известные",
+    "dashboard_file.gap_none": "Нет (разрыв линии)",
+    "dashboard_file.gap_zero": "В виде 0",
+    "dashboard_file.graph": "График",
+    "dashboard_file.grouping": "Агрегация",
+    "dashboard_file.help": "Откройте экспорт глобальных панелей в YAML, JSON или XML до 2 МиБ. Измените названия, параметры слайд-шоу и расположение виджетов. Скачайте весь файл и импортируйте его в Zabbix.",
+    "dashboard_file.history": "Изменения при сохранении",
+    "dashboard_file.host": "Техническое имя узла сети",
+    "dashboard_file.interval": "Интервал агрегации",
+    "dashboard_file.interval_help": "Укажите число секунд или интервал с единицей, например 30s, 5m, 1h. При отключении агрегации интервал сбрасывается до 1h.",
+    "dashboard_file.invalid": "Не удалось открыть файл. Выберите экспорт Zabbix 8.0 только с глобальными панелями. Проверьте размер файла, названия и расположение виджетов.",
+    "dashboard_file.invalid_graph": "Проверьте интервалы агрегации в наборах данных графиков.",
+    "dashboard_file.left": "Левая",
+    "dashboard_file.legend": "Легенда графика",
+    "dashboard_file.legend_aggregation": "Показывать функцию агрегирования",
+    "dashboard_file.legend_columns": "Количество колонок",
+    "dashboard_file.legend_fixed": "Фиксированное",
+    "dashboard_file.legend_mode": "Число строк",
+    "dashboard_file.legend_rows": "Количество строк",
+    "dashboard_file.legend_show": "Показывать легенду",
+    "dashboard_file.legend_statistics": "Показывать минимум, среднее и максимум",
+    "dashboard_file.legend_variable": "Переменное",
+    "dashboard_file.limit": "Выполнено 64 операции. Скачайте и снова откройте копию, чтобы продолжить.",
+    "dashboard_file.line_width": "Толщина линии",
+    "dashboard_file.metric": "Метрика и ключ",
+    "dashboard_file.metric_help": "Выберите элемент данных шаблона и укажите техническое имя узла сети в Zabbix. Прототипы обнаружения требуют конкретного элемента данных и здесь недоступны.",
+    "dashboard_file.metrics": "Добавить виджет из каталога метрик",
+    "dashboard_file.missing_data": "Отсутствующие данные · набор {number}",
+    "dashboard_file.names": "Названия панелей должны быть уникальными, непустыми и без пробелов по краям.",
+    "dashboard_file.no_catalog": "Чтобы выбрать метрики, импортируйте шаблон в библиотеку.",
+    "dashboard_file.no_sources": "Явных ссылок на узлы сети нет. Текст и маски не заменяются.",
+    "dashboard_file.page": "Страница",
+    "dashboard_file.per_item": "Каждый элемент данных",
+    "dashboard_file.per_set": "Набор данных",
+    "dashboard_file.pick": "Выберите метрику",
+    "dashboard_file.point_size": "Размер точек",
+    "dashboard_file.protected": "Копирование и удаление недоступны для связанных и неподдерживаемых виджетов и страниц с ними.",
+    "dashboard_file.ready": "Загрузка запрошена. Перед закрытием проверьте сохранённый файл.",
+    "dashboard_file.remove_page": "Удалить страницу",
+    "dashboard_file.remove_widget": "Удалить виджет",
+    "dashboard_file.replace": "Заменить узел сети на этой панели",
+    "dashboard_file.replace_apply": "Применить замену",
+    "dashboard_file.replace_count": "Ссылок для замены на всех страницах: {count}",
+    "dashboard_file.replace_note": "Изменятся только точные ссылки на всех страницах выбранной панели. Маски и текст останутся прежними. До импорта проверьте наличие элементов данных и графиков в Zabbix.",
+    "dashboard_file.right": "Правая",
+    "dashboard_file.save_error": "Не удалось подготовить копию. Проверьте названия и убедитесь, что исходный файл не изменился. Правки остались в редакторе.",
+    "dashboard_file.series": "Ряд {number}",
+    "dashboard_file.series_color": "Цвет ряда {number}",
+    "dashboard_file.series_display_limit": "Zabbix 8.0.0 отображает до {limit} явно выбранных рядов на график по всем наборам со списками элементов данных. В файле сохраняются все выбранные ряды.",
+    "dashboard_file.source": "Исходный узел сети",
+    "dashboard_file.stacked": "Накопление значений",
+    "dashboard_file.stacked_bar_help": "Для столбцов с накоплением без заданной агрегации применяется среднее. Интервал по умолчанию — 1 час.",
+    "dashboard_file.style_help": "Прозрачность от 0 до 10. При 0 ряд непрозрачен, при 10 он не виден.",
+    "dashboard_file.target": "Новое техническое имя узла сети",
+    "dashboard_file.title": "Изменить файл панелей Zabbix 8.0",
+    "dashboard_file.transparency": "Прозрачность",
+    "dashboard_file.unavailable": "Не удалось открыть эту версию каталога. Выберите каталог повторно.",
+    "dashboard_file.value": "Значение элемента данных",
+    "dashboard_file.warning": "В копии останутся все панели. Файл может содержать конфиденциальные данные. Перед подтверждением импорта в Zabbix проверьте названия панелей и отсутствующие ссылки.",
+    "dashboard_file.widget_kind": "Тип виджета",
     "dashboards.permission.not_visible_or_denied": "Панели не найдены либо учётная запись не может их просматривать",
     "dashboards.summary.pages_widgets": "{pages, plural, one {# страница} few {# страницы} many {# страниц} other {# страницы}}, {widgets, plural, one {# виджет} few {# виджета} many {# виджетов} other {# виджета}}",
     "dashboards.visibility.private": "Личная",
@@ -4411,6 +4633,7 @@ export const catalogs = {
     "publication.portable.equivalent_page_exists": "В целевой панели уже есть такая же страница.",
     "publication.portable.finish_edit": "Завершите текущее действие и сохраните изменения черновика перед публикацией.",
     "publication.portable.finish_review": "Перед подготовкой публикации подтвердите или отмените новый выбор источника.",
+    "publication.portable.fixed_graph_create_unavailable": "Создание панели с этим графиком из трёх рядов недоступно. Можно проверить обновление панели, связанной с этим черновиком.",
     "publication.portable.graph_create_unverified": "Не удалось проверить возможность создания графика. Проверьте роль пользователя и заново подтвердите выбранные узлы сети и элементы данных.",
     "publication.portable.later_local_revision": "Локальная ревизия черновика {local} сохранена позже ревизии {published}, с которой связана эта публикация.",
     "publication.portable.link_mapping_unavailable": "Карта виджетов недоступна. Возможность изменения проверит сервер при подготовке.",
@@ -4989,6 +5212,7 @@ export const catalogs = {
     "template_import.catalog_use_later": "Создайте локальную страницу из сохранённых каталогов в разделе «Черновики». Там можно выбрать версии каталогов и метрики; страница сохранит выбранные копии.",
     "template_import.catalogs": "Каталоги метрик",
     "template_import.choose": "Загрузить через браузер",
+    "template_import.duplicate_metric": "В шаблоне повторяется идентификатор элемента данных или прототипа. Проверьте UUID и ключи в экспорте. Записи не объединялись.",
     "template_import.empty": "Пока нет сохранённых каталогов метрик.",
     "template_import.help": "Выберите экспорт шаблонов Zabbix 7.4 или 8.0 в YAML, JSON или XML. Проверьте результат перед локальным сохранением каталогов.",
     "template_import.inspect": "Проверить файлы",
@@ -6073,6 +6297,132 @@ export const placeholderTypes = {
   },
   "copy.widget.as_is": {},
   "copy.widget.editable": {},
+  "dashboard_file.add_clock": {},
+  "dashboard_file.add_dataset": {},
+  "dashboard_file.add_page": {},
+  "dashboard_file.added": {},
+  "dashboard_file.agg_all": {},
+  "dashboard_file.agg_avg": {},
+  "dashboard_file.agg_count": {},
+  "dashboard_file.agg_first": {},
+  "dashboard_file.agg_last": {},
+  "dashboard_file.agg_max": {},
+  "dashboard_file.agg_min": {},
+  "dashboard_file.agg_none": {},
+  "dashboard_file.agg_sum": {},
+  "dashboard_file.aggregate": {},
+  "dashboard_file.approx_help": {},
+  "dashboard_file.approximation": {},
+  "dashboard_file.axis": {},
+  "dashboard_file.bad_host": {},
+  "dashboard_file.bad_interval": {},
+  "dashboard_file.base_color": {},
+  "dashboard_file.blocked": {},
+  "dashboard_file.canvas_help": {},
+  "dashboard_file.catalog": {},
+  "dashboard_file.choose": {},
+  "dashboard_file.close": {},
+  "dashboard_file.confirm_page": {},
+  "dashboard_file.confirm_widget": {},
+  "dashboard_file.copy": {},
+  "dashboard_file.copy_page": {},
+  "dashboard_file.copy_widget": {},
+  "dashboard_file.dashboard": {},
+  "dashboard_file.dataset": {
+    "number": "number"
+  },
+  "dashboard_file.dataset_help": {},
+  "dashboard_file.destination": {},
+  "dashboard_file.dirty": {},
+  "dashboard_file.discard": {},
+  "dashboard_file.draw_bar": {},
+  "dashboard_file.draw_line": {},
+  "dashboard_file.draw_points": {},
+  "dashboard_file.draw_staircase": {},
+  "dashboard_file.draw_type": {
+    "number": "number"
+  },
+  "dashboard_file.drop": {},
+  "dashboard_file.drop_dataset": {
+    "number": "number"
+  },
+  "dashboard_file.duplicate": {},
+  "dashboard_file.extra": {},
+  "dashboard_file.fill": {},
+  "dashboard_file.full": {},
+  "dashboard_file.gap_connected": {},
+  "dashboard_file.gap_help": {},
+  "dashboard_file.gap_inactive": {},
+  "dashboard_file.gap_last": {},
+  "dashboard_file.gap_none": {},
+  "dashboard_file.gap_zero": {},
+  "dashboard_file.graph": {},
+  "dashboard_file.grouping": {},
+  "dashboard_file.help": {},
+  "dashboard_file.history": {},
+  "dashboard_file.host": {},
+  "dashboard_file.interval": {},
+  "dashboard_file.interval_help": {},
+  "dashboard_file.invalid": {},
+  "dashboard_file.invalid_graph": {},
+  "dashboard_file.left": {},
+  "dashboard_file.legend": {},
+  "dashboard_file.legend_aggregation": {},
+  "dashboard_file.legend_columns": {},
+  "dashboard_file.legend_fixed": {},
+  "dashboard_file.legend_mode": {},
+  "dashboard_file.legend_rows": {},
+  "dashboard_file.legend_show": {},
+  "dashboard_file.legend_statistics": {},
+  "dashboard_file.legend_variable": {},
+  "dashboard_file.limit": {},
+  "dashboard_file.line_width": {},
+  "dashboard_file.metric": {},
+  "dashboard_file.metric_help": {},
+  "dashboard_file.metrics": {},
+  "dashboard_file.missing_data": {
+    "number": "number"
+  },
+  "dashboard_file.names": {},
+  "dashboard_file.no_catalog": {},
+  "dashboard_file.no_sources": {},
+  "dashboard_file.page": {},
+  "dashboard_file.per_item": {},
+  "dashboard_file.per_set": {},
+  "dashboard_file.pick": {},
+  "dashboard_file.point_size": {},
+  "dashboard_file.protected": {},
+  "dashboard_file.ready": {},
+  "dashboard_file.remove_page": {},
+  "dashboard_file.remove_widget": {},
+  "dashboard_file.replace": {},
+  "dashboard_file.replace_apply": {},
+  "dashboard_file.replace_count": {
+    "count": "number"
+  },
+  "dashboard_file.replace_note": {},
+  "dashboard_file.right": {},
+  "dashboard_file.save_error": {},
+  "dashboard_file.series": {
+    "number": "number"
+  },
+  "dashboard_file.series_color": {
+    "number": "number"
+  },
+  "dashboard_file.series_display_limit": {
+    "limit": "number"
+  },
+  "dashboard_file.source": {},
+  "dashboard_file.stacked": {},
+  "dashboard_file.stacked_bar_help": {},
+  "dashboard_file.style_help": {},
+  "dashboard_file.target": {},
+  "dashboard_file.title": {},
+  "dashboard_file.transparency": {},
+  "dashboard_file.unavailable": {},
+  "dashboard_file.value": {},
+  "dashboard_file.warning": {},
+  "dashboard_file.widget_kind": {},
   "dashboards.permission.not_visible_or_denied": {},
   "dashboards.summary.pages_widgets": {
     "pages": "number",
@@ -7789,6 +8139,7 @@ export const placeholderTypes = {
   "publication.portable.equivalent_page_exists": {},
   "publication.portable.finish_edit": {},
   "publication.portable.finish_review": {},
+  "publication.portable.fixed_graph_create_unavailable": {},
   "publication.portable.graph_create_unverified": {},
   "publication.portable.later_local_revision": {
     "local": "number",
@@ -8595,6 +8946,7 @@ export const placeholderTypes = {
   "template_import.catalog_use_later": {},
   "template_import.catalogs": {},
   "template_import.choose": {},
+  "template_import.duplicate_metric": {},
   "template_import.empty": {},
   "template_import.help": {},
   "template_import.inspect": {},
@@ -10869,6 +11221,336 @@ export interface MessageParamsById {
 
   };
   "copy.widget.editable": {
+
+  };
+  "dashboard_file.add_clock": {
+
+  };
+  "dashboard_file.add_dataset": {
+
+  };
+  "dashboard_file.add_page": {
+
+  };
+  "dashboard_file.added": {
+
+  };
+  "dashboard_file.agg_all": {
+
+  };
+  "dashboard_file.agg_avg": {
+
+  };
+  "dashboard_file.agg_count": {
+
+  };
+  "dashboard_file.agg_first": {
+
+  };
+  "dashboard_file.agg_last": {
+
+  };
+  "dashboard_file.agg_max": {
+
+  };
+  "dashboard_file.agg_min": {
+
+  };
+  "dashboard_file.agg_none": {
+
+  };
+  "dashboard_file.agg_sum": {
+
+  };
+  "dashboard_file.aggregate": {
+
+  };
+  "dashboard_file.approx_help": {
+
+  };
+  "dashboard_file.approximation": {
+
+  };
+  "dashboard_file.axis": {
+
+  };
+  "dashboard_file.bad_host": {
+
+  };
+  "dashboard_file.bad_interval": {
+
+  };
+  "dashboard_file.base_color": {
+
+  };
+  "dashboard_file.blocked": {
+
+  };
+  "dashboard_file.canvas_help": {
+
+  };
+  "dashboard_file.catalog": {
+
+  };
+  "dashboard_file.choose": {
+
+  };
+  "dashboard_file.close": {
+
+  };
+  "dashboard_file.confirm_page": {
+
+  };
+  "dashboard_file.confirm_widget": {
+
+  };
+  "dashboard_file.copy": {
+
+  };
+  "dashboard_file.copy_page": {
+
+  };
+  "dashboard_file.copy_widget": {
+
+  };
+  "dashboard_file.dashboard": {
+
+  };
+  "dashboard_file.dataset": {
+    "number": number;
+  };
+  "dashboard_file.dataset_help": {
+
+  };
+  "dashboard_file.destination": {
+
+  };
+  "dashboard_file.dirty": {
+
+  };
+  "dashboard_file.discard": {
+
+  };
+  "dashboard_file.draw_bar": {
+
+  };
+  "dashboard_file.draw_line": {
+
+  };
+  "dashboard_file.draw_points": {
+
+  };
+  "dashboard_file.draw_staircase": {
+
+  };
+  "dashboard_file.draw_type": {
+    "number": number;
+  };
+  "dashboard_file.drop": {
+
+  };
+  "dashboard_file.drop_dataset": {
+    "number": number;
+  };
+  "dashboard_file.duplicate": {
+
+  };
+  "dashboard_file.extra": {
+
+  };
+  "dashboard_file.fill": {
+
+  };
+  "dashboard_file.full": {
+
+  };
+  "dashboard_file.gap_connected": {
+
+  };
+  "dashboard_file.gap_help": {
+
+  };
+  "dashboard_file.gap_inactive": {
+
+  };
+  "dashboard_file.gap_last": {
+
+  };
+  "dashboard_file.gap_none": {
+
+  };
+  "dashboard_file.gap_zero": {
+
+  };
+  "dashboard_file.graph": {
+
+  };
+  "dashboard_file.grouping": {
+
+  };
+  "dashboard_file.help": {
+
+  };
+  "dashboard_file.history": {
+
+  };
+  "dashboard_file.host": {
+
+  };
+  "dashboard_file.interval": {
+
+  };
+  "dashboard_file.interval_help": {
+
+  };
+  "dashboard_file.invalid": {
+
+  };
+  "dashboard_file.invalid_graph": {
+
+  };
+  "dashboard_file.left": {
+
+  };
+  "dashboard_file.legend": {
+
+  };
+  "dashboard_file.legend_aggregation": {
+
+  };
+  "dashboard_file.legend_columns": {
+
+  };
+  "dashboard_file.legend_fixed": {
+
+  };
+  "dashboard_file.legend_mode": {
+
+  };
+  "dashboard_file.legend_rows": {
+
+  };
+  "dashboard_file.legend_show": {
+
+  };
+  "dashboard_file.legend_statistics": {
+
+  };
+  "dashboard_file.legend_variable": {
+
+  };
+  "dashboard_file.limit": {
+
+  };
+  "dashboard_file.line_width": {
+
+  };
+  "dashboard_file.metric": {
+
+  };
+  "dashboard_file.metric_help": {
+
+  };
+  "dashboard_file.metrics": {
+
+  };
+  "dashboard_file.missing_data": {
+    "number": number;
+  };
+  "dashboard_file.names": {
+
+  };
+  "dashboard_file.no_catalog": {
+
+  };
+  "dashboard_file.no_sources": {
+
+  };
+  "dashboard_file.page": {
+
+  };
+  "dashboard_file.per_item": {
+
+  };
+  "dashboard_file.per_set": {
+
+  };
+  "dashboard_file.pick": {
+
+  };
+  "dashboard_file.point_size": {
+
+  };
+  "dashboard_file.protected": {
+
+  };
+  "dashboard_file.ready": {
+
+  };
+  "dashboard_file.remove_page": {
+
+  };
+  "dashboard_file.remove_widget": {
+
+  };
+  "dashboard_file.replace": {
+
+  };
+  "dashboard_file.replace_apply": {
+
+  };
+  "dashboard_file.replace_count": {
+    "count": number;
+  };
+  "dashboard_file.replace_note": {
+
+  };
+  "dashboard_file.right": {
+
+  };
+  "dashboard_file.save_error": {
+
+  };
+  "dashboard_file.series": {
+    "number": number;
+  };
+  "dashboard_file.series_color": {
+    "number": number;
+  };
+  "dashboard_file.series_display_limit": {
+    "limit": number;
+  };
+  "dashboard_file.source": {
+
+  };
+  "dashboard_file.stacked": {
+
+  };
+  "dashboard_file.stacked_bar_help": {
+
+  };
+  "dashboard_file.style_help": {
+
+  };
+  "dashboard_file.target": {
+
+  };
+  "dashboard_file.title": {
+
+  };
+  "dashboard_file.transparency": {
+
+  };
+  "dashboard_file.unavailable": {
+
+  };
+  "dashboard_file.value": {
+
+  };
+  "dashboard_file.warning": {
+
+  };
+  "dashboard_file.widget_kind": {
 
   };
   "dashboards.permission.not_visible_or_denied": {
@@ -14489,6 +15171,9 @@ export interface MessageParamsById {
   "publication.portable.finish_review": {
 
   };
+  "publication.portable.fixed_graph_create_unavailable": {
+
+  };
   "publication.portable.graph_create_unverified": {
 
   };
@@ -16269,6 +16954,9 @@ export interface MessageParamsById {
 
   };
   "template_import.choose": {
+
+  };
+  "template_import.duplicate_metric": {
 
   };
   "template_import.empty": {

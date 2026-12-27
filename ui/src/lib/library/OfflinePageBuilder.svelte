@@ -3,8 +3,8 @@
   import { ApiFailure } from '../api';
   import type { I18n, MessageId } from '../i18n';
   import { createCatalogClient, portableWidgetTitle, type CatalogMetric, type CatalogSummary, type CopiedGraphDataset, type NewOfflinePage, type OfflinePage, type PageLayout, type PageMetricChoice, type PageSeriesChoice, type PageRole, type PageHostSelection, type WidgetEvaluationProfile } from './client';
-  import { appendsThirdSlot, nextSlotId, validNewRole, validSource, singleSource } from './offline-roles';
-  import { canonicalEditorState, duplicateMetricNames, filterCatalogMetrics, hasPendingEditorInput, isPageSaveRetryable, pageRequestFromSaved, savedCatalogChoices, savedMetricName, saveKnownPage, widgetFormChanged } from './offline-edit';
+  import { appendsThirdSlot, canAppendDashboardRoleSlot, nextSlotId, validNewRole, validSource, singleSource } from './offline-roles';
+  import { canSavePageName, canonicalEditorState, duplicateMetricNames, filterCatalogMetrics, hasPendingEditorInput, isPageSaveRetryable, pageRequestFromSaved, savedCatalogChoices, savedMetricName, saveKnownPage, widgetFormChanged } from './offline-edit';
   import { draftPath, dashboardPagePath, internalLinkPath, parseRoute } from '../shell/router';
   import { displayName, periodText, widgetTypeName } from '../shell/format';
   import { EditorHistory } from './editor-history';
@@ -73,6 +73,7 @@
   let conflict = $state(false);
   let loadWarning = $state(false);
   let name = $state('');
+  const validPageName = $derived(canSavePageName(name, opened?.bundle.project.root.name));
   let displayPeriod = $state<number | undefined>(undefined);
   let widgetTitle = $state('');
   let busy = $state(false);
@@ -497,7 +498,7 @@
     const id = roleId.trim();
     const others = Object.fromEntries(Object.entries(roles).filter(([key]) => key !== editingRole));
     roleError = !validNewRole(id, newRole, others)
-      || (dashboardId !== undefined && (id !== editingRole || !appendsThirdSlot(roles[id], newRole)));
+      || (dashboardId !== undefined && (id !== editingRole || !canEditDashboardRole(id, roles[id]) || !appendsThirdSlot(roles[id], newRole)));
     if (roleError) return;
     const description = roles[id]?.description;
     const next = { ...roles, [id]: { ...newRole, ...(description === undefined ? {} : { description }) } };
@@ -535,10 +536,11 @@
 
   function canEditDashboardRole(id: string, role: PageRole): boolean {
     const usesNamedSlot = (hosts: PageHostSelection) => hosts.role !== id || hosts.selection === 'slot';
-    return role.cardinality === 'many' && role.slots?.length === 2
+    return role?.cardinality === 'many' && role.slots?.length === 2 && opened !== null && dashboardRoot !== undefined
+      && canAppendDashboardRoleSlot(id, opened, dashboardRoot.pages)
       && widgets.every((widget) => widget.kind === 'graph'
         ? widget.metrics.every((metric) => usesNamedSlot(metric.hosts))
-        : widget.kind === 'item_value' && usesNamedSlot(widget.hosts));
+        : widget.kind === 'preserved' || usesNamedSlot(widget.hosts));
   }
 
   function removeRole(id: string): void {
@@ -650,7 +652,7 @@
   async function savePage(): Promise<void> {
     if (!canEdit) throw new ApiFailure(409, { code: 'offline_page_edit_lost', params: {} });
     if (createUncertain) throw new Error('local_create_outcome_unknown');
-    if (!name.trim() || (!opened && widgets.length === 0) || conflict) throw new Error('offline_page_invalid');
+    if (!validPageName || (!opened && widgets.length === 0) || conflict) throw new Error('offline_page_invalid');
     name = name.trim(); commitChange('editor.op.page');
     busy = true;
     savingPage = true;
@@ -1082,7 +1084,7 @@
     {/if}
     <button type="button" disabled={createCheckLoading || createCandidates === null} onclick={() => { createGuard.permitRetry(); createUncertain = false; pageError = null; }}>{i18n.t('offline_dashboard.retry_checked')}</button>
   {/if}
-  <button type="button" disabled={busy || conflict || createUncertain || !canEdit || pendingInput || !modelDirty || !name.trim() || (!opened && widgets.length === 0)} onclick={() => void autosaver.flush()}>{i18n.t('offline_builder.save')}</button>
+  <button type="button" disabled={busy || conflict || createUncertain || !canEdit || pendingInput || !modelDirty || !validPageName || (!opened && widgets.length === 0)} onclick={() => void autosaver.flush()}>{i18n.t('offline_builder.save')}</button>
   {#if opened}
     <button type="button" disabled={busy} onclick={() => void reloadSaved()}>{i18n.t('offline_builder.reload')}</button>
     <a href={dashboardId ? draftPath(dashboardId) : draftPath(opened.local_id)}>{i18n.t(dashboardId ? 'offline_dashboard.back' : 'offline_builder.open_draft')}</a>

@@ -5,6 +5,7 @@
 //! Zabbix 7.4 and 8.0 exports are untrusted input. Parsing is in-memory and never
 //! invokes Zabbix, reads an external resource, or evaluates export content.
 
+pub mod dashboard_file;
 mod hints;
 mod profile;
 mod xml;

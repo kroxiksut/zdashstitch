@@ -4,6 +4,7 @@
   import { Button } from '../components';
   import type { I18n } from '../i18n';
   import ReusableLibrary from './ReusableLibrary.svelte';
+  import DashboardFileEditor from './DashboardFileEditor.svelte';
   import { templateImportError } from './template-import-errors';
   import { createCatalogClient, type CatalogDeletionPreview, type CatalogPreview, type CatalogSummary, type LibraryIndex, type LibraryPageSummary, type OfflinePage, type SnapshotSummary, type SnapshotComparison, type SnapshotDeletionPreview } from './client';
 
@@ -241,6 +242,7 @@
       {/if}
     </div>
   </section>
+  <DashboardFileEditor {i18n} {catalogs} />
   <section class="card catalog-card" aria-label={i18n.t('page_library.filters')}>
     <label>{i18n.t('page_library.search')} <input type="search" bind:value={query} /></label>
     <label>{i18n.t('page_library.kind')} <select bind:value={kind}>

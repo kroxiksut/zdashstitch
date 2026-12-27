@@ -74,6 +74,23 @@ Adapters for Zabbix 7.0/6.0/5.x, template dashboards, automatic bidirectional sy
 
 **Target platforms:** Windows 10+ and tested Linux desktops (WebKitGTK 4.1 for the program window, otherwise a browser). macOS builds and support are deferred until the post-MVP multi-version Zabbix work. The implementation is Rust + Axum on local loopback with a Svelte/TypeScript UI, shown in a native window via the system web engine with a browser fallback (O-036).
 
+## Editing a Zabbix 8.0 dashboard file
+
+1. Export one or more global dashboards from Zabbix as YAML, JSON or XML. Include only dashboards.
+2. In the ZDashstitch library, choose **Open dashboard file** and select a file up to 2 MiB. Select a dashboard and page to edit their names and slideshow settings. Select a widget on the canvas to rename, move or resize it.
+3. To change a host, review the exact references on every page of the selected dashboard and enter the new technical host name. Check that the same item keys and graph names exist there. Masks and free text stay unchanged. An unsupported reference to that host blocks the replacement.
+4. Add a page or a clock, duplicate a page, or copy a widget to a free position on the same or another page. Deleting a page or widget requires confirmation. Linked and unsupported widgets and pages containing them cannot be duplicated or deleted. Keep at least one page.
+5. Open **Add a widget from a metric catalog**. Choose Graph or Item value, select the catalog version, enter the technical host name and find the metric by name or key. Import a template into the library first if no catalogs are available.
+   - **Add series** adds another metric to the current data set. Each series has its own color.
+   - **Add data set** creates a group with its own draw type, missing data mode, transparency and Y axis. Adjust line width and fill or choose a point size. Lines and bars support stacking. Stacked bars use the average if no aggregation function is set.
+   - Under **Aggregate**, choose a function, interval and scope. For example, **Sum** with `5m` and **Data set** produces a single series with the total of all readings in each five-minute interval. **Each item** keeps a separate series per metric.
+   - **Approximation** controls how multiple readings in one pixel are displayed. **All** shows the average with minimum and maximum bounds on unstacked lines.
+   - Use **Graph legend** to choose rows and columns or display the minimum, average and maximum for each series. The legend applies to the whole graph.
+6. Choose **Download edited copy** before leaving. Changes live in memory. The copy contains every dashboard in the original file and uses the same format. Reopen the copy after 64 structural changes or host replacements to continue.
+7. Import the copy in Zabbix. Review the dashboards to create or update and any missing references before confirming. Zabbix can clear unresolved references during import.
+
+The file may contain sensitive data. Formatting and comments may change after edits. This workflow creates no `project/v5` draft, changes no permissions and sends no requests to Zabbix. Creating and updating private test copies through the Zabbix 8.0.0 import dialog passed in all three formats. See the [test matrix](docs/dashboard_files_8_0_tests_ru.md) for the tested cases and limitations.
+
 ## Offline design and data boundaries
 
 ```text

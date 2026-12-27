@@ -1,0 +1,22 @@
+zabbix_export:
+  version: '8.0'
+  dashboards:
+    - name: Synthetic
+      pages:
+        - widgets:
+            - type: clock
+              width: '12'
+              height: '4'
+            - type: svggraph
+              x: '12'
+              width: '30'
+              height: '5'
+              fields:
+                - type: ITEM
+                  name: ds.0.itemids.0
+                  value:
+                    host: synthetic
+                    key: 'example.count[1]'
+    - name: Other
+      pages:
+        - name: Unchanged

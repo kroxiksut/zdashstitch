@@ -185,30 +185,40 @@ pub(super) fn fixed_copy(document: &Value) -> bool {
 
 pub(super) struct PortableFixedSources {
     pub item_value: String,
-    pub graph_items: [String; 2],
+    pub graph_items: Vec<String>,
     pub top_host: String,
     pub top_names: Vec<String>,
 }
 
-pub(super) fn portable_fixed_sources(document: &Value) -> Option<PortableFixedSources> {
+pub(super) fn portable_fixed_sources(
+    document: &Value,
+    row_count: usize,
+) -> Option<PortableFixedSources> {
     let content = content_with_graph(document, false, GraphShape::FixedCopy, true)?;
     let scope = content.global_view?;
     let Graph::FixedRows(rows) = scope.graph else {
         return None;
     };
+    if rows.len() != row_count {
+        return None;
+    }
     Some(PortableFixedSources {
         item_value: scope.itemid,
-        graph_items: rows.try_into().ok()?,
+        graph_items: rows,
         top_host: scope.hostid,
         top_names: scope.top_items,
     })
 }
 
 pub(super) fn portable_fixed_readback_shape(document: &Value) -> bool {
+    portable_fixed_readback_shape_rows(document, 2)
+}
+
+pub(super) fn portable_fixed_readback_shape_rows(document: &Value, row_count: usize) -> bool {
     content_with_graph(document, false, GraphShape::FixedCopy, false).is_some_and(|content| {
-        content
-            .global_view
-            .is_some_and(|scope| matches!(scope.graph, Graph::FixedRows(rows) if rows.len() == 2))
+        content.global_view.is_some_and(
+            |scope| matches!(scope.graph, Graph::FixedRows(rows) if rows.len() == row_count),
+        )
     })
 }
 
@@ -756,19 +766,10 @@ mod tests {
     }
 
     fn fixed_rows_dashboard() -> Value {
-        let mut document = source_dashboard();
-        let fields = document["pages"][0]["widgets"][4]["fields"]
-            .as_array_mut()
-            .unwrap_or_else(|| panic!("fixture Graph fields"));
-        fields.drain(0..3);
-        fields.extend([
-            json!({"name":"ds.0.dataset_type","type":0,"value":"0"}),
-            json!({"name":"ds.0.itemids.0","type":4,"value":"201"}),
-            json!({"name":"ds.0.itemids.1","type":4,"value":"202"}),
-            json!({"name":"ds.0.color.0","type":1,"value":"ABCDEF"}),
-            json!({"name":"ds.0.color.1","type":1,"value":"414243"}),
-        ]);
-        document
+        serde_json::from_str(include_str!(
+            "../../../tests/fixtures/fixed_global_view_raw.json"
+        ))
+        .unwrap_or_else(|error| panic!("fixed dashboard fixture: {error}"))
     }
 
     #[test]
@@ -785,7 +786,7 @@ mod tests {
         let before = readback_fingerprint(&document)
             .unwrap_or_else(|| panic!("fixture fixed Graph fingerprint"));
         assert!(portable_fixed_readback_shape(&document));
-        assert!(portable_fixed_sources(&document).is_none());
+        assert!(portable_fixed_sources(&document, 2).is_none());
         let mut portable = document.clone();
         portable
             .as_object_mut()
@@ -804,8 +805,8 @@ mod tests {
                 .unwrap_or_else(|| panic!("widget"))
                 .remove("widgetid");
         }
-        let sources =
-            portable_fixed_sources(&portable).unwrap_or_else(|| panic!("exact portable sources"));
+        let sources = portable_fixed_sources(&portable, 2)
+            .unwrap_or_else(|| panic!("exact portable sources"));
         assert_eq!(sources.graph_items, ["201", "202"]);
         assert_eq!(sources.item_value, "91");
         assert_eq!(sources.top_host, "80");
@@ -814,7 +815,7 @@ mod tests {
         for index in [1, 3, 4] {
             let mut shown = portable.clone();
             shown["pages"][0]["widgets"][index]["view_mode"] = json!(0);
-            assert!(portable_fixed_sources(&shown).is_none());
+            assert!(portable_fixed_sources(&shown, 2).is_none());
         }
         document["pages"][0]["widgets"]
             .as_array_mut()

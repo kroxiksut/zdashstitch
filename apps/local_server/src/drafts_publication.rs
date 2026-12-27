@@ -1625,10 +1625,14 @@ async fn portable_deployments(
                     .iter()
                     .filter(|entry| {
                         (entry.intent == "create_dashboard" || entry.is_portable_update())
-                            && entry
+                            && (entry
                                 .source
                                 .as_ref()
                                 .is_some_and(|source| source.local_id == local_id)
+                                || (entry.is_fixed_clock_append()
+                                    && deployments.iter().any(|deployment| {
+                                        entry.targets_deployment(&deployment.deployment_id)
+                                    })))
                             && (entry.progress.blocks_target()
                                 || (entry.intent == "create_dashboard"
                                     && entry.server_version == "8.0.0"

@@ -15,7 +15,7 @@
   import PortableLinkedStatus from './PortableLinkedStatus.svelte';
   import PublicationBlocker from './PublicationBlocker.svelte';
   import { EVIDENCE_CODES, evidenceText, intentText, publicationCodeText, REMOTE_CHANGE_LABEL, resultBody, stateLabel } from './messages';
-  import { canCheckPublishedRoleGrowth, canCheckRepeatedGraphTitle, canPrepareWithHistory, deploymentSlotStatus, NEEDS_RECONCILIATION, portableAppendWidget, supportsPortableAppendSelection, unsupportedMixedRepeatedCardCount, usesPrivateCopiedGraphPairCreate, usesPrivateFixedGlobalViewCreate, usesPrivateMixedCreate, zabbixDashboardUrl, type Outcome, type PublicationFailure } from './model';
+  import { allowsPortableUpdateIntent, canCheckPublishedRoleGrowth, canCheckRepeatedGraphTitle, canPrepareWithHistory, deploymentSlotStatus, fixedGlobalViewGraphRowCount, NEEDS_RECONCILIATION, portableAppendWidget, supportsPortableAppendSelection, unsupportedMixedRepeatedCardCount, usesPrivateCopiedGraphPairCreate, usesPrivateMixedCreate, zabbixDashboardUrl, type Outcome, type PublicationFailure } from './model';
   import type { RecoveryStore } from './store.svelte';
   import { TargetPicker } from './target-picker.svelte';
 
@@ -78,9 +78,11 @@
   const recoverable = $derived(links?.recovery.filter((entry) => entry.connection_local_id === active?.local_id) ?? []);
   const localRecovery = $derived(recoverable.filter((entry) => !recovery?.list?.unfinished.some((pending) => pending.operation_id === entry.operation_id)));
   const localPage = $derived(draft.local_id.startsWith('pg-'));
-  const fixedGlobalView = $derived(usesPrivateFixedGlobalViewCreate(draft, profile?.last_check?.server_version));
-  const privateCreate = $derived(usesPrivateMixedCreate(draft) || usesPrivateCopiedGraphPairCreate(draft) || fixedGlobalView);
+  const fixedGlobalViewRows = $derived(fixedGlobalViewGraphRowCount(draft, profile?.last_check?.server_version));
+  const fixedGlobalView = $derived(fixedGlobalViewRows !== null);
+  const privateCreate = $derived(usesPrivateMixedCreate(draft) || usesPrivateCopiedGraphPairCreate(draft) || fixedGlobalViewRows === 2);
   const canPlanUpdate = $derived(canPlan && !fixedGlobalView);
+  const allowsLinkedUpdate = $derived(allowsPortableUpdateIntent(fixedGlobalViewRows, 'update_created'));
   const unsupportedCardCount = $derived(unsupportedMixedRepeatedCardCount(draft));
   const project = $derived(draft.bundle.project);
   const sourcePages = $derived(project.kind === 'page' ? [project.root] : project.root.pages);
@@ -303,7 +305,7 @@
   }
 
   async function prepareUpdate(intent: PortableUpdateIntent) {
-    if (!canPlanUpdate || !active || busy || plan) return;
+    if (!canPlan || !allowsPortableUpdateIntent(fixedGlobalViewRows, intent.kind) || !active || busy || plan) return;
     let graphTitleCheck = false;
     if ((intent.kind === 'update_created' || intent.kind === 'change_access') && hasRepeatedDeploymentSlots(intent.deployment_id)) {
       const link = links?.deployments.find((entry) => entry.deployment_id === intent.deployment_id && entry.connection_id === active?.local_id);
@@ -348,7 +350,8 @@
   }
 
   async function prepare() {
-    if (!canPlan || !active || busy || plan || !name.trim() || !links || (existing && !createAnother) || unsupportedCardCount !== null) return;
+    if (!canPlan || !active || busy || plan || !name.trim() || !links || (existing && !createAnother) ||
+        unsupportedCardCount !== null || fixedGlobalViewRows === 3) return;
     const id = draft.local_id;
     const key = context;
     const bindingVersion = reviewVersion;
@@ -503,12 +506,12 @@
               {/each}
             </ul>
           {/if}
-          {#if !fixedGlobalView}
+          {#if allowsLinkedUpdate}
             <PortableLinkedActions {i18n} {slotStatus} url={status === 'other_server' ? null : url}
-              canUpdate={canPlanUpdate && link.connection_id === active?.local_id && (!status || status === 'current')}
+              canUpdate={canPlan && link.connection_id === active?.local_id && (!status || status === 'current')}
               canCheckGraphTitle={canCheckRepeatedGraphTitle(draft, link)}
               canCheckRoleGrowth={canCheckPublishedRoleGrowth(draft, link)}
-              canEditAccess={accessChoices !== null && link.source_revision === draft.revision}
+              canEditAccess={!fixedGlobalView && accessChoices !== null && link.source_revision === draft.revision}
               disabled={busy || recoverable.length > 0}
               onupdate={() => void prepareUpdate({kind:'update_created', deployment_id:link.deployment_id})}
               oneditaccess={() => void editAccess(link.deployment_id)} />
@@ -541,7 +544,9 @@
       <p role="status">{i18n.t('publication.portable.finish_review')}</p>
       <a class="button-link" href="#portable-source-bindings">{i18n.t('draft.nav.bindings')}</a>
     {/if}
-    {#if !localPage}
+    {#if fixedGlobalViewRows === 3}
+      <p role="status">{i18n.t('publication.portable.fixed_graph_create_unavailable')}</p>
+    {:else if !localPage}
     <label>
       {i18n.t('publication.target.name')}
       <input type="text" bind:value={name} maxlength="255" disabled={busy} />

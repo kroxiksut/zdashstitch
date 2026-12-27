@@ -1,4 +1,4 @@
-import type { PageHostSelection, PageRole } from './client';
+import type { OfflinePage, PageHostSelection, PageRole, PortablePageWidget } from './client';
 
 const slug = /^[a-z][a-z0-9_-]{1,63}$/;
 
@@ -19,6 +19,38 @@ export function appendsThirdSlot(previous: PageRole | undefined, changed: PageRo
   return previous?.cardinality === 'many' && changed.cardinality === 'many'
     && slots?.length === 2 && changed.slots?.length === 3
     && slots.every((slot, index) => changed.slots?.[index] === slot);
+}
+
+/** A new named slot must leave every existing source in the dashboard unchanged. */
+export function canAppendDashboardRoleSlot(id: string, page: OfflinePage, dashboardPages: readonly OfflinePage['bundle']['project']['root'][]): boolean {
+  const { root, roles } = page.bundle.project;
+  const role = roles[id];
+  const slots = role?.slots;
+  if (role?.cardinality !== 'many' || slots?.length !== 2) return false;
+  const keepsSource = (source: unknown): boolean => {
+    if (!source || typeof source !== 'object' || !('role' in source) || typeof source.role !== 'string'
+        || !('selection' in source)) return false;
+    if (source.role !== id) return source.selection === 'one' || source.selection === 'all' || source.selection === 'slot';
+    return source.selection === 'slot' && 'slot_id' in source && typeof source.slot_id === 'string'
+      && slots.includes(source.slot_id);
+  };
+  const keepsWidgetSources = (widget: PortablePageWidget): boolean => {
+    if (widget.type === 'graph') return widget.series.every(({ hosts }) => keepsSource(hosts));
+    if (widget.type === 'item_value') return keepsSource(widget.hosts);
+    return widget.registry_state === 'known' && widget.fields.every((field) => {
+      if (!field || typeof field !== 'object' || !('registry_state' in field) || field.registry_state !== 'known'
+          || !('name' in field) || typeof field.name !== 'string' || field.name.endsWith('._reference')
+          || !('value' in field) || !field.value || typeof field.value !== 'object' || !('kind' in field.value)) return false;
+      const { value } = field;
+      if (value.kind === 'host') return keepsSource(value);
+      if (value.kind === 'metric') return 'hosts' in value && keepsSource(value.hosts);
+      return value.kind === 'integer' || value.kind === 'string';
+    });
+  };
+  return root.widgets.every((widget) => keepsWidgetSources(widget) && (
+    widget.type !== 'zabbix' || widget.widget_type !== 'svggraph'
+    || (widget.layout.mode === 'fixed' && page.copied_graph_rows?.[widget.id]?.state === 'editable')
+  )) && dashboardPages.every((sibling) => sibling.id === root.id || sibling.widgets.every(keepsWidgetSources));
 }
 
 export function validNewRole(id: string, role: PageRole, roles: Record<string, PageRole>): boolean {

@@ -6,7 +6,7 @@ import type { CompatibilityReport, ReplaceHostPreview } from '../bindings/model'
 import type { OfflineDashboard, OfflinePage, PortablePageWidget } from '../library/client';
 import { mixedLayoutPreview, overlaps, supportsMixedRepeatedCardCount } from '../library/editor-geometry';
 import { widgetRequestFromSaved } from '../library/offline-edit';
-import type { AccessState, PortableDeploymentLink } from './client';
+import type { AccessState, PortableDeploymentLink, PortableUpdateIntent } from './client';
 
 /** Do not prepare writes while local deployment and recovery state is unavailable. */
 export function canPrepareWithHistory(ready: boolean, loaded: boolean, loading: boolean, failed: boolean): boolean {
@@ -51,34 +51,40 @@ export function usesPrivateCopiedGraphPairCreate(draft: OfflineDashboard | Offli
   });
 }
 
-/** Limit the access editor for the fixed Global view layout. The adapter verifies its fields and bindings. */
-export function usesPrivateFixedGlobalViewCreate(draft: OfflineDashboard | OfflinePage, version?: string | null): boolean {
+/** Identify the two Create rows and the three linked Update rows. The planner verifies the write contract. */
+export function fixedGlobalViewGraphRowCount(draft: OfflineDashboard | OfflinePage, version?: string | null): 2 | 3 | null {
   const { project } = draft.bundle;
-  if (version !== '8.0.0' || project.kind !== 'dashboard') return false;
+  if (version !== '8.0.0' || project.kind !== 'dashboard') return null;
   const { pages, rotation } = project.root;
   const [page] = pages;
   if (pages.length !== 1 || page.name !== '' || (page.display_period ?? 0) !== 0 ||
-      (rotation && (!rotation.auto_start || rotation.display_period !== 30))) return false;
+      (rotation && (!rotation.auto_start || rotation.display_period !== 30))) return null;
 
   const shape = ['tophosts', 'item', 'systeminfo', 'clock', 'svggraph', 'hostavail', 'problemsbysv', 'problems'];
   const widgets = page.widgets.flatMap(widget => widget.type === 'zabbix' && widget.registry_state === 'known' &&
     widget.layout.mode === 'fixed' ? [{ ...widget, layout: widget.layout }] : []);
-  if (page.widgets.length !== shape.length || widgets.length !== shape.length) return false;
+  if (page.widgets.length !== shape.length || widgets.length !== shape.length) return null;
   widgets.sort((a, b) => a.layout.y - b.layout.y || a.layout.x - b.layout.x);
   if (!widgets.every((widget, index) => widget.widget_type === shape[index] &&
     (widget.header === 'hidden') === ['item', 'clock', 'svggraph'].includes(widget.widget_type) &&
-    widgets.slice(0, index).every(previous => !overlaps(widget.layout, previous.layout)))) return false;
+    widgets.slice(0, index).every(previous => !overlaps(widget.layout, previous.layout)))) return null;
 
   const [top, item, , , graph] = widgets;
   const dataset = graph.fields.filter(field => field && typeof field === 'object' && 'name' in field &&
     typeof field.name === 'string' && field.name.startsWith('ds.'));
-  return dataset.length === 5 && fixedField(top.fields, 'hostids.0', 3)?.kind === 'host' &&
-    fixedField(item.fields, 'itemid.0', 4)?.kind === 'metric' &&
-    fixedField(dataset, 'ds.0.dataset_type', 0)?.value === 0 && [0, 1].every(index => {
-      const color = fixedField(dataset, `ds.0.color.${index}`, 1)?.value;
-      return fixedField(dataset, `ds.0.itemids.${index}`, 4)?.kind === 'metric' &&
-        typeof color === 'string' && /^[0-9a-f]{6}$/i.test(color);
-    });
+  const rowCount = (dataset.length - 1) / 2;
+  if ((rowCount !== 2 && rowCount !== 3) || fixedField(top.fields, 'hostids.0', 3)?.kind !== 'host' ||
+      fixedField(item.fields, 'itemid.0', 4)?.kind !== 'metric' || fixedField(dataset, 'ds.0.dataset_type', 0)?.value !== 0) return null;
+  for (let index = 0; index < rowCount; index += 1) {
+    const color = fixedField(dataset, `ds.0.color.${index}`, 1)?.value;
+    if (fixedField(dataset, `ds.0.itemids.${index}`, 4)?.kind !== 'metric' ||
+        typeof color !== 'string' || !/^[0-9a-f]{6}$/i.test(color)) return null;
+  }
+  return rowCount;
+}
+
+export function allowsPortableUpdateIntent(fixedGlobalViewRows: 2 | 3 | null, kind: PortableUpdateIntent['kind']): boolean {
+  return fixedGlobalViewRows === null || (fixedGlobalViewRows === 3 && kind === 'update_created');
 }
 
 function fixedField(fields: readonly unknown[], name: string, type: number): Record<string, unknown> | undefined {

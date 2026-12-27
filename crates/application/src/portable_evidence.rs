@@ -406,7 +406,7 @@ impl WorkcopyService {
         };
         append_converted_blueprints(&mut bundle, &scoped, page_id.as_deref(), &operations)?;
         apply_workcopy_name(&mut bundle, &file.name)?;
-        if let Some(selection) = fixed {
+        let rechecked_fixed = if let Some(selection) = fixed {
             let verified = self
                 .portable_binding_snapshot(
                     reader,
@@ -430,7 +430,10 @@ impl WorkcopyService {
             }) {
                 return Err(binding_required());
             }
-        }
+            Some(verified.storage_fingerprint().to_owned())
+        } else {
+            None
+        };
         let (current, current_base, current_operations) = self.load_log(local_id)?;
         if current.revision != expected_revision
             || current_base.storage_fingerprint() != base.storage_fingerprint()
@@ -448,6 +451,13 @@ impl WorkcopyService {
             &base,
             &scoped,
             page_id.as_deref(),
+        );
+        record_fixed_graph_preview(
+            &mut converted,
+            file.base.preview_observation.as_ref(),
+            &base,
+            &scoped,
+            rechecked_fixed.as_deref(),
         );
         if file.source.matches_publication_identity(reader) {
             let labels = choices
@@ -584,6 +594,46 @@ impl WorkcopyService {
     }
 }
 
+// Fixed conversion changes the dataset, so the unchanged-widget preview
+// comparison omits Graph. Only the rechecked projection can restore that
+// edit evidence, and only for this known composition and its single Graph.
+fn record_fixed_graph_preview(
+    converted: &mut crate::offline_preview::ConvertedDraft,
+    observation: Option<&crate::offline_preview::SnapshotObservation>,
+    base: &VersionedDashboardSnapshot,
+    projected: &VersionedDashboardSnapshot,
+    rechecked_fingerprint: Option<&str>,
+) {
+    use crate::offline_preview::ObservedVersion;
+    if rechecked_fingerprint != Some(projected.storage_fingerprint())
+        || observation.and_then(|observation| observation.version_for(base))
+            != Some(ObservedVersion::V8_0_0)
+        || projected.server_version() != base.server_version()
+        || !crate::portable_lld_review::has_fixed_global_view_graph(&converted.bundle)
+    {
+        return;
+    }
+    if let zdashstitch_core::formats::ProjectRoot::Dashboard(dashboard) =
+        &converted.bundle.project.root
+        && let [page] = dashboard.pages.as_slice()
+        && let Some(graph) = page
+            .widgets
+            .iter()
+            .find(|widget| crate::copied_graph_rows::graph_fields(widget).is_some())
+        && let Some(raw) = projected.raw_api_document()["pages"][0]["widgets"]
+            .as_array()
+            .and_then(|widgets| widgets.iter().find(|widget| widget["type"] == "svggraph"))
+    {
+        converted.preview.insert_observed(
+            &converted.bundle.project.project_id,
+            &page.id,
+            graph,
+            raw,
+            ObservedVersion::V8_0_0,
+        );
+    }
+}
+
 pub(crate) fn fixed_selection(
     operations: &[Operation],
 ) -> Result<Option<&zdashstitch_zabbix::FixedGraphSelection>, WorkcopyError> {
@@ -655,6 +705,312 @@ fn summarize(
 mod tests {
     use super::*;
     use zdashstitch_zabbix::{HostDetails, ItemDetails};
+
+    #[test]
+    #[allow(clippy::expect_used)]
+    fn fixed_graph_preview_is_bound_to_the_rechecked_projection_and_source_observation() {
+        use crate::offline_preview::{ConvertedDraft, PreviewEvidence, SnapshotObservation};
+        use serde_json::{Value, json};
+        use zdashstitch_core::formats::{ProjectRoot, TypedPortableBundle};
+        let projected_raw: Value = serde_json::from_str(include_str!(
+            "../../zabbix/tests/fixtures/fixed_global_view_raw.json"
+        ))
+        .expect("fixed fixture");
+        let widgets = projected_raw["pages"][0]["widgets"]
+            .as_array()
+            .expect("widgets")
+            .iter()
+            .enumerate()
+            .map(|(index, widget)| {
+                let mut portable = json!({
+                    "id":format!("widget-{}", index+1),"type":"zabbix",
+                    "widget_type":widget["type"],"name":widget["name"],
+                    "registry_state":"known","fields":[],
+                    "layout":{"mode":"fixed","x":widget["x"],"y":widget["y"],
+                        "w":widget["width"],"h":widget["height"]}
+                });
+                if widget["view_mode"] == 1 || widget["view_mode"] == "1" {
+                    portable["header"] = json!("hidden");
+                }
+                {
+                    portable["fields"] = json!(widget["fields"].as_array().expect("fields").iter().map(|field| {
+                        let name = field["name"].as_str().expect("field name");
+                        let field_type = field["type"].as_u64().expect("field type");
+                        let value = match field_type {
+                            0 => json!({"kind":"integer","value":field["value"].as_i64().unwrap_or_else(||
+                                field["value"].as_str().expect("integer").parse().expect("integer"))}),
+                            1 => json!({"kind":"string","value":field["value"]}),
+                            3 => json!({"kind":"host","role":"nodes","selection":"slot","slot_id":"node-a"}),
+                            4 => json!({"kind":"metric","catalog":"fixed-metrics","metric":"cpu",
+                                "hosts":{"role":"nodes","selection":"slot",
+                                    "slot_id":if name.ends_with(".0") {"node-a"} else {"node-b"}}}),
+                            _ => panic!("unexpected field"),
+                        };
+                        json!({"name":name,"field_type":field_type,"registry_state":"known","value":value})
+                    }).collect::<Vec<_>>());
+                }
+                portable
+            })
+            .collect::<Vec<_>>();
+        let mut converted = ConvertedDraft {
+            bundle: TypedPortableBundle {
+                project: serde_json::from_value(json!({
+                    "format":"zdashstitch.project/v5","project_id":"fixed","kind":"dashboard",
+                    "declared_compatibility":{"minimum":"8.0.0"},
+                    "provenance":{"kind":"server_snapshot"},"catalogs":[{"id":"fixed-metrics","file":"metrics/fixed-metrics.yaml"}],
+                    "roles":{"nodes":{"cardinality":"many","slots":["node-a","node-b"]}},
+                    "root":{"id":"fixed","name":"Fixture","kind":"global","pages":[
+                        {"id":"page","name":"","display_period":0,"widgets":widgets}
+                    ]}
+                }))
+                .expect("portable project"),
+                catalogs: BTreeMap::from([("fixed-metrics".into(), serde_json::from_value(json!({
+                    "format":"zdashstitch.metrics/v2","catalog_id":"fixed-metrics",
+                    "export_profile":"portable_with_public_keys","source":{"kind":"manual"},"diagnostics":[],
+                    "metrics":[{"id":"cpu","name":"CPU","selector":{"kind":"key","value":"fixture.cpu"},
+                        "value_type":"numeric_float","units":"%","origin":"host_item"}]
+                })).expect("catalog"))]),
+            },
+            preview: PreviewEvidence::default(),
+        };
+        let snapshot = |raw, version: &str| {
+            VersionedDashboardSnapshot::from_adapter_raw(
+                "fixture".into(),
+                version.parse().expect("version"),
+                raw,
+            )
+            .expect("snapshot")
+        };
+        let mut base_raw = projected_raw.clone();
+        let base_graph = base_raw["pages"][0]["widgets"]
+            .as_array_mut()
+            .expect("widgets")
+            .iter_mut()
+            .find(|widget| widget["type"] == "svggraph")
+            .expect("Graph");
+        let fields = base_graph["fields"].as_array_mut().expect("fields");
+        fields.retain(|field| !field["name"].as_str().expect("name").starts_with("ds.0."));
+        fields.extend([
+            json!({"name":"ds.0.hosts.0","type":1,"value":"fixture-host"}),
+            json!({"name":"ds.0.items.0","type":1,"value":"fixture metric"}),
+            json!({"name":"ds.0.color","type":1,"value":"ABCDEF"}),
+        ]);
+        let base = snapshot(base_raw.clone(), "8.0.0");
+        let projected = snapshot(projected_raw.clone(), "8.0.0");
+        let observation: SnapshotObservation = serde_json::from_value(json!({
+            "version":"8.0.0","fingerprint":base.storage_fingerprint()
+        }))
+        .expect("source observation");
+        let proof = Some(projected.storage_fingerprint());
+        record_fixed_graph_preview(&mut converted, Some(&observation), &base, &projected, proof);
+        let ProjectRoot::Dashboard(dashboard) = &converted.bundle.project.root else {
+            panic!("dashboard fixture");
+        };
+        let page = &dashboard.pages[0];
+        for widget in &page.widgets {
+            let marked = converted
+                .preview
+                .observed_graph_hosts("fixed", &page.id, widget)
+                .is_some();
+            assert_eq!(
+                marked,
+                crate::copied_graph_rows::graph_fields(widget).is_some()
+            );
+            if marked {
+                let rows = crate::copied_graph_rows::inspect(
+                    widget,
+                    &converted.bundle.project.roles,
+                    &converted.bundle.catalogs,
+                    true,
+                    &[],
+                )
+                .expect("Graph row inspector");
+                assert!(
+                    matches!(
+                        rows,
+                        crate::copied_graph_rows::CopiedGraphRows::Editable { .. }
+                    ),
+                    "{:?}",
+                    rows
+                );
+                for name in [
+                    "lefty",
+                    "righty",
+                    "axisx",
+                    "legend",
+                    "show_hostnames",
+                    "time_period.from",
+                    "time_period.to",
+                    "ds.0.dataset_type",
+                ] {
+                    let mut changed = widget.clone();
+                    let zdashstitch_core::formats::Widget::Zabbix { fields, .. } = &mut changed
+                    else {
+                        panic!("Graph");
+                    };
+                    let field = fields
+                        .iter_mut()
+                        .find(|field| field.name == name)
+                        .expect("fixture field");
+                    match &mut field.value {
+                        zdashstitch_core::formats::ZabbixWidgetFieldValue::Integer { value } => {
+                            *value += 1
+                        }
+                        zdashstitch_core::formats::ZabbixWidgetFieldValue::String { value } => {
+                            value.push_str("-changed")
+                        }
+                        _ => panic!("fixed setting"),
+                    }
+                    assert!(
+                        matches!(
+                            crate::copied_graph_rows::inspect(
+                                &changed,
+                                &converted.bundle.project.roles,
+                                &converted.bundle.catalogs,
+                                true,
+                                &[]
+                            ),
+                            Some(crate::copied_graph_rows::CopiedGraphRows::Blocked { .. })
+                        ),
+                        "{name}"
+                    );
+                }
+                let mut changed = widget.clone();
+                let zdashstitch_core::formats::Widget::Zabbix { fields, .. } = &mut changed else {
+                    panic!("Graph");
+                };
+                fields.push(zdashstitch_core::formats::ZabbixWidgetField {
+                    name: "unknown.extra".into(),
+                    field_type: 0,
+                    registry_state: zdashstitch_core::formats::RegistryState::Known,
+                    value: zdashstitch_core::formats::ZabbixWidgetFieldValue::Integer { value: 0 },
+                });
+                assert!(matches!(
+                    crate::copied_graph_rows::inspect(
+                        &changed,
+                        &converted.bundle.project.roles,
+                        &converted.bundle.catalogs,
+                        true,
+                        &[]
+                    ),
+                    Some(crate::copied_graph_rows::CopiedGraphRows::Blocked { .. })
+                ));
+            }
+        }
+        let storage = tempfile::tempdir().expect("local test storage");
+        let store = OfflineDashboardStore::new(storage.path().to_path_buf());
+        let saved = store
+            .save_converted(ConvertedDraft {
+                bundle: converted.bundle.clone(),
+                preview: converted.preview.clone(),
+            })
+            .expect("save converted fixture");
+        let view = store
+            .page(&saved.local_id, "page")
+            .expect("read page")
+            .expect("page");
+        let graph_rows = view.copied_graph_rows.values().next().expect("saved Graph");
+        assert!(
+            matches!(
+                graph_rows,
+                crate::copied_graph_rows::CopiedGraphRows::Editable { .. }
+            ),
+            "{graph_rows:?}"
+        );
+        let (graph_id, graph_rows) = view.copied_graph_rows.iter().next().expect("saved Graph");
+        let crate::copied_graph_rows::CopiedGraphRows::Editable { datasets, .. } = graph_rows
+        else {
+            panic!("saved Graph editable: {graph_rows:?}");
+        };
+        let mut grown = datasets.clone();
+        let mut extra = grown[0].rows[1].clone();
+        extra.hosts.slot_id = Some("node-c".into());
+        extra.color = "00AA77".into();
+        grown[0].rows.push(extra);
+        let mut roles = saved.bundle.project.roles.clone();
+        roles
+            .get_mut("nodes")
+            .expect("role")
+            .slots
+            .as_mut()
+            .expect("slots")
+            .push("node-c".into());
+        let ProjectRoot::Dashboard(root) = &saved.bundle.project.root else {
+            panic!("saved dashboard")
+        };
+        let choices = root.pages[0]
+            .widgets
+            .iter()
+            .map(|widget| {
+                let mut choice = json!({"kind":"preserved","widget_id":widget.id()});
+                if widget.id() == graph_id {
+                    choice["graph_rows"] = json!(grown);
+                }
+                choice
+            })
+            .collect::<Vec<_>>();
+        let edited = store
+            .update_page(
+                &saved.local_id,
+                "page",
+                serde_json::from_value(json!({
+                    "expected_revision":saved.revision,"page":{"name":"","display_period":0,
+                        "catalogs":saved.catalog_versions,"roles":roles,"widgets":choices}
+                }))
+                .expect("growth edit"),
+            )
+            .expect("save growth");
+        assert_eq!(edited.page.revision, saved.revision + 1);
+        let reopened = store
+            .page(&saved.local_id, "page")
+            .expect("read grown page")
+            .expect("page");
+        assert!(matches!(reopened.copied_graph_rows.get(graph_id),
+            Some(crate::copied_graph_rows::CopiedGraphRows::Editable { datasets, .. })
+                if datasets == &grown));
+        let mut changed_source = base_raw.clone();
+        changed_source["name"] = json!("changed source");
+        let mut changed_mask = base_raw;
+        let graph = changed_mask["pages"][0]["widgets"]
+            .as_array_mut()
+            .expect("widgets")
+            .iter_mut()
+            .find(|widget| widget["type"] == "svggraph")
+            .expect("Graph");
+        graph["fields"]
+            .as_array_mut()
+            .expect("fields")
+            .iter_mut()
+            .find(|field| field["name"] == "ds.0.hosts.0")
+            .expect("mask")["value"] = json!("*");
+        let mut changed_neighbor = projected_raw.clone();
+        changed_neighbor["pages"][0]["widgets"][0]["name"] = json!("changed neighbor");
+        let changed_source = snapshot(changed_source, "8.0.0");
+        let changed_mask = snapshot(changed_mask, "8.0.0");
+        let changed_neighbor = snapshot(changed_neighbor, "8.0.0");
+        let wrong_version = snapshot(projected_raw, "8.0.1");
+        for (observed, next, fingerprint) in [
+            (&changed_source, &projected, proof),
+            (&changed_mask, &projected, proof),
+            (&base, &changed_neighbor, proof),
+            (
+                &base,
+                &wrong_version,
+                Some(wrong_version.storage_fingerprint()),
+            ),
+            (&base, &projected, None),
+        ] {
+            converted.preview = PreviewEvidence::default();
+            record_fixed_graph_preview(
+                &mut converted,
+                Some(&observation),
+                observed,
+                next,
+                fingerprint,
+            );
+            assert!(converted.preview.is_empty());
+        }
+    }
 
     #[test]
     fn reports_missing_sources_without_disclosing_values() {

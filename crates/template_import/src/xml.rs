@@ -9,7 +9,7 @@ use super::{
     shape,
 };
 
-pub(super) fn read(text: &str) -> Result<Value, ImportError> {
+pub(super) fn checked_document(text: &str) -> Result<Document<'_>, ImportError> {
     let document = Document::parse_with_options(
         text,
         ParsingOptions {
@@ -47,10 +47,15 @@ pub(super) fn read(text: &str) -> Result<Value, ImportError> {
             return Err(ImportError::new("xml_depth"));
         }
     }
-    let root = document.root_element();
-    if !root.has_tag_name("zabbix_export") {
+    if !document.root_element().has_tag_name("zabbix_export") {
         return Err(shape());
     }
+    Ok(document)
+}
+
+pub(super) fn read(text: &str) -> Result<Value, ImportError> {
+    let document = checked_document(text)?;
+    let root = document.root_element();
     let mut export = record(root, &["version"], ROOT_OMITTED)?;
     add_list(root, &mut export, "triggers", "trigger", trigger)?;
     add_list(root, &mut export, "templates", "template", template)?;

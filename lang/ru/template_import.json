@@ -1,4 +1,5 @@
 {
+  "template_import.duplicate_metric": {"message":"В шаблоне повторяется идентификатор элемента данных или прототипа. Проверьте UUID и ключи в экспорте. Записи не объединялись.","placeholders":{}},
   "template_import.source_steps": {"message":"В Zabbix откройте «Сбор данных → Шаблоны», отметьте шаблоны и нажмите «Экспорт». Сохраните YAML, JSON или XML и выберите файл здесь.","placeholders":{}},
   "template_import.server_future": {"message":"Импорт шаблонов напрямую с подключённого сервера Zabbix появится на следующем этапе.","placeholders":{}},
   "template_import.selected": {"message":"Выбрано файлов: {count}","placeholders":{"count":"number"}},

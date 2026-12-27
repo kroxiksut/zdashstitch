@@ -51,6 +51,9 @@ mod clone_8_0;
 #[path = "drafts_tests/fixed_graph.rs"]
 mod fixed_graph;
 
+#[path = "drafts_tests/dashboard_files.rs"]
+mod dashboard_files;
+
 #[path = "drafts_tests/portable_8_0.rs"]
 mod portable_8_0;
 

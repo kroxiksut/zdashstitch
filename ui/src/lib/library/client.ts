@@ -18,6 +18,51 @@ export interface CatalogSummary {
 
 export interface PackagePreview { file: string; sha256: string; size_bytes: number; entry_hashes: Record<string, string> | null; outcome: { status: 'ready' | 'invalid'; version?: 'v5'; kind?: 'page' | 'dashboard'; name?: string; pages?: number; widgets?: number; catalogs?: number; declared_compatibility?: { minimum: string; maximum_exclusive?: string }; registry_compatibility?: { knowledge: 'known' | 'unknown' | 'incompatible'; calculated: { minimum: string; maximum_exclusive?: string } | null; declared_outside_registry: boolean } } }
 export interface PackageDownload { id: string; display_name: string; sha256: string; size_bytes: number; entry_hashes: Record<string, string> }
+export interface FileHostReference { host: string; field: string; supported: boolean }
+export interface FileMetricSource {
+  dataset?: number;
+  catalog_id: string; version: number; metric_id: string; host: string; key: string;
+}
+export type FileMetricAction = {
+  kind: 'add_metric'; dashboard: number; page: number; widget: 'svggraph' | 'item'; sources: FileMetricSource[];
+};
+export type DashboardFileAction =
+  | FileMetricAction
+  | { kind: 'replace_host'; dashboard: number; from: string; to: string }
+  | { kind: 'add_page'; dashboard: number }
+  | { kind: 'copy_page' | 'remove_page' | 'add_clock'; dashboard: number; page: number }
+  | { kind: 'copy_widget'; dashboard: number; page: number; widget: number; target_page: number }
+  | { kind: 'remove_widget'; dashboard: number; page: number; widget: number };
+export type GapMode = 'none' | 'connected' | 'zero' | 'last_known';
+export type DrawType = 'line' | 'points' | 'staircase' | 'bar';
+export interface GraphStyle {
+  aggregate_function: 'none' | 'min' | 'max' | 'avg' | 'count' | 'sum' | 'first' | 'last';
+  aggregate_interval: string;
+  aggregate_grouping: 'item' | 'dataset';
+  approximation: 'min' | 'avg' | 'max' | 'all';
+  fill: number; point_size: number; stacked: boolean;
+  width: number; transparency: number; axis: 'left' | 'right';
+  colors: Array<{ row: number | null; value: string }>;
+}
+export type GraphDisplay = { draw_type: DrawType; mode: GapMode; style: GraphStyle };
+export interface GraphLegend {
+  visible: boolean; statistics: boolean; aggregation: boolean; variable: boolean; rows: number; columns: number;
+}
+export interface DashboardFileWidget {
+  legend?: GraphLegend;
+  gaps?: Array<GraphDisplay & { dataset: number }>;
+  name: string; widget_type: string; x: number; y: number; w: number; h: number;
+  hosts: FileHostReference[]; independent: boolean;
+}
+export interface DashboardFileEdit {
+  series_palette: string[];
+  fingerprint: string;
+  actions: DashboardFileAction[];
+  dashboards: Array<{
+    name: string; auto_start: boolean; display_period: number;
+    pages: Array<{ name: string; display_period: number; widgets: DashboardFileWidget[]; known: boolean }>;
+  }>;
+}
 export interface SensitiveScan { revision: number; findings: Array<{ kind: 'url' | 'email' | 'ip' | 'macro' | 'unknown' | 'metric_key' | 'mask' | 'path' | 'fqdn' | 'credential' | 'identifier' | 'free_text'; location: string; evidence: 'structural' | 'heuristic' | 'unanalysed' }>; truncated: boolean; unknown_objects: number; credential_candidates: number }
 export type ReusableWidgetType = 'item' | 'svggraph';
 export type ReusableOrigin = 'builtin' | 'file' | 'local';
@@ -319,7 +364,18 @@ export function createCatalogClient(fetcher: typeof fetch = (...args) => fetch(.
     return (await response.json()) as T;
   }
 
+  async function uploadFile(file: File): Promise<string> {
+    const { id } = await request<{ id: string }>('/api/upload-sets', 'POST');
+    const encoded = encodeURIComponent(id);
+    await request(`/api/uploads/${encoded}/files/${encodeURIComponent(file.name)}`, 'POST', file);
+    return encoded;
+  }
+
   return {
+    inspectDashboardFile: async (file: File) =>
+      request<DashboardFileEdit>(`${base}/dashboard-files/${await uploadFile(file)}/inspect`, 'POST'),
+    saveDashboardFile: async (file: File, edit: DashboardFileEdit) =>
+      request<Pick<PackageDownload, 'id' | 'display_name'>>(`${base}/dashboard-files/${await uploadFile(file)}/copy`, 'POST', edit),
     copyStyleState: (id: string) => request<CopyStyleState>(`/api/drafts/${encodeURIComponent(id)}/reusable-style`),
     copyBlueprintState: (id: string) => request<CopyBlueprintState>(`/api/drafts/${encodeURIComponent(id)}/reusable-blueprint`),
     copyBlueprint: (id: string, action: CopyBlueprintRequest, approved_fingerprint?: string, allow_unbound = false) =>
@@ -350,9 +406,7 @@ export function createCatalogClient(fetcher: typeof fetch = (...args) => fetch(.
       request<{ cancelled: boolean }>(`${base}/reusable/${encodeURIComponent(id)}/save`, 'POST', { expected_revision, acknowledged: true }),
     chooseReusable: () => request<{ id: string; preview: ReusableImport } | { id: null }>(`${base}/reusable/import-choose`, 'POST'),
     async inspectReusable(file: File): Promise<{ id: string; preview: ReusableImport }> {
-      const { id } = await request<{ id: string }>('/api/upload-sets', 'POST');
-      const encoded = encodeURIComponent(id);
-      await request(`/api/uploads/${encoded}/files/${encodeURIComponent(file.name)}`, 'POST', file);
+      const encoded = await uploadFile(file);
       return request<{ id: string; preview: ReusableImport }>(`${base}/reusable/import/${encoded}/inspect`, 'POST');
     },
     runReusableImport: (id: string, mode: ReusableImportMode) =>

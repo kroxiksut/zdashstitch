@@ -8,13 +8,13 @@ import PortablePatternReview from './PortablePatternReview.svelte';
 import PortablePublication from '../publication/PortablePublication.svelte';
 import type { ActiveConnection, ConnectionProfile } from '../connections/client';
 import { createCatalogClient, type NewOfflinePage, type OfflineDashboard, type OfflinePage, type PageRole, type PageSeriesChoice } from './client';
-import { DashboardRevisionLoad, duplicateMetricNames, filterCatalogMetrics, hasPendingEditorInput, isPageSaveRetryable, pageRequestFromSaved, savedCatalogChoices, savedMetricName, saveKnownPage, widgetFormChanged } from './offline-edit';
+import { canSavePageName, DashboardRevisionLoad, duplicateMetricNames, filterCatalogMetrics, hasPendingEditorInput, isPageSaveRetryable, pageRequestFromSaved, savedCatalogChoices, savedMetricName, saveKnownPage, widgetFormChanged } from './offline-edit';
 import { ApiFailure } from '../api';
 import { createHttpWorkcopyClients } from '../workcopy/client';
 import DraftsScreen from '../shell/DraftsScreen.svelte';
 import type { PortableDeploymentLink } from '../publication/client';
 import { canCheckPublishedRoleGrowth, canCheckRepeatedGraphTitle, unsupportedMixedRepeatedCardCount, usesPrivateMixedCreate } from '../publication/model';
-import { appendsThirdSlot, nextSlotId, singleSource, validNewRole, validSource } from './offline-roles';
+import { appendsThirdSlot, canAppendDashboardRoleSlot, nextSlotId, singleSource, validNewRole, validSource } from './offline-roles';
 import { compositionFindings, freeGraphPlaces, graphRowCount, graphRowForFreeSlot, moveGraphSource } from './editor-composition';
 import { offlineWidgetPreviewText } from './offline-widget-preview';
 import { resizeAutomaticRepeat } from './editor-geometry';
@@ -59,6 +59,72 @@ const savedDashboard: OfflineDashboard = {
     }
   }
 };
+
+it('can save the new fixed Graph row and a third slot without naming an existing unnamed page', async () => {
+  const page = structuredClone(savedPage);
+  const root = page.bundle.project.root;
+  root.name = '';
+  const rows = ['worker-b', 'worker-a'].map((slot_id) => ({
+    catalog_id: 'synthetic', metric_id: 'rate', color: '102030',
+    hosts: { role: 'workers', selection: 'slot' as const, slot_id }
+  }));
+  const graph = {
+    id: 'fixed-graph', type: 'zabbix', name: '', widget_type: 'svggraph', registry_state: 'known',
+    layout: { mode: 'fixed', x: 0, y: 0, w: 12, h: 5 },
+    fields: rows.map(({ hosts }, index) => ({
+      name: `ds.0.itemids.${index}`, field_type: 4, registry_state: 'known',
+      value: { kind: 'metric', catalog: 'synthetic', metric: 'rate', hosts }
+    }))
+  } as const;
+  root.widgets = [graph, {
+    ...graph, id: 'top', widget_type: 'tophosts', fields: [{
+      name: 'hostids.0', field_type: 3, registry_state: 'known', value: { kind: 'host', ...rows[0].hosts }
+    }]
+  }];
+  page.copied_graph_rows = {
+    [graph.id]: { state: 'editable', basic_publish_shape: false, source_hosts: [], datasets: [{ dataset: 0, rows }] }
+  };
+  expect(canAppendDashboardRoleSlot('workers', page, [root])).toBe(true);
+  expect(canSavePageName('', root.name)).toBe(true);
+  expect(canSavePageName('', undefined)).toBe(false);
+  expect(canSavePageName('', 'Named page')).toBe(false);
+  expect(canSavePageName(' ', '')).toBe(false);
+  expect(canSavePageName('Renamed page', '')).toBe(true);
+
+  const content = pageRequestFromSaved(page);
+  const { workers } = content.roles;
+  const grownRole = { ...workers, slots: [...workers.slots!, 'worker-c'] };
+  expect(appendsThirdSlot(workers, grownRole)).toBe(true);
+  content.roles.workers = grownRole;
+  const preservedGraph = content.widgets[0];
+  if (preservedGraph.kind !== 'preserved') throw new Error('Expected preserved Graph');
+  preservedGraph.graph_rows = [{ dataset: 0, rows: [
+    ...rows, { ...rows[0], metric_id: 'another-rate', hosts: { ...rows[0].hosts, slot_id: 'worker-c' } }
+  ] }];
+  const requests: NewOfflinePage[] = [];
+  await saveKnownPage({
+    updatePage: async (_id, _revision, patch) => { requests.push(patch); return page; },
+    page: async () => page
+  }, page, content);
+  expect(requests).toEqual([expect.objectContaining({
+    name: '', roles: expect.objectContaining({ workers: grownRole }),
+    widgets: expect.arrayContaining([preservedGraph])
+  })]);
+
+  const sibling = { ...savedPage.bundle.project.root, id: 'sibling' };
+  expect(canAppendDashboardRoleSlot('workers', page, [root, sibling])).toBe(false);
+  for (const field of [
+    { ...graph.fields[0], registry_state: 'unknown' },
+    { ...graph.fields[0], name: 'ds.0.itemids.0._reference' },
+    { ...graph.fields[0], value: { kind: 'dynamic_pattern' } },
+    { ...graph.fields[0], value: { ...graph.fields[0].value, hosts: { role: 'workers', selection: 'all' } } }
+  ]) {
+    const invalid = structuredClone(page);
+    invalid.bundle.project.root.widgets[0] = { ...graph, fields: [field] };
+    expect(canAppendDashboardRoleSlot('workers', invalid, [root])).toBe(false);
+  }
+  expect(canAppendDashboardRoleSlot('workers', { ...page, copied_graph_rows: undefined }, [root])).toBe(false);
+});
 
 const activeWriter: ActiveConnection = { local_id: 'test', mode: 'read_write', context_generation: 1 };
 const writerProfile: ConnectionProfile = {

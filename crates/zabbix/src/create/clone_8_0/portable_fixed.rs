@@ -22,6 +22,16 @@ mod template_metrics;
 const TRAPPER_CONTRACT: &str = "create_portable_fixed_global_view_8_0_0";
 const ACTIVE_AGENT_CONTRACT: &str = "create_portable_fixed_global_view_active_agent_8_0_0";
 const TEMPLATE_METRICS_CONTRACT: &str = "create_portable_fixed_global_view_template_metrics_8_0_0";
+const CLICKHOUSE_REFERENCE_CONTRACT: &str =
+    "create_portable_fixed_global_view_clickhouse_reference_8_0_0";
+const CLICKHOUSE_REFERENCE_LAB_VERIFIED: bool = true;
+const CLICKHOUSE_UPDATE_LAB_VERIFIED: bool = true;
+const CLICKHOUSE_UPDATE_CLOCK_LAB_VERIFIED: bool = true;
+const CLICKHOUSE_UPDATE_CONTRACT: &str = "update_portable_fixed_clickhouse_reference_8_0_0";
+const CLICKHOUSE_UPDATE_CLOCK_CONTRACT: &str =
+    "update_portable_fixed_clickhouse_reference_with_clock_8_0_0";
+const CLICKHOUSE_GROWTH_LAB_VERIFIED: bool = true;
+const CLICKHOUSE_GROWTH_CLOCK_LAB_VERIFIED: bool = true;
 
 fn fingerprint(document: &Value) -> Option<String> {
     content_fingerprint_with_domain(document, b"zdashstitch-portable-fixed-global-view-8.0.0\0")
@@ -33,9 +43,13 @@ pub(in crate::create) fn readback_fingerprint(document: &Value) -> Option<String
         .flatten()
 }
 
+pub(in crate::create) fn growth_readback_shape(document: &Value) -> bool {
+    global_view::portable_fixed_readback_shape_rows(document, 3)
+}
+
 impl VersionedDashboardSnapshot {
-    /// A fixed Global view page has a create-only portable contract, even when
-    /// the target dashboard contains other pages.
+    /// Fixed Global view pages require the specialized portable publication
+    /// contracts, including when a dashboard contains other pages.
     pub fn check_portable_update_scope(&self) -> Result<(), CreateRejection> {
         if !graph_8_0::exact_version(self.server_version()) {
             return Ok(());
@@ -57,7 +71,9 @@ impl VersionedDashboardSnapshot {
         for page in pages {
             isolated["pages"][0]["dashboard_pageid"] = page["dashboard_pageid"].clone();
             isolated["pages"][0]["widgets"] = page["widgets"].clone();
-            if global_view::portable_fixed_readback_shape(&isolated) {
+            if global_view::portable_fixed_readback_shape(&isolated)
+                || global_view::portable_fixed_readback_shape_rows(&isolated, 3)
+            {
                 return Err(
                     CreateRejection::new(CreateRejectionCode::ContractUnverified)
                         .with("contract", "update_portable_fixed_global_view_8_0_0"),
@@ -69,7 +85,7 @@ impl VersionedDashboardSnapshot {
 }
 
 /// Exact target metadata independently confirmed from a portable catalog binding.
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct FixedGlobalViewItem {
     pub hostid: String,
     pub key: String,
@@ -84,6 +100,8 @@ pub(in crate::create) struct ScopedCreate {
     card: String,
     top_host: String,
     top_names: Vec<String>,
+    clickhouse_items: Vec<String>,
+    clickhouse_update: Option<ClickHouseUpdate>,
     evidence: Evidence,
     attempted: AtomicBool,
 }
@@ -101,6 +119,51 @@ struct Evidence {
 enum Profile {
     Plain(ItemKind),
     InheritedMetrics(template_metrics::Evidence),
+    ClickHouseReference(template_metrics::Evidence),
+}
+
+pub(in crate::create) enum FixedRows {
+    Create,
+    Update(usize),
+    ClickHouseUpdate(ClickHouseUpdate, usize),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::create) enum ClickHouseChange {
+    RebindHost,
+    Grow,
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::create) struct ClickHouseUpdate {
+    pub change: ClickHouseChange,
+    pub with_clock: bool,
+}
+
+impl ClickHouseUpdate {
+    pub(in crate::create) fn contract(self) -> &'static str {
+        match (self.change, self.with_clock) {
+            (ClickHouseChange::RebindHost, false) => CLICKHOUSE_UPDATE_CONTRACT,
+            (ClickHouseChange::RebindHost, true) => CLICKHOUSE_UPDATE_CLOCK_CONTRACT,
+            (ClickHouseChange::Grow, false) => "update_portable_fixed_clickhouse_growth_8_0_0",
+            (ClickHouseChange::Grow, true) => {
+                "update_portable_fixed_clickhouse_growth_with_clock_8_0_0"
+            }
+        }
+    }
+
+    pub(in crate::create) fn ready(self) -> bool {
+        match (self.change, self.with_clock) {
+            (ClickHouseChange::RebindHost, false) => CLICKHOUSE_UPDATE_LAB_VERIFIED,
+            (ClickHouseChange::RebindHost, true) => CLICKHOUSE_UPDATE_CLOCK_LAB_VERIFIED,
+            (ClickHouseChange::Grow, false) => CLICKHOUSE_GROWTH_LAB_VERIFIED,
+            (ClickHouseChange::Grow, true) => CLICKHOUSE_GROWTH_CLOCK_LAB_VERIFIED,
+        }
+    }
+}
+
+pub(in crate::create) fn is_clickhouse_reference(binding: &FixedGlobalViewItem) -> bool {
+    binding.template_identity.is_some() && binding.key.starts_with("clickhouse.")
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -124,6 +187,18 @@ const ITEM_FIELDS: &[&str] = &[
     "delay",
     "valuemapid",
     "interfaceid",
+];
+const REFERENCE_ITEM_FIELDS: &[&str] = &[
+    "itemid",
+    "hostid",
+    "key_",
+    "units",
+    "value_type",
+    "status",
+    "state",
+    "flags",
+    "type",
+    "templateid",
 ];
 
 fn number(value: &Value) -> Option<u64> {
@@ -183,12 +258,30 @@ fn matches_binding(item: &Value, id: &str, binding: &FixedGlobalViewItem) -> boo
         )
 }
 
+pub(in crate::create) async fn historical_clickhouse_binding(
+    reader: &ReadOnlyGateway,
+    id: &str,
+    next: &FixedGlobalViewItem,
+) -> crate::Result<Option<FixedGlobalViewItem>> {
+    let Some(row) = template_metrics::read_identity_row(reader, id, REFERENCE_ITEM_FIELDS).await?
+    else {
+        return Ok(None);
+    };
+    let Some(hostid) = positive_id(&row["hostid"]) else {
+        return Ok(None);
+    };
+    let mut previous = next.clone();
+    previous.hostid = hostid.to_owned();
+    Ok(matches_binding(&row, id, &previous).then_some(previous))
+}
+
 async fn read_evidence(
     reader: &ReadOnlyGateway,
     bindings: &BTreeMap<String, FixedGlobalViewItem>,
     card: &str,
     top_host: &str,
     top_names: &[String],
+    clickhouse_items: &[String],
 ) -> crate::Result<Option<Evidence>> {
     if !graph_8_0::exact_version(&reader.capabilities().version)
         || !reader.matches_live_version().await?
@@ -201,19 +294,31 @@ async fn read_evidence(
     if role.super_admin {
         return Ok(None);
     }
+    let standard_ids = bindings
+        .keys()
+        .filter(|id| !clickhouse_items.contains(id))
+        .collect::<Vec<_>>();
     let mut items = reader
         .bounded_inventory_rows(
             ReadMethod::ItemGet,
             json!({
-                "itemids": bindings.keys().collect::<Vec<_>>(),
+                "itemids": standard_ids,
                 "webitems": true,
                 "output": ITEM_FIELDS,
                 "selectPreprocessing": ["type"],
             }),
-            bindings.len(),
+            standard_ids.len(),
             true,
         )
         .await?;
+    for id in clickhouse_items {
+        let Some(row) =
+            template_metrics::read_identity_row(reader, id, REFERENCE_ITEM_FIELDS).await?
+        else {
+            return Ok(None);
+        };
+        items.push(row);
+    }
     items.sort_by(|left, right| left["itemid"].as_str().cmp(&right["itemid"].as_str()));
     if items.len() != bindings.len()
         || items
@@ -250,12 +355,17 @@ async fn read_evidence(
                 .iter()
                 .zip(bindings.values())
                 .filter(|(item, _)| item["itemid"] != card),
+            clickhouse_items,
         )
         .await?
         else {
             return Ok(None);
         };
-        Profile::InheritedMetrics(proof)
+        if !clickhouse_items.is_empty() {
+            Profile::ClickHouseReference(proof)
+        } else {
+            Profile::InheritedMetrics(proof)
+        }
     };
     let hostids = items
         .iter()
@@ -334,12 +444,40 @@ impl ScopedCreate {
             Profile::Plain(ItemKind::Trapper) => TRAPPER_CONTRACT,
             Profile::Plain(ItemKind::ActiveAgent) => ACTIVE_AGENT_CONTRACT,
             Profile::InheritedMetrics(_) => TEMPLATE_METRICS_CONTRACT,
+            Profile::ClickHouseReference(_) => self
+                .clickhouse_update
+                .map_or(CLICKHOUSE_REFERENCE_CONTRACT, ClickHouseUpdate::contract),
         }
+    }
+
+    pub(in crate::create) fn matches_clickhouse_update_scope(&self, with_clock: bool) -> bool {
+        self.clickhouse_update.is_some_and(|update| {
+            update.with_clock == with_clock
+                && self.contract() == update.contract()
+                && update.ready()
+        })
+    }
+
+    pub(in crate::create) fn clickhouse_update_item(
+        &self,
+        itemid: &str,
+    ) -> Option<(&str, &str, &str)> {
+        self.clickhouse_update?;
+        if !self.clickhouse_items.iter().any(|id| id == itemid) {
+            return None;
+        }
+        let binding = self.bindings.get(itemid)?;
+        let host = self
+            .evidence
+            .hosts
+            .iter()
+            .find(|host| host["hostid"] == binding.hostid)?;
+        Some((&binding.hostid, host["name"].as_str()?, &binding.key))
     }
 
     pub(in crate::create) async fn recheck(&self, reader: &ReadOnlyGateway) -> bool {
         matches!(
-            read_evidence(reader, &self.bindings, &self.card, &self.top_host, &self.top_names).await,
+            read_evidence(reader, &self.bindings, &self.card, &self.top_host, &self.top_names, &self.clickhouse_items).await,
             Ok(Some(current)) if current == self.evidence
         )
     }
@@ -359,7 +497,42 @@ impl ReadWriteGateway {
         local_fingerprint: &str,
         name: &str,
     ) -> Result<VerifiedDashboardCreate, CreateRejection> {
-        let contract = if bindings
+        self.verify_eight_zero_portable_fixed_global_view_rows(
+            document,
+            bindings,
+            connection_id,
+            local_fingerprint,
+            name,
+            FixedRows::Create,
+        )
+        .await
+    }
+
+    pub(in crate::create) async fn verify_eight_zero_portable_fixed_global_view_rows(
+        &self,
+        document: &Value,
+        bindings: BTreeMap<String, FixedGlobalViewItem>,
+        connection_id: &str,
+        local_fingerprint: &str,
+        name: &str,
+        rows: FixedRows,
+    ) -> Result<VerifiedDashboardCreate, CreateRejection> {
+        let row_count = match rows {
+            FixedRows::Create => 2,
+            FixedRows::Update(count) | FixedRows::ClickHouseUpdate(_, count) => count,
+        };
+        let clickhouse_update = match rows {
+            FixedRows::ClickHouseUpdate(update, _) => Some(update),
+            _ => None,
+        };
+        let clickhouse_items = bindings
+            .iter()
+            .filter(|(_, binding)| is_clickhouse_reference(binding))
+            .map(|(id, _)| id.clone())
+            .collect::<Vec<_>>();
+        let contract = if !clickhouse_items.is_empty() {
+            clickhouse_update.map_or(CLICKHOUSE_REFERENCE_CONTRACT, ClickHouseUpdate::contract)
+        } else if bindings
             .values()
             .any(|binding| binding.template_identity.is_some())
         {
@@ -374,31 +547,62 @@ impl ReadWriteGateway {
         if !context.is_live_authenticated()
             || !graph_8_0::exact_version(&context.capabilities().version)
             || !is_valid_dashboard_name(name)
+            || match rows {
+                FixedRows::Create => {
+                    !clickhouse_items.is_empty() && !CLICKHOUSE_REFERENCE_LAB_VERIFIED
+                }
+                FixedRows::Update(_) => !clickhouse_items.is_empty(),
+                FixedRows::ClickHouseUpdate(update, _) => {
+                    !update.ready()
+                        || !matches!(
+                            (update.change, row_count, clickhouse_items.len()),
+                            (_, 2, 1) | (ClickHouseChange::Grow, 3, 2)
+                        )
+                }
+            }
         {
             return Err(unverified());
         }
         let global_view::PortableFixedSources {
             item_value,
-            graph_items: [first, second],
+            graph_items,
             top_host,
             top_names,
-        } = global_view::portable_fixed_sources(document).ok_or_else(unverified)?;
+        } = global_view::portable_fixed_sources(document, row_count).ok_or_else(unverified)?;
         let card = bindings.get(&item_value).ok_or_else(unverified)?;
-        let graph_first = bindings.get(&first).ok_or_else(unverified)?;
-        let graph_second = bindings.get(&second).ok_or_else(unverified)?;
-        if bindings.len() != 3
-            || item_value == first
-            || item_value == second
-            || graph_first.hostid == graph_second.hostid
+        let graph_hosts = graph_items
+            .iter()
+            .map(|id| bindings.get(id).map(|binding| binding.hostid.as_str()))
+            .collect::<Option<BTreeSet<_>>>()
+            .ok_or_else(unverified)?;
+        if !matches!(row_count, 2 | 3)
+            || bindings.len() != row_count + 1
+            || graph_items.contains(&item_value)
+            || graph_hosts.len() != row_count
             || card.hostid != top_host
-            || (graph_first.hostid != top_host && graph_second.hostid != top_host)
+            || !graph_hosts.contains(top_host.as_str())
+            || clickhouse_items
+                .iter()
+                .any(|id| !graph_items.contains(id) || bindings[id].hostid == top_host)
+            || (row_count == 3
+                && clickhouse_update.is_none()
+                && bindings
+                    .values()
+                    .any(|binding| binding.template_identity.is_some()))
         {
             return Err(unverified());
         }
-        let evidence = read_evidence(self.reader(), &bindings, &item_value, &top_host, &top_names)
-            .await
-            .map_err(|_| unverified())?
-            .ok_or_else(unverified)?;
+        let evidence = read_evidence(
+            self.reader(),
+            &bindings,
+            &item_value,
+            &top_host,
+            &top_names,
+            &clickhouse_items,
+        )
+        .await
+        .map_err(|_| unverified())?
+        .ok_or_else(unverified)?;
         if !evidence
             .top_columns
             .first()
@@ -428,6 +632,8 @@ impl ReadWriteGateway {
                 card: item_value,
                 top_host,
                 top_names,
+                clickhouse_items,
+                clickhouse_update,
                 evidence,
                 attempted: AtomicBool::new(false),
             }),

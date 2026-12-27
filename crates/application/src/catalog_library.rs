@@ -36,13 +36,19 @@ pub fn inspect_template_file(
     name: &str,
     bytes: &[u8],
 ) -> Option<Result<Vec<ImportedTemplate>, ImportError>> {
-    let syntax = match name.rsplit_once('.')?.1.to_ascii_lowercase().as_str() {
-        "yaml" | "yml" => ExportSyntax::Yaml,
-        "json" => ExportSyntax::Json,
-        "xml" => ExportSyntax::Xml,
-        _ => return None,
-    };
+    let syntax = export_syntax(name)?;
     Some(zdashstitch_template_import::import_templates(bytes, syntax))
+}
+
+pub(crate) fn export_syntax(name: &str) -> Option<ExportSyntax> {
+    Some(
+        match name.rsplit_once('.')?.1.to_ascii_lowercase().as_str() {
+            "yaml" | "yml" => ExportSyntax::Yaml,
+            "json" => ExportSyntax::Json,
+            "xml" => ExportSyntax::Xml,
+            _ => return None,
+        },
+    )
 }
 
 #[derive(Debug, Serialize)]
@@ -218,6 +224,18 @@ impl CatalogLibrary {
             .rev()
             .map(VersionedTemplate::summary)
             .collect())
+    }
+
+    /// Resolve a batch against one read of the versioned library.
+    pub(crate) fn versioned_catalogs(
+        &self,
+    ) -> Result<impl Iterator<Item = (u32, zdashstitch_core::formats::MetricCatalog)>, WorkcopyError>
+    {
+        Ok(self
+            .load()?
+            .entries
+            .into_iter()
+            .map(|entry| (entry.version, entry.template.catalog)))
     }
 
     /// Opens exactly the catalog version selected by the consumer, including

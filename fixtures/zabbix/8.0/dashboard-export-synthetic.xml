@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<zabbix_export>
+    <version>8.0</version>
+    <dashboards>
+        <dashboard>
+            <name>Synthetic</name>
+            <pages>
+                <page>
+                    <widgets>
+                        <widget>
+                            <type>clock</type>
+                            <width>12</width>
+                            <height>4</height>
+                        </widget>
+                        <widget>
+                            <type>svggraph</type>
+                            <x>12</x>
+                            <width>30</width>
+                            <height>5</height>
+                            <fields>
+                                <field>
+                                    <type>ITEM</type>
+                                    <name>ds.0.itemids.0</name>
+                                    <value>
+                                        <host>synthetic</host>
+                                        <key>example.count[1]</key>
+                                    </value>
+                                </field>
+                            </fields>
+                        </widget>
+                    </widgets>
+                </page>
+            </pages>
+        </dashboard>
+        <dashboard>
+            <name>Other</name>
+            <pages>
+                <page>
+                    <name>Unchanged</name>
+                </page>
+            </pages>
+        </dashboard>
+    </dashboards>
+</zabbix_export>

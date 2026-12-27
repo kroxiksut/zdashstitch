@@ -1199,7 +1199,30 @@ fn allows_third_role_slot(
                 series.iter().all(|series| preserves_source(&series.hosts))
             }
             Widget::ItemValue { hosts, .. } => preserves_source(hosts),
-            Widget::Zabbix { .. } => false,
+            Widget::Zabbix {
+                registry_state,
+                fields,
+                ..
+            } => {
+                *registry_state == RegistryState::Known
+                    && fields.iter().all(|field| {
+                        field.registry_state == RegistryState::Known
+                            && !field.name.ends_with("._reference")
+                            && match &field.value {
+                                ZabbixWidgetFieldValue::Host {
+                                    role, selection, ..
+                                } => role != id || *selection == Selection::Slot,
+                                ZabbixWidgetFieldValue::Metric { hosts, .. } => {
+                                    preserves_source(hosts)
+                                }
+                                ZabbixWidgetFieldValue::LldInstance { .. }
+                                | ZabbixWidgetFieldValue::DynamicPattern { .. } => false,
+                                ZabbixWidgetFieldValue::Integer { .. }
+                                | ZabbixWidgetFieldValue::String { .. } => true,
+                                ZabbixWidgetFieldValue::Unresolved { .. } => false,
+                            }
+                    })
+            }
         })
 }
 
@@ -1249,6 +1272,67 @@ fn third_role_slot_preserves_named_sibling_bindings() {
     series[0].hosts.selection = Selection::All;
     series[0].hosts.slot_id = None;
     assert!(!allows_third_role_slot(&dashboard, &previous, &requested));
+}
+
+#[cfg(test)]
+#[test]
+#[allow(clippy::expect_used)]
+fn third_role_slot_requires_known_fixed_widget_sources_and_no_channels() {
+    let document = serde_json::json!({
+        "id":"draft","name":"Draft","kind":"global","pages":[
+            {"id":"page","name":"Page","widgets":[
+                {"type":"zabbix","id":"graph","name":"Graph","widget_type":"svggraph",
+                "registry_state":"known","layout":{"mode":"fixed","x":0,"y":0,"w":18,"h":4},
+                "fields":[{"name":"ds.0.itemids.0","field_type":4,"registry_state":"known",
+                    "value":{"kind":"metric","catalog":"catalog","metric":"metric",
+                    "hosts":{"role":"nodes","selection":"slot","slot_id":"node-a"}}}]}
+            ]}
+        ]
+    });
+    let old = serde_json::from_value(serde_json::json!({
+        "nodes":{"cardinality":"many","slots":["node-a","node-b"]}
+    }))
+    .expect("old named role");
+    let new = serde_json::from_value(serde_json::json!({
+        "nodes":{"cardinality":"many","slots":["node-a","node-b","node-c"]}
+    }))
+    .expect("grown role");
+    let dashboard = serde_json::from_value(document.clone()).expect("fixed fixture");
+    assert!(allows_third_role_slot(&dashboard, &old, &new));
+    for (path, value) in [
+        (
+            "/pages/0/widgets/0/registry_state",
+            serde_json::json!("unknown"),
+        ),
+        (
+            "/pages/0/widgets/0/fields/0/registry_state",
+            serde_json::json!("unknown"),
+        ),
+        (
+            "/pages/0/widgets/0/fields/0/name",
+            serde_json::json!("ds.0.itemids.0._reference"),
+        ),
+        (
+            "/pages/0/widgets/0/fields/0/value",
+            serde_json::json!({
+            "kind":"dynamic_pattern","value":"*","role":"nodes"}),
+        ),
+        (
+            "/pages/0/widgets/0/fields/0/value/hosts",
+            serde_json::json!({
+            "role":"nodes","selection":"all"}),
+        ),
+    ] {
+        let mut changed = document.clone();
+        *changed.pointer_mut(path).expect("fixture path") = value;
+        let dashboard = serde_json::from_value(changed).expect("negative fixture");
+        assert!(!allows_third_role_slot(&dashboard, &old, &new), "{path}");
+    }
+    let reordered = serde_json::from_value(serde_json::json!({
+        "nodes":{"cardinality":"many","slots":["node-b","node-a","node-c"]}
+    }))
+    .expect("reordered role");
+    assert!(!allows_third_role_slot(&dashboard, &old, &reordered));
 }
 
 fn reference_conflict() -> WorkcopyError {

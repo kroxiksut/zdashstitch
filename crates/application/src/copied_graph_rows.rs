@@ -170,7 +170,7 @@ fn item_sources<'a>(
                         || field.name.ends_with(".dataset_type")
                         || is_row_field(&field.name)
                 })
-                && inspect_fields(sibling, fields)
+                && inspect_fields(sibling, fields, false)
                     .is_ok_and(|rows| validate(&rows, roles, catalogs).is_ok())
             {
                 choices.push(ItemProvider {
@@ -273,7 +273,7 @@ pub(crate) fn inspect(
     source_hosts: &[GraphHostLabel],
 ) -> Option<CopiedGraphRows> {
     let fields = graph_fields(widget)?;
-    let outcome = inspect_fields(widget, fields)
+    let outcome = inspect_fields(widget, fields, observed)
         .and_then(|datasets| validate(&datasets, roles, catalogs).map(|()| datasets))
         .and_then(|datasets| observed.then_some(datasets).ok_or("version"));
     Some(match outcome {
@@ -332,9 +332,45 @@ pub(crate) fn inspect(
     })
 }
 
+// These exact settings belong to the independently observed fixed Global view
+// Graph. They are retained verbatim by a row edit. The general 8.0 registry
+// deliberately does not admit arbitrary values for them.
+fn fixed_global_view_setting(field: &ZabbixWidgetField) -> bool {
+    match (field.name.as_str(), field.field_type, &field.value) {
+        (
+            "lefty" | "righty" | "axisx" | "legend" | "ds.0.dataset_type",
+            0,
+            FieldValue::Integer { value: 0 },
+        ) => true,
+        ("show_hostnames", 0, FieldValue::Integer { value: 1 }) => true,
+        ("time_period.from", 1, FieldValue::String { value }) => value == "now-1h",
+        ("time_period.to", 1, FieldValue::String { value }) => value == "now",
+        ("reference", 1, FieldValue::String { value }) => valid_code(value),
+        _ => false,
+    }
+}
+
+fn fixed_global_view_settings(widget: &Widget, fields: &[ZabbixWidgetField]) -> bool {
+    matches!(
+        widget,
+        Widget::Zabbix {
+            header: Some(zdashstitch_core::formats::WidgetHeader::Hidden),
+            ..
+        }
+    ) && fields
+        .iter()
+        .filter(|field| fixed_global_view_setting(field))
+        .count()
+        == 9
+        && fields
+            .iter()
+            .all(|field| fixed_global_view_setting(field) || row_dataset(&field.name) == Some(0))
+}
+
 fn inspect_fields(
     widget: &Widget,
     fields: &[ZabbixWidgetField],
+    observed: bool,
 ) -> Result<Vec<GraphDatasetRows>, &'static str> {
     let Widget::Zabbix {
         registry_state: RegistryState::Known,
@@ -345,6 +381,7 @@ fn inspect_fields(
     };
     let registry = AdapterProfile::V8_0.widget_capabilities();
     let rule = registry.find("svggraph").ok_or("unknown")?;
+    let fixed_view = observed && fixed_global_view_settings(widget, fields);
     let mut names = BTreeSet::new();
     let mut datasets = BTreeMap::<usize, Dataset>::new();
     for field in fields {
@@ -352,8 +389,9 @@ fn inspect_fields(
             return Err("ambiguous");
         }
         if field.registry_state != RegistryState::Known
-            || !WidgetFieldType::try_from(field.field_type)
+            || !(WidgetFieldType::try_from(field.field_type)
                 .is_ok_and(|kind| rule.knows_field(&field.name, kind))
+                || (fixed_view && fixed_global_view_setting(field)))
         {
             return Err("unknown");
         }

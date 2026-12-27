@@ -395,7 +395,9 @@ async fn fixed_graph_ports_fresh_rows_with_headers_and_requires_target_binding_a
             {"id":"cpu","name":"CPU","selector":{"kind":"key","value":"synthetic.metric[cpu]"},
                 "units":"%","value_type":"numeric_float","origin":"host_item"},
             {"id":"latency","name":"Latency","selector":{"kind":"key","value":"synthetic.metric[latency]"},
-                "units":"s","value_type":"numeric_float","origin":"host_item"}
+                "units":"s","value_type":"numeric_float","origin":"host_item"},
+            {"id":"requests","name":"Requests","selector":{"kind":"key","value":"synthetic.metric[requests]"},
+                "units":"requests","value_type":"numeric_unsigned","origin":"host_item"}
         ]
     }))
     .expect("catalog for the two host items returned by the mock");
@@ -626,5 +628,95 @@ async fn fixed_graph_ports_fresh_rows_with_headers_and_requires_target_binding_a
     .await;
     assert_eq!(sources.as_array().map(Vec::len), Some(4));
     assert!(!sources.to_string().contains("\"itemid\""));
+
+    // The verified fixed conversion retains all unchanged Graph settings while
+    // allowing a third explicitly named slot to be added in its local editor.
+    let editor = format!("{portable_path}/pages/{}", string(&page["id"]));
+    let current = request(&app, "GET", &editor, None, StatusCode::OK).await;
+    let graph_id = string(&graph["id"]);
+    let inspected = &current["copied_graph_rows"][graph_id];
+    assert_eq!(inspected["state"], "editable", "{}", inspected["reason"]);
+    let mut datasets = inspected["datasets"].clone();
+    let rows = datasets[0]["rows"]
+        .as_array_mut()
+        .expect("fixed Graph rows");
+    assert_eq!(rows.len(), 2);
+    let mut extra = rows[1].clone();
+    assert!(rows.iter().all(|row| row["metric_id"] != "requests"));
+    extra["metric_id"] = json!("requests");
+    extra["hosts"]["slot_id"] = json!("third");
+    extra["color"] = json!("00AA77");
+    rows.push(extra);
+    let mut roles = project["roles"].clone();
+    roles["nodes"]["slots"]
+        .as_array_mut()
+        .expect("named slots")
+        .push(json!("third"));
+    let choices = widgets
+        .iter()
+        .map(|widget| {
+            let mut choice = json!({"kind":"preserved","widget_id":widget["id"]});
+            if widget["id"] == graph_id {
+                choice["graph_rows"] = datasets.clone();
+            }
+            choice
+        })
+        .collect::<Vec<_>>();
+    let lease = request(
+        &app,
+        "POST",
+        &format!("{editor}/edit-session"),
+        Some(json!({"take_over":false})),
+        StatusCode::OK,
+    )
+    .await;
+    let token = string(&lease["token"]);
+    let (status, grown) = app
+        .editor_call(
+            &editor,
+            token,
+            json!({
+                "expected_revision":current["revision"],"page":{"name":page["name"],
+                    "display_period":page["display_period"],"catalogs":draft["catalog_versions"],
+                    "roles":roles,"widgets":choices}
+            }),
+        )
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "growth editor: {} {:?}",
+        grown["code"],
+        grown["params"]
+    );
+    assert_eq!(grown["copied_graph_rows"][graph_id]["datasets"], datasets);
+    let grown_widgets = grown["bundle"]["project"]["root"]["widgets"]
+        .as_array()
+        .expect("widgets");
+    for (before, after) in widgets.iter().zip(grown_widgets) {
+        if before["id"] != graph_id {
+            assert_eq!(before, after);
+        } else {
+            let settings = |widget: &Value| {
+                widget["fields"]
+                    .as_array()
+                    .expect("fields")
+                    .iter()
+                    .filter(|field| {
+                        !string(&field["name"]).starts_with("ds.0.itemids.")
+                            && !string(&field["name"]).starts_with("ds.0.color.")
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(settings(before), settings(after));
+        }
+    }
+    app.reopen().await;
+    let reopened = request(&app, "GET", &editor, None, StatusCode::OK).await;
+    assert_eq!(
+        reopened["copied_graph_rows"][graph_id]["datasets"],
+        datasets
+    );
     assert_reads_only(&app.methods());
 }

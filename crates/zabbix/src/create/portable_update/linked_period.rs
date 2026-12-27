@@ -81,6 +81,7 @@ impl ReadWriteGateway {
             repeats_append: false,
             access: None,
             previous_mixed_sources: Some(previous_sources),
+            fixed_clock_append: None,
         })
     }
 }

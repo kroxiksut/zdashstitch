@@ -594,6 +594,12 @@ impl WorkcopyService {
                     || same_copied_three_page_created_dashboard_state(&baseline, &snapshot)
                     || same_copied_clock_created_dashboard_state(&baseline, &snapshot)
                     || same_copied_graph_period_created_dashboard_state(&baseline, &snapshot)
+                    || PortableUpdateReadback::UpdatedFixedGlobalViewGraph
+                        .fingerprint(&baseline)
+                        .is_some_and(|expected| {
+                            PortableUpdateReadback::UpdatedFixedGlobalViewGraph
+                                .matches_fingerprint(&snapshot, &expected)
+                        })
                 {
                     return Ok(("current", None));
                 }
@@ -740,6 +746,7 @@ impl WorkcopyService {
             return Ok(());
         };
         let source = entry.source.as_ref().ok_or_else(unverified)?;
+        let append = entry.is_fixed_clock_append();
         let crate::publish_journal::JournalTarget::ExistingDashboard { dashboardid, .. } =
             &entry.target
         else {
@@ -762,8 +769,19 @@ impl WorkcopyService {
                 .find(|entry| entry.state.deployment_id == *deployment_id)
                 .ok_or_else(unverified)
         };
-        if load_entry()?.state.last_operation_id == entry.operation_id {
+        if entry.fixed_clock_projection_committed {
             return Ok(());
+        }
+        let commit_append = || {
+            if append {
+                crate::publish_journal::PublishJournal::new(self.store.root_path())
+                    .commit_fixed_clock_projection(&entry.operation_id)
+                    .map_err(|error| WorkcopyError::new(error.code()))?;
+            }
+            Ok(())
+        };
+        if load_entry()?.state.last_operation_id == entry.operation_id {
+            return commit_append();
         }
         if !reader
             .matches_live_version()
@@ -793,10 +811,17 @@ impl WorkcopyService {
             .ok_or_else(unverified)?;
         let state = &mut stored.state;
         if state.last_operation_id == entry.operation_id {
-            return Ok(());
+            return commit_append();
         }
-        if state.project_id != source.local_id
-            || state.source_revision > source.revision
+        if (!append
+            && (state.project_id != source.local_id || state.source_revision > source.revision))
+            || (append
+                && (state.project_id == source.local_id
+                    || stored.mixed_title_baseline.is_some()
+                    || !matches!(state.dashboard.pages.as_slice(), [page] if page.widgets.len() == 8)
+                    || stored.raw_snapshot["pages"]
+                        .as_array()
+                        .is_none_or(|pages| pages.len() != 1)))
             || state.connection_id != entry.connection_id
             || stored.endpoint_fingerprint != entry.endpoint_fingerprint
             || state.target_server_version != entry.server_version
@@ -828,7 +853,9 @@ impl WorkcopyService {
             }
             _ => {}
         }
-        state.source_revision = source.revision;
+        if !append {
+            state.source_revision = source.revision;
+        }
         state.last_operation_id = entry.operation_id.clone();
         state.last_verified_at = verified_at(entry)?;
         state.dashboard.fingerprint = snapshot.fingerprint().to_owned();
@@ -885,7 +912,8 @@ impl WorkcopyService {
         stored.mixed_title_baseline = next_bundle
             .map(|bundle| bundle.bind(state, &stored.endpoint_fingerprint))
             .transpose()?;
-        persist_entries(&self.store, &entries)
+        persist_entries(&self.store, &entries)?;
+        commit_append()
     }
 }
 

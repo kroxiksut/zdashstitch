@@ -14,6 +14,87 @@ const FIXTURES: [(ExportSyntax, &str); 3] = [
     (ExportSyntax::Xml, XML),
 ];
 
+/// Use the same converted document for all writers. Independent conversion
+/// runs can generate different identifiers for the legacy source.
+#[test]
+#[ignore = "set ZDASHSTITCH_MAMONSU_REFERENCE_DIR to both sets of converted Mamonsu 3.3.0 Linux files"]
+fn mamonsu_linux_330_converted_by_zabbix_800() -> Result<(), Box<dyn std::error::Error>> {
+    let root = std::path::PathBuf::from(std::env::var("ZDASHSTITCH_MAMONSU_REFERENCE_DIR")?);
+    let mut baseline = None;
+    for (syntax, extension) in [
+        (ExportSyntax::Json, "json"),
+        (ExportSyntax::Yaml, "yaml"),
+        (ExportSyntax::Xml, "xml"),
+    ] {
+        let input = std::fs::read(root.join(format!("mam-80-converted.{extension}")))?;
+        assert_eq!(
+            import_templates(&input, syntax).err().map(|e| e.code()),
+            Some("duplicate_metric")
+        );
+        let input = std::fs::read(root.join(format!("mam-80-unique.{extension}")))?;
+        let templates = import_templates(&input, syntax)?;
+        let [template] = templates.as_slice() else {
+            panic!("expected one template")
+        };
+        assert_eq!(
+            template.catalog.source.export_format_version.as_deref(),
+            Some("8.0")
+        );
+        assert_eq!(template.discovery_rules.len(), 8);
+        assert_eq!(
+            template
+                .discovery_rules
+                .iter()
+                .map(|r| r.prototype_ids.len())
+                .sum::<usize>(),
+            29
+        );
+        let metrics = &template.catalog.metrics;
+        assert_eq!(metrics.len(), 177);
+        assert_eq!(
+            metrics
+                .iter()
+                .filter(|m| m.origin == MetricOrigin::LldPrototype)
+                .count(),
+            29
+        );
+        for key in [
+            "pgsql.server_mode",
+            "pgsql.connections[active]",
+            "pgsql.bgwriter[buffers_clean]",
+            "pgsql.transactions[committed]",
+        ] {
+            assert!(
+                metrics
+                    .iter()
+                    .any(|m| m.origin == MetricOrigin::TemplateItem
+                        && m.selector == MetricSelector::Key(key.into()))
+            );
+        }
+        assert!(
+            template
+                .discovery_rules
+                .iter()
+                .any(|r| r.key == "pgsql.database.discovery[]")
+        );
+        if let Some(expected) = &baseline {
+            assert!(&templates == expected, "catalog mismatch for {extension}");
+        } else {
+            baseline = Some(templates);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn repeated_mamonsu_item_id_never_silently_overwrites_a_metric() {
+    let item =
+        serde_json::json!({"key":"pgsql.server_mode","name":"Server mode","uuid":"ab".repeat(16)});
+    let raw = serde_json::json!({"zabbix_export":{"version":"8.0","templates":[
+        {"template":"Example","items":vec![item;14]}]}});
+    reject(&raw.to_string(), ExportSyntax::Json, "duplicate_metric");
+}
+
 fn parse(input: &str, syntax: ExportSyntax) -> Vec<ImportedTemplate> {
     import_templates(input.as_bytes(), syntax).unwrap_or_else(|error| panic!("{syntax:?}: {error}"))
 }

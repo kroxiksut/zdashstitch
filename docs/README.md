@@ -55,6 +55,7 @@ The maintainer's current execution queue is local and intentionally ignored as `
 ### Governance and evidence
 
 - [`DOC_GOVERNANCE.md`](DOC_GOVERNANCE.md) — document authority and status rules.
+- [Native dashboard file tests for 8.0](dashboard_files_8_0_tests_ru.md) — lab imports, host replacement, structural edits and separate Mamonsu tests (Russian).
 - [`MVP_TRACEABILITY.md`](MVP_TRACEABILITY.md) — R0 mapping, renumbered on 2026-10-24, from product use cases to P0–P6 tasks, G0–G6 gates and acceptance evidence.
 - [`traceability_v06.md`](traceability_v06.md) — unresolved findings and coverage matrix.
 - [`../IMPLEMENTATION_LOG.md`](../IMPLEMENTATION_LOG.md) — factual completed work and evidence.

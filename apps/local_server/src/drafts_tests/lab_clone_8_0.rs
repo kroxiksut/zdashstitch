@@ -39,6 +39,220 @@ async fn proxy(
         .unwrap_or_else(|| panic!("API method"));
     let dashboard_create = method == "dashboard.create";
     let dashboard_update = method == "dashboard.update";
+    if let Some(fixture) = lab
+        .extended
+        .as_ref()
+        .filter(|f| f["clickhouse_reference"] == true)
+    {
+        assert_ne!(
+            method, "usermacro.get",
+            "reference proof must not read macros"
+        );
+        assert!(body["params"].get("selectMacros").is_none());
+        let lineage = fixture["reference_lineage"]
+            .as_object()
+            .unwrap_or_else(|| panic!("named ClickHouse lineages"));
+        let check_chain = |slot: &str| {
+            for field in ["host", "leaf", "master", "parent", "master_parent"] {
+                let id = lineage.get(slot).and_then(|chain| chain[field].as_str());
+                assert!(
+                    id.is_some_and(|id| id != "0" && zdashstitch_zabbix::is_zabbix_id(id)),
+                    "incomplete ClickHouse lineage {slot}.{field}"
+                );
+            }
+        };
+        check_chain("prior");
+        let update = &fixture["portable_update"];
+        if update.is_object() {
+            check_chain("next");
+            let prior = &fixture["reference_lineage"]["prior"];
+            let next = &fixture["reference_lineage"]["next"];
+            assert_eq!(prior["host"], update["old_hostid"]);
+            assert_eq!(prior["leaf"], update["old_itemid"]);
+            assert_eq!(next["host"], update["hostid"]);
+            assert_eq!(next["leaf"], update["itemid"]);
+        }
+        let params = &body["params"];
+        let nonempty_ids = |key| params[key].as_array().is_some_and(|ids| !ids.is_empty());
+        let host_inventory = params["hostids"]
+            .as_array()
+            .is_some_and(|hosts| lineage.values().any(|chain| hosts.contains(&chain["host"])));
+        if method == "host.get" {
+            assert!(
+                nonempty_ids("hostids")
+                    || nonempty_ids("groupids")
+                    || params == &json!({"output": ["hostid"], "limit": 1})
+                    || params == &json!({"output": ["hostid", "host", "name", "status"]})
+                    || params["search"]
+                        .as_object()
+                        .is_some_and(|search| !search.is_empty()),
+                "unfiltered host inventory: output {:?}, limit {:?}",
+                params["output"],
+                params["limit"]
+            );
+            const HOST_FIELDS: &[&str] = &[
+                "hostid",
+                "host",
+                "name",
+                "status",
+                "maintenance_status",
+                "monitored_by",
+                "proxyid",
+                "proxy_groupid",
+                "assigned_proxyid",
+                "tls_connect",
+            ];
+            assert!(
+                params["countOutput"] == true
+                    || params["output"].as_array().is_some_and(|fields| fields
+                        .iter()
+                        .all(|field| HOST_FIELDS.iter().any(|name| field == *name)))
+            );
+            assert!(params.as_object().is_some_and(|params| params.iter().all(|(key, value)| {
+                match key.as_str() {
+                    "hostids" | "groupids" | "output" | "limit" | "countOutput"
+                    | "search" | "searchByAny" | "searchWildcardsEnabled" | "sortfield" => true,
+                    "selectParentTemplates" => matches!(value,
+                        Value::Array(fields) if fields.iter().all(|field| field == "templateid" || field == "name")),
+                    "selectHostGroups" => value == &json!(["name"]),
+                    "selectInterfaces" if !host_inventory && nonempty_ids("hostids") => {
+                        value == &json!(["interfaceid", "type", "useip", "ip", "dns", "port"])
+                    }
+                    _ => false,
+                }
+            })), "unexpected ClickHouse host selector");
+        }
+        if method == "item.get" {
+            assert!(
+                nonempty_ids("hostids")
+                    || nonempty_ids("itemids")
+                    || params == &json!({"output": ["itemid"], "limit": 1})
+                    || params
+                        == &json!({
+                            "output": ["itemid", "hostid", "key_", "name", "value_type"], "limit": 1
+                        }),
+                "unfiltered item inventory: output {:?}, limit {:?}",
+                params["output"],
+                params["limit"]
+            );
+            let fields = params["output"].as_array();
+            assert!(params["countOutput"] == true || fields.is_some());
+            let forbidden = [
+                "url",
+                "query_fields",
+                "headers",
+                "http_proxy",
+                "follow_redirects",
+                "username",
+                "password",
+                "ssl_key_password",
+                "posts",
+                "authtype",
+            ];
+            assert!(fields.is_none_or(|fields| {
+                fields
+                    .iter()
+                    .all(|field| !forbidden.iter().any(|name| field == *name))
+            }));
+            let references_requested = |keys: &[&str]| {
+                params["itemids"].as_array().is_some_and(|ids| {
+                    lineage
+                        .values()
+                        .any(|chain| keys.iter().any(|key| ids.contains(&chain[*key])))
+                })
+            };
+            let exact_target = references_requested(&["leaf", "master"]);
+            let exact_reference =
+                exact_target || references_requested(&["parent", "master_parent"]);
+            if exact_reference || host_inventory {
+                assert!(
+                    fields.is_none_or(|fields| fields.iter().all(|field| field != "name_resolved"))
+                );
+            }
+            if host_inventory {
+                const INVENTORY: &[&str] = &[
+                    "itemid",
+                    "hostid",
+                    "key_",
+                    "name",
+                    "value_type",
+                    "units",
+                    "flags",
+                    "templateid",
+                    "status",
+                ];
+                assert!(
+                    params["countOutput"] == true
+                        || fields.is_some_and(|fields| {
+                            fields
+                                .iter()
+                                .all(|field| INVENTORY.iter().any(|name| field == *name))
+                        })
+                );
+                assert!(
+                    params
+                        .as_object()
+                        .is_some_and(|params| params.iter().all(|(key, value)| {
+                            match key.as_str() {
+                                "hostids" | "output" | "webitems" | "sortfield" | "limit"
+                                | "countOutput" => true,
+                                "selectDiscoveryData" => {
+                                    value == &json!(["parent_itemid", "key_", "status"])
+                                }
+                                _ => false,
+                            }
+                        })),
+                    "unexpected ClickHouse item inventory selector"
+                );
+            }
+            // Source conversion can also read a shared template item by ID.
+            // The chosen host rows and the exact publication lineage reads use
+            // only identity metadata.
+            if exact_target
+                || (exact_reference
+                    && (params["limit"] == 2
+                        || lab
+                            .fixed_update
+                            .lock()
+                            .unwrap_or_else(|_| panic!("Update scope"))
+                            .is_some()))
+            {
+                let identity = [
+                    "itemid",
+                    "hostid",
+                    "key_",
+                    "units",
+                    "value_type",
+                    "status",
+                    "state",
+                    "flags",
+                    "type",
+                    "templateid",
+                    "uuid",
+                    "master_itemid",
+                ];
+                assert!(
+                    params["countOutput"] == true
+                        || fields.is_some_and(|fields| {
+                            fields
+                                .iter()
+                                .all(|field| identity.iter().any(|name| field == *name))
+                        }),
+                    "unexpected ClickHouse identity output fields: {fields:?}"
+                );
+                assert!(
+                    params
+                        .as_object()
+                        .is_some_and(|params| params.keys().all(|key| {
+                            matches!(
+                                key.as_str(),
+                                "itemids" | "webitems" | "output" | "limit" | "countOutput"
+                            )
+                        }))
+                );
+            }
+        }
+    }
     let replace_fixture = lab
         .extended
         .as_ref()
@@ -256,6 +470,39 @@ async fn proxy(
         .await
         .unwrap_or_else(|_| panic!("lab JSON-RPC envelope"));
     portable_fixed_update::observe_read(&lab, method, &body["params"], &mut envelope);
+    if let Some(fixture) = lab
+        .extended
+        .as_ref()
+        .filter(|f| f["clickhouse_reference"] == true)
+        && method == "item.get"
+        && let Some(rows) = envelope["result"].as_array_mut()
+    {
+        let prior = &fixture["reference_lineage"]["prior"];
+        let next = &fixture["reference_lineage"]["next"];
+        for item in rows {
+            match lab.changed_evidence.load(Ordering::SeqCst) {
+                106 if item["itemid"] == prior["leaf"] && item.get("master_itemid").is_some() => {
+                    item["master_itemid"] = prior["master_parent"].clone();
+                }
+                107 if item["itemid"] == prior["master_parent"] && item.get("uuid").is_some() => {
+                    item["uuid"] = json!("0123456789abcdef0123456789abcdef");
+                }
+                108 if item["itemid"] == prior["master_parent"] && item.get("hostid").is_some() => {
+                    item["hostid"] = prior["host"].clone();
+                }
+                117 if item["itemid"] == next["leaf"] && item.get("master_itemid").is_some() => {
+                    item["master_itemid"] = prior["master"].clone();
+                }
+                122 if item["itemid"] == next["master_parent"] && item.get("uuid").is_some() => {
+                    item["uuid"] = json!("fedcba9876543210fedcba9876543210");
+                }
+                123 if item["itemid"] == next["master_parent"] && item.get("hostid").is_some() => {
+                    item["hostid"] = next["host"].clone();
+                }
+                _ => {}
+            }
+        }
+    }
     if let Some(fixture) = lab
         .extended
         .as_ref()

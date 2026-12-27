@@ -21,7 +21,6 @@ use crate::{
 use std::sync::atomic::{AtomicBool, Ordering};
 
 mod composition;
-#[cfg(test)]
 pub(in crate::create) mod fixed_clock_append;
 mod fixed_global_view;
 mod linked_period;
@@ -139,6 +138,7 @@ pub enum PortableUpdateReadback {
     },
     UpdatedGraph,
     UpdatedFixedGlobalViewGraph,
+    AppendedFixedGlobalViewClockPage,
     UpdatedOrdinaryLinkedGraph,
     UpdatedGraphAndItemReferences,
     UpdatedGraphAndItemGeometry,
@@ -295,6 +295,9 @@ impl PortableUpdateReadback {
         }
         if *self == Self::UpdatedFixedGlobalViewGraph {
             return fixed_global_view::fingerprint(snapshot);
+        }
+        if *self == Self::AppendedFixedGlobalViewClockPage {
+            return fixed_clock_append::fingerprint(snapshot);
         }
         if *self == Self::ExpandedRepeatedRole {
             return repeated_growth::observation_fingerprint(snapshot);
@@ -495,6 +498,7 @@ impl PortableUpdateReadback {
         let (page, first_widget, count) = match *self {
             Self::Exact
             | Self::UpdatedFixedGlobalViewGraph
+            | Self::AppendedFixedGlobalViewClockPage
             | Self::UpdatedOrdinaryLinkedGraph
             | Self::UpdatedGraphAndItemReferences
             | Self::UpdatedGraphAndItemGeometry
@@ -608,6 +612,7 @@ pub struct VerifiedPortableUpdate {
     repeats_append: bool,
     access: Option<ScopedAccessUpdate>,
     previous_mixed_sources: Option<graph_8_0::GraphEvidence>,
+    fixed_clock_append: Option<fixed_clock_append::ScopedAppend>,
 }
 
 struct ScopedAccessUpdate {
@@ -690,6 +695,17 @@ impl VerifiedPortableUpdate {
 
     pub fn differences(&self) -> &[PortableUpdateDifference] {
         &self.differences
+    }
+
+    /// Host ID, visible host name and item key already verified for a scoped
+    /// ClickHouse row. The UI can describe the change without another item read.
+    pub fn fixed_clickhouse_preview_item(&self, itemid: &str) -> Option<(&str, &str, &str)> {
+        self.graphs.iter().find_map(|graph| {
+            graph
+                .scoped_portable_fixed
+                .as_ref()?
+                .clickhouse_update_item(itemid)
+        })
     }
 
     pub const fn repeats_append(&self) -> bool {
@@ -2089,6 +2105,7 @@ fn differences(
         PortableUpdateReadback::AppendedBlueprint
         | PortableUpdateReadback::AppendedBlueprintAt { .. }
         | PortableUpdateReadback::UpdatedFixedGlobalViewGraph
+        | PortableUpdateReadback::AppendedFixedGlobalViewClockPage
         | PortableUpdateReadback::UpdatedOrdinaryLinkedGraph
         | PortableUpdateReadback::UpdatedLinkedPeriod => None,
         PortableUpdateReadback::LinkedComposition { .. }
@@ -2343,6 +2360,7 @@ impl ReadWriteGateway {
                 attempted: AtomicBool::new(false),
             }),
             previous_mixed_sources,
+            fixed_clock_append: None,
         })
     }
 
@@ -2831,6 +2849,7 @@ impl ReadWriteGateway {
             repeats_append,
             access: None,
             previous_mixed_sources,
+            fixed_clock_append: None,
         })
     }
 
@@ -2842,8 +2861,17 @@ impl ReadWriteGateway {
         use DashboardPublishOutcome::*;
         let target = &update.target;
         let fixed = update.readback == PortableUpdateReadback::UpdatedFixedGlobalViewGraph;
+        let fixed_with_clock = fixed
+            && target.raw_api_document()["pages"]
+                .as_array()
+                .is_some_and(|pages| pages.len() == 2);
+        let append = update.readback == PortableUpdateReadback::AppendedFixedGlobalViewClockPage;
         if (fixed && (!self.portable_fixed_update_contract_ready() || update.graphs.len() != 2))
-            || (!fixed && target.check_portable_update_scope().is_err())
+            || (append
+                && (!self.portable_fixed_clock_append_contract_ready()
+                    || update.fixed_clock_append.is_none()
+                    || !update.graphs.is_empty()))
+            || (!fixed && !append && target.check_portable_update_scope().is_err())
             || !self
                 .portable_target_is_editable(target.dashboard_id())
                 .await
@@ -2851,6 +2879,11 @@ impl ReadWriteGateway {
             return FailedBeforeSend;
         }
         let context = self.publication_context();
+        if let Some(proof) = &update.fixed_clock_append
+            && !proof.recheck(self).await
+        {
+            return FailedBeforeSend;
+        }
         if let Some(access) = &update.access
             && (access.authority != context.binding_fingerprint()
                 || !context.is_live_authenticated()
@@ -2861,7 +2894,8 @@ impl ReadWriteGateway {
         for graph in &update.graphs {
             if fixed {
                 if graph.authority_fingerprint() != context.binding_fingerprint()
-                    || !fixed_global_view::recheck_sources(graph, self.reader()).await
+                    || !fixed_global_view::recheck_sources(graph, self.reader(), fixed_with_clock)
+                        .await
                 {
                     return FailedBeforeSend;
                 }
@@ -2885,6 +2919,7 @@ impl ReadWriteGateway {
             update.readback,
             PortableUpdateReadback::UpdatedLinkedPeriod
                 | PortableUpdateReadback::UpdatedFixedGlobalViewGraph
+                | PortableUpdateReadback::AppendedFixedGlobalViewClockPage
                 | PortableUpdateReadback::UpdatedGraph
                 | PortableUpdateReadback::UpdatedOrdinaryLinkedGraph
         ) && !self
@@ -2899,6 +2934,11 @@ impl ReadWriteGateway {
                 .await
         };
         let matches_target = |current: &VersionedDashboardSnapshot| {
+            if append {
+                return fixed_global_view::fingerprint(target).is_some_and(|expected| {
+                    fixed_global_view::fingerprint(current).as_deref() == Some(&expected)
+                });
+            }
             if fixed || update.readback == PortableUpdateReadback::UpdatedOrdinaryLinkedGraph {
                 return update.readback.fingerprint(target).is_some_and(|expected| {
                     update.readback.matches_fingerprint(current, &expected)
@@ -2908,7 +2948,7 @@ impl ReadWriteGateway {
         };
         match read().await {
             Ok(Some(current))
-                if (fixed || current.check_portable_update_scope().is_ok())
+                if (fixed || append || current.check_portable_update_scope().is_ok())
                     && matches_target(&current) => {}
             Ok(_) => return Conflict,
             Err(_) => return FailedBeforeSend,
@@ -2917,6 +2957,10 @@ impl ReadWriteGateway {
             .access
             .as_ref()
             .is_some_and(|access| access.attempted.swap(true, Ordering::AcqRel))
+            || update
+                .fixed_clock_append
+                .as_ref()
+                .is_some_and(|proof| !proof.reserve_send())
             || !update.graphs.iter().all(|graph| {
                 if fixed {
                     return fixed_global_view::reserve_send(graph);

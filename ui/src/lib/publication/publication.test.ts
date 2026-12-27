@@ -11,7 +11,7 @@ import { catalogs, createI18n, type MessageId } from '../i18n';
 import type { OfflineDashboard, PortablePageWidget } from '../library/client';
 import { createHttpPublicationClient, createMemoryPublicationClient, publicationFailure, type PortableDeploymentLink, type PortableLinkStatus } from './client';
 import { EVIDENCE_CODES, JOURNAL_STATES, PUBLICATION_ERROR_CODES, evidenceText, intentText, publicationCodeText, resultBody, STATE_LABEL } from './messages';
-import { canCheckPublishedRoleGrowth, canCheckRepeatedGraphTitle, canPrepareWithHistory, deploymentSlotStatus, portableAppendWidget, supportsPortableAppendSelection, usesPrivateCopiedGraphPairCreate, usesPrivateFixedGlobalViewCreate, usesPrivateMixedCreate, zabbixDashboardUrl, type JournalEntry, type JournalList } from './model';
+import { allowsPortableUpdateIntent, canCheckPublishedRoleGrowth, canCheckRepeatedGraphTitle, canPrepareWithHistory, deploymentSlotStatus, fixedGlobalViewGraphRowCount, portableAppendWidget, supportsPortableAppendSelection, usesPrivateCopiedGraphPairCreate, usesPrivateMixedCreate, zabbixDashboardUrl, type JournalEntry, type JournalList } from './model';
 import PortableLinkedActions from './PortableLinkedActions.svelte';
 import PortableLinkedStatus from './PortableLinkedStatus.svelte';
 import PortablePublication from './PortablePublication.svelte';
@@ -24,7 +24,7 @@ import WriteStep from './WriteStep.svelte';
 const i18n = createI18n('ru');
 const en = createI18n('en');
 
-it('shows private-only access for the fixed Global view layout on 8.0.0', () => {
+it('offers private Create for two fixed Global view rows and blocks Create after growth', () => {
   const field = (name: string, field_type: number, value: Record<string, unknown>) =>
     ({ name, field_type, registry_state: 'known', value });
   const graphFields = [
@@ -48,13 +48,21 @@ it('shows private-only access for the fixed Global view layout on 8.0.0', () => 
     local_id: 'db-fixed', revision: 1, bundle: { catalogs: {}, project: { kind: 'dashboard', catalogs: [], roles: {},
       root: { id: 'db-fixed', name: 'Global view', pages: [{ id: 'page', name: '', widgets: pageWidgets }] } } }
   });
-  const view = (pageWidgets: PortablePageWidget[], version: string) => usesPrivateFixedGlobalViewCreate(draftWithWidgets(pageWidgets), version);
-  expect(view([...widgets].reverse(), '8.0.0')).toBe(true);
-  expect(view(widgets, '8.0.1')).toBe(false);
-  expect(view(widgets.slice(0, -1), '8.0.0')).toBe(false);
+  const view = (pageWidgets: PortablePageWidget[], version: string) => fixedGlobalViewGraphRowCount(draftWithWidgets(pageWidgets), version);
+  expect(view([...widgets].reverse(), '8.0.0')).toBe(2);
+  expect(view(widgets, '8.0.1')).toBeNull();
+  expect(view(widgets.slice(0, -1), '8.0.0')).toBeNull();
   const withGraph = (replacement: PortablePageWidget) => widgets.map(candidate => candidate === graph ? replacement : candidate);
-  expect(view(withGraph(widget('svggraph', 32, undefined, graphFields)), '8.0.0')).toBe(false);
-  expect(view(withGraph(widget('svggraph', 32, 'hidden', graphFields.slice(0, 3))), '8.0.0')).toBe(false);
+  expect(view(withGraph(widget('svggraph', 32, undefined, graphFields)), '8.0.0')).toBeNull();
+  expect(view(withGraph(widget('svggraph', 32, 'hidden', graphFields.slice(0, 3))), '8.0.0')).toBeNull();
+  const thirdColor = field('ds.0.color.2', 1, { kind: 'string', value: '00AA77' });
+  const grown = withGraph(widget('svggraph', 32, 'hidden', [
+    ...graphFields, field('ds.0.itemids.2', 4, { kind: 'metric' }), thirdColor
+  ]));
+  expect(view(grown, '8.0.0')).toBe(3);
+  expect(view(withGraph(widget('svggraph', 32, 'hidden', [
+    ...graphFields, field('ds.0.itemids.2', 4, { kind: 'dynamic_pattern' }), thirdColor
+  ])), '8.0.0')).toBeNull();
 
   const profile: ConnectionProfile = {
     local_id: 'test-connection', mode: 'read_write', context_generation: 1, name: 'Test server',
@@ -69,7 +77,23 @@ it('shows private-only access for the fixed Global view layout on 8.0.0', () => 
   } }).body;
   const fixed = screen(draftWithWidgets(widgets));
   expect(fixed).toContain(en.t('publication.access.private_mixed_create'));
+  expect(fixed).toContain(en.t('publication.target.name'));
   expect(fixed).not.toContain(en.t('publication.portable.choose_target'));
+
+  const threeRows = screen(draftWithWidgets(grown));
+  expect(threeRows).toContain(en.t('publication.portable.fixed_graph_create_unavailable'));
+  expect(threeRows).not.toContain(en.t('publication.target.name'));
+  expect(threeRows).not.toContain(en.t('publication.portable.choose_target'));
+  const grownRows = view(grown, '8.0.0');
+  const canUpdate = allowsPortableUpdateIntent(grownRows, 'update_created');
+  const canEditAccess = allowsPortableUpdateIntent(grownRows, 'change_access');
+  const linked = render(PortableLinkedActions, { props: {
+    i18n: en, slotStatus: 'without_repeat_slots', url: null, canUpdate, canEditAccess, disabled: false,
+    onupdate: () => {}, oneditaccess: () => {}
+  } }).body;
+  expect(linked).toContain(en.t('publication.portable.update_created'));
+  expect(linked).not.toContain(en.t('publication.access.edit'));
+  expect(allowsPortableUpdateIntent(grownRows, 'append_widgets')).toBe(false);
 
   const pair = [0, 8].map(x => ({ ...widget('svggraph', x, undefined, graphFields), id: `graph-${x}` }));
   const copied = screen(draftWithWidgets(pair));

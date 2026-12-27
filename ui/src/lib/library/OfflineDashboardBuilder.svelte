@@ -5,7 +5,8 @@
   import PortablePublication from '../publication/PortablePublication.svelte';
   import type { RecoveryStore } from '../publication/store.svelte';
   import { createCatalogClient, type OfflineDashboard, type OfflinePageSummary, type LibraryPageSummary } from './client';
-  import { dashboardPagePath, draftPath, internalLinkPath } from '../shell/router';
+  import { dashboardPagePath, draftPath } from '../shell/router';
+  import { guardEditorNavigation } from './navigation-guard';
   import { durationText } from '../shell/format';
   import { choosePageSource, loadPageSources, missingPageSources, reconcilePageSource } from './page-source-selection';
   import SensitivePreview from './SensitivePreview.svelte';
@@ -113,39 +114,7 @@
     }, () => { librarySourcesLoading = false; librarySourcesFailed = true; });
   });
 
-  onMount(() => {
-    const currentPath = location.pathname;
-    let bypass = false;
-    const beforeUnload = (event: BeforeUnloadEvent): void => {
-      if (dirty || busy) { event.preventDefault(); event.returnValue = ''; }
-    };
-    const clicked = (event: MouseEvent): void => {
-      const anchor = event.target instanceof Element ? event.target.closest('a') : null;
-      if (!anchor) return;
-      const path = internalLinkPath(anchor, location.origin, event);
-      if (path === null || path === location.pathname || bypass || (!dirty && !busy)) return;
-      event.preventDefault(); event.stopImmediatePropagation();
-      if (window.confirm(i18n.t('offline_dashboard.leave_dirty'))) { bypass = true; anchor.click(); }
-    };
-    const popped = (event: PopStateEvent): void => {
-      if (bypass) { bypass = false; return; }
-      if (!dirty && !busy) return;
-      const target = location.pathname;
-      history.pushState(null, '', currentPath);
-      event.stopImmediatePropagation();
-      if (window.confirm(i18n.t('offline_dashboard.leave_dirty'))) {
-        bypass = true; history.replaceState(null, '', target); window.dispatchEvent(new PopStateEvent('popstate'));
-      }
-    };
-    window.addEventListener('beforeunload', beforeUnload);
-    window.addEventListener('popstate', popped, true);
-    document.addEventListener('click', clicked, true);
-    return () => {
-      window.removeEventListener('beforeunload', beforeUnload);
-      window.removeEventListener('popstate', popped, true);
-      document.removeEventListener('click', clicked, true);
-    };
-  });
+  onMount(() => guardEditorNavigation(() => dirty || busy, () => i18n.t('offline_dashboard.leave_dirty')));
 
   function move(index: number, offset: number): void {
     const next = index + offset;
