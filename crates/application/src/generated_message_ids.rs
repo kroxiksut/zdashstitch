@@ -1971,9 +1971,12 @@ impl MessageId {
     pub const PUBLICATION_PORTABLE_APPEND_PAGE: Self = Self("publication.portable.append_page");
     pub const PUBLICATION_PORTABLE_APPEND_SELECTED: Self = Self("publication.portable.append_selected");
     pub const PUBLICATION_PORTABLE_APPEND_WIDGET: Self = Self("publication.portable.append_widget");
+    pub const PUBLICATION_PORTABLE_BINDING_AMBIGUOUS: Self = Self("publication.portable.binding_ambiguous");
     pub const PUBLICATION_PORTABLE_BINDING_CHANGED: Self = Self("publication.portable.binding_changed");
     pub const PUBLICATION_PORTABLE_BINDING_CHECK_FAILED: Self = Self("publication.portable.binding_check_failed");
     pub const PUBLICATION_PORTABLE_BINDING_IDENTITY_UNAVAILABLE: Self = Self("publication.portable.binding_identity_unavailable");
+    pub const PUBLICATION_PORTABLE_BINDING_INCOMPATIBLE: Self = Self("publication.portable.binding_incompatible");
+    pub const PUBLICATION_PORTABLE_BINDING_INCOMPATIBLE_UNITS: Self = Self("publication.portable.binding_incompatible_units");
     pub const PUBLICATION_PORTABLE_BINDING_INVENTORY_TRUNCATED: Self = Self("publication.portable.binding_inventory_truncated");
     pub const PUBLICATION_PORTABLE_BINDING_MISSING: Self = Self("publication.portable.binding_missing");
     pub const PUBLICATION_PORTABLE_BINDING_MISSING_AT: Self = Self("publication.portable.binding_missing_at");
@@ -4606,9 +4609,12 @@ impl MessageId {
         Self::PUBLICATION_PORTABLE_APPEND_PAGE,
         Self::PUBLICATION_PORTABLE_APPEND_SELECTED,
         Self::PUBLICATION_PORTABLE_APPEND_WIDGET,
+        Self::PUBLICATION_PORTABLE_BINDING_AMBIGUOUS,
         Self::PUBLICATION_PORTABLE_BINDING_CHANGED,
         Self::PUBLICATION_PORTABLE_BINDING_CHECK_FAILED,
         Self::PUBLICATION_PORTABLE_BINDING_IDENTITY_UNAVAILABLE,
+        Self::PUBLICATION_PORTABLE_BINDING_INCOMPATIBLE,
+        Self::PUBLICATION_PORTABLE_BINDING_INCOMPATIBLE_UNITS,
         Self::PUBLICATION_PORTABLE_BINDING_INVENTORY_TRUNCATED,
         Self::PUBLICATION_PORTABLE_BINDING_MISSING,
         Self::PUBLICATION_PORTABLE_BINDING_MISSING_AT,

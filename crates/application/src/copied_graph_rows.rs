@@ -12,7 +12,10 @@ use zdashstitch_core::formats::{
 };
 use zdashstitch_zabbix::{AdapterProfile, WidgetFieldType};
 
-use crate::workcopy::WorkcopyError;
+use crate::{
+    direct_graph_rows::{CopiedRowFields, DirectGraphRow, declared_slot},
+    workcopy::WorkcopyError,
+};
 
 // This is the current independently verified publication shape, not an
 // editing limit or a claim about Zabbix's limits.
@@ -171,6 +174,7 @@ fn item_sources<'a>(
                         || is_row_field(&field.name)
                 })
                 && inspect_fields(sibling, fields, false)
+                    .and_then(|rows| editor_datasets(&rows))
                     .is_ok_and(|rows| validate(&rows, roles, catalogs).is_ok())
             {
                 choices.push(ItemProvider {
@@ -274,6 +278,7 @@ pub(crate) fn inspect(
 ) -> Option<CopiedGraphRows> {
     let fields = graph_fields(widget)?;
     let outcome = inspect_fields(widget, fields, observed)
+        .and_then(|rows| editor_datasets(&rows))
         .and_then(|datasets| validate(&datasets, roles, catalogs).map(|()| datasets))
         .and_then(|datasets| observed.then_some(datasets).ok_or("version"));
     Some(match outcome {
@@ -367,11 +372,11 @@ fn fixed_global_view_settings(widget: &Widget, fields: &[ZabbixWidgetField]) -> 
             .all(|field| fixed_global_view_setting(field) || row_dataset(&field.name) == Some(0))
 }
 
-fn inspect_fields(
+fn inspect_fields<'a>(
     widget: &Widget,
-    fields: &[ZabbixWidgetField],
+    fields: &'a [ZabbixWidgetField],
     observed: bool,
-) -> Result<Vec<GraphDatasetRows>, &'static str> {
+) -> Result<Vec<DirectGraphRow<'a>>, &'static str> {
     let Widget::Zabbix {
         registry_state: RegistryState::Known,
         ..
@@ -431,21 +436,13 @@ fn inspect_fields(
         match (property, position, &field.value) {
             ("dataset_type", None, FieldValue::Integer { value: 0 }) => target.explicit = true,
             ("dataset_type" | "hosts" | "items", _, _) => return Err("patterns"),
-            (
-                "itemids",
-                Some(position),
-                FieldValue::Metric {
-                    catalog,
-                    metric,
-                    hosts,
-                },
-            ) => {
-                target.items.insert(position, (catalog, metric, hosts));
+            ("itemids", Some(position), FieldValue::Metric { .. }) => {
+                target.items.insert(position, field);
             }
             ("itemids", _, FieldValue::LldInstance { .. }) => return Err("lld"),
             ("itemids", _, _) => return Err("source"),
             ("color", Some(position), FieldValue::String { value }) if valid_color(value) => {
-                target.colors.insert(position, value);
+                target.colors.insert(position, field);
             }
             ("color", _, _) => return Err("ambiguous"),
             (_, None, FieldValue::Integer { .. } | FieldValue::String { .. }) => {}
@@ -456,37 +453,70 @@ fn inspect_fields(
     {
         return Err("ambiguous");
     }
-    datasets
-        .into_iter()
-        .map(|(dataset, source)| {
-            if !source.explicit
-                || source.items.is_empty()
-                || !source.items.keys().copied().eq(0..source.items.len())
-                || !source.colors.keys().eq(source.items.keys())
-            {
+    let mut rows = Vec::new();
+    for (dataset, source) in datasets {
+        if !source.explicit
+            || source.items.is_empty()
+            || !source.items.keys().copied().eq(0..source.items.len())
+            || !source.colors.keys().eq(source.items.keys())
+        {
+            return Err("ambiguous");
+        }
+        for ((order, item), (_, color)) in source.items.into_iter().zip(source.colors) {
+            let FieldValue::Metric {
+                catalog,
+                metric,
+                hosts,
+            } = &item.value
+            else {
+                return Err("source");
+            };
+            let FieldValue::String { value } = &color.value else {
                 return Err("ambiguous");
-            }
-            let rows = source
-                .items
-                .into_iter()
-                .zip(source.colors)
-                .map(|((_, (catalog, metric, hosts)), (_, color))| GraphRow {
-                    catalog_id: catalog.clone(),
-                    metric_id: metric.clone(),
-                    hosts: hosts.clone(),
-                    color: color.clone(),
-                })
-                .collect();
-            Ok(GraphDatasetRows { dataset, rows })
-        })
-        .collect()
+            };
+            rows.push(DirectGraphRow {
+                order,
+                catalog,
+                metric,
+                hosts,
+                color: Some(value),
+                copied: Some(CopiedRowFields {
+                    dataset,
+                    item,
+                    color,
+                }),
+            });
+        }
+    }
+    Ok(rows)
+}
+
+fn editor_datasets(rows: &[DirectGraphRow<'_>]) -> Result<Vec<GraphDatasetRows>, &'static str> {
+    let mut datasets: Vec<GraphDatasetRows> = Vec::new();
+    for row in rows {
+        let fields = row.copied.as_ref().ok_or("ambiguous")?;
+        if row.order == 0 {
+            datasets.push(GraphDatasetRows {
+                dataset: fields.dataset,
+                rows: Vec::new(),
+            });
+        }
+        let current = datasets.last_mut().ok_or("ambiguous")?;
+        current.rows.push(GraphRow {
+            catalog_id: row.catalog.to_owned(),
+            metric_id: row.metric.to_owned(),
+            hosts: row.hosts.clone(),
+            color: row.color.ok_or("ambiguous")?.to_owned(),
+        });
+    }
+    Ok(datasets)
 }
 
 #[derive(Default)]
 struct Dataset<'a> {
     explicit: bool,
-    items: BTreeMap<usize, (&'a String, &'a String, &'a HostSelection)>,
-    colors: BTreeMap<usize, &'a String>,
+    items: BTreeMap<usize, &'a ZabbixWidgetField>,
+    colors: BTreeMap<usize, &'a ZabbixWidgetField>,
 }
 
 fn index(input: &str) -> Option<usize> {
@@ -515,17 +545,12 @@ fn validate(
 ) -> Result<(), &'static str> {
     let mut sources = BTreeSet::new();
     for row in datasets.iter().flat_map(|dataset| &dataset.rows) {
-        let slot = row
-            .hosts
-            .slot_id
-            .as_deref()
-            .filter(|slot| {
-                row.hosts.selection == Selection::Slot
-                    && roles
-                        .get(&row.hosts.role)
-                        .and_then(|role| role.slots.as_ref())
-                        .is_some_and(|known| known.iter().any(|value| value == slot))
-            })
+        if row.hosts.selection != Selection::Slot {
+            return Err("source");
+        }
+        let slot = roles
+            .get(&row.hosts.role)
+            .and_then(|role| declared_slot(role, row.hosts.slot_id.as_deref()))
             .ok_or("source")?;
         let metric = catalogs
             .get(&row.catalog_id)
@@ -601,55 +626,88 @@ pub(crate) fn apply(
         return Err(reject("ambiguous"));
     }
     validate(&patch, roles, catalogs).map_err(reject)?;
+    let original_rows = inspect_fields(widget, fields, true).map_err(reject)?;
+    if editor_datasets(&original_rows).map_err(reject)? != expected {
+        return Err(reject("ambiguous"));
+    }
     if expected == patch {
         return Ok(());
+    }
+    let mut replacements = BTreeMap::new();
+    for row in original_rows {
+        let original = row.copied.ok_or_else(|| reject("ambiguous"))?;
+        let dataset = patch
+            .get(original.dataset)
+            .ok_or_else(|| reject("ambiguous"))?;
+        let desired = dataset.rows.get(row.order);
+        replacements.insert(original.item.name.as_str(), desired.map(item_value));
+        replacements.insert(original.color.name.as_str(), desired.map(color_value));
+    }
+    let mut additions = BTreeMap::new();
+    for (before, after) in expected.iter().zip(&patch) {
+        if after.rows.len() <= before.rows.len() {
+            continue;
+        }
+        // Keep new sources next to their dataset in the physical field order.
+        let last = fields
+            .iter()
+            .rfind(|field| row_dataset(&field.name) == Some(after.dataset))
+            .ok_or_else(|| reject("ambiguous"))?;
+        let prefix = format!("ds.{}", after.dataset);
+        let mut added = Vec::new();
+        for (order, row) in after.rows.iter().enumerate().skip(before.rows.len()) {
+            added.push(ZabbixWidgetField {
+                name: format!("{prefix}.itemids.{order}"),
+                field_type: 4,
+                registry_state: RegistryState::Known,
+                value: item_value(row),
+            });
+            added.push(ZabbixWidgetField {
+                name: format!("{prefix}.color.{order}"),
+                field_type: 1,
+                registry_state: RegistryState::Known,
+                value: color_value(row),
+            });
+        }
+        additions.insert(last.name.as_str(), added);
+    }
+    let mut result = Vec::with_capacity(fields.len());
+    for field in fields {
+        match replacements.remove(field.name.as_str()) {
+            Some(None) => {}
+            Some(Some(value)) => result.push(ZabbixWidgetField {
+                value,
+                ..field.clone()
+            }),
+            None => result.push(field.clone()),
+        }
+        if let Some(rows) = additions.remove(field.name.as_str()) {
+            result.extend(rows);
+        }
+    }
+    let actual = inspect_fields(widget, &result, true)
+        .and_then(|rows| editor_datasets(&rows))
+        .map_err(reject)?;
+    if !replacements.is_empty() || !additions.is_empty() || actual != patch {
+        return Err(reject("ambiguous"));
     }
     let Widget::Zabbix { fields, .. } = widget else {
         return Err(reject("unknown"));
     };
-    let amended: BTreeSet<_> = expected
-        .iter()
-        .zip(&patch)
-        .filter_map(|(before, after)| (before != after).then_some(before.dataset))
-        .collect();
-    let mut replacements = BTreeMap::new();
-    for dataset in patch
-        .into_iter()
-        .filter(|dataset| amended.contains(&dataset.dataset))
-    {
-        let mut rows = Vec::with_capacity(dataset.rows.len() * 2);
-        let prefix = format!("ds.{}", dataset.dataset);
-        for (index, row) in dataset.rows.into_iter().enumerate() {
-            rows.push(ZabbixWidgetField {
-                name: format!("{prefix}.itemids.{index}"),
-                field_type: 4,
-                registry_state: RegistryState::Known,
-                value: FieldValue::Metric {
-                    catalog: row.catalog_id,
-                    metric: row.metric_id,
-                    hosts: row.hosts,
-                },
-            });
-            rows.push(ZabbixWidgetField {
-                name: format!("{prefix}.color.{index}"),
-                field_type: 1,
-                registry_state: RegistryState::Known,
-                value: FieldValue::String { value: row.color },
-            });
-        }
-        replacements.insert(dataset.dataset, rows);
-    }
-    let mut result = Vec::with_capacity(fields.len());
-    for field in std::mem::take(fields) {
-        match row_dataset(&field.name) {
-            Some(dataset) if amended.contains(&dataset) => {
-                if let Some(rows) = replacements.remove(&dataset) {
-                    result.extend(rows);
-                }
-            }
-            _ => result.push(field),
-        }
-    }
     *fields = result;
     Ok(())
+}
+
+fn item_value(row: &GraphRow) -> FieldValue {
+    FieldValue::Metric {
+        catalog: row.catalog_id.clone(),
+        metric: row.metric_id.clone(),
+        hosts: row.hosts.clone(),
+    }
+}
+
+fn color_value(row: &GraphRow) -> FieldValue {
+    FieldValue::String {
+        value: row.color.clone(),
+    }
 }

@@ -6,7 +6,7 @@ use ring::{hmac, rand::SystemRandom};
 use serde_json::{Value, json};
 
 use super::{
-    FixedGlobalViewItem, ITEM_FIELDS, REFERENCE_ITEM_FIELDS, ReadMethod, ReadOnlyGateway, number,
+    DIRECT_ITEM_FIELDS, FixedGlobalViewItem, ITEM_FIELDS, ReadMethod, ReadOnlyGateway, number,
     positive_id,
 };
 
@@ -45,15 +45,30 @@ const INHERITED_FIELDS: &[&str] = &[
 ];
 
 #[derive(PartialEq, Eq)]
-pub(super) struct Evidence([u8; 32]);
+pub(super) struct Evidence {
+    details: [u8; 32],
+    masters: Vec<MasterIdentity>,
+}
 
-/// Verify the passive agent and each dependent chain. The ClickHouse path
-/// checks only reference identity; the separate legacy path checks collection
-/// settings for one static HTTP → JSONPath chain.
+#[derive(PartialEq, Eq)]
+struct MasterIdentity {
+    item: Value,
+    template: Value,
+}
+
+struct DependentProof {
+    rows: [Value; 5],
+    master: MasterIdentity,
+}
+
+/// Read the concrete source class before opening either proof of a dependent
+/// chain. The write scope separately determines whether its reference identity
+/// suffices or the static HTTP → JSONPath collection settings must be verified.
 pub(super) async fn verify<'a>(
     reader: &ReadOnlyGateway,
     graph: impl Iterator<Item = (&'a Value, &'a FixedGlobalViewItem)>,
-    clickhouse_items: &[String],
+    reference_ids: &[String],
+    previous: Option<&Evidence>,
 ) -> crate::Result<Option<Evidence>> {
     if !LAB_CONTRACT_VERIFIED {
         return Ok(None);
@@ -65,7 +80,21 @@ pub(super) async fn verify<'a>(
     let Some((agent, agent_binding)) = agents.next() else {
         return Ok(None);
     };
-    if agents.next().is_some() || rows.len() != 1 + clickhouse_items.len().max(1) {
+    if agents.next().is_some()
+        || rows.len() != 1 + reference_ids.len().max(1)
+        || rows.iter().any(|(row, binding)| {
+            binding.template_identity.is_none()
+                || positive_id(&row["templateid"]).is_none()
+                || match number(&row["type"]) {
+                    Some(0) => reference_ids.iter().any(|id| row["itemid"] == *id),
+                    Some(18) => {
+                        !reference_ids.is_empty()
+                            && !reference_ids.iter().any(|id| row["itemid"] == *id)
+                    }
+                    _ => true,
+                }
+        })
+    {
         return Ok(None);
     }
     let Some((agent_template, _)) = &agent_binding.template_identity else {
@@ -83,28 +112,35 @@ pub(super) async fn verify<'a>(
         return Ok(None);
     };
     let mut evidence = vec![agent, agent_parent, agent_host];
-    for (dependent, binding) in rows
+    let mut masters = Vec::new();
+    for (index, (dependent, binding)) in rows
         .into_iter()
         .filter(|(row, _)| number(&row["type"]) != Some(0))
+        .enumerate()
     {
         let Some((template, _)) = &binding.template_identity else {
             return Ok(None);
         };
-        let reference_only = !clickhouse_items.is_empty();
-        if template.eq_ignore_ascii_case(agent_template)
-            || number(&dependent["type"]) != Some(18)
-            || (reference_only && !clickhouse_items.iter().any(|id| dependent["itemid"] == *id))
-        {
+        let reference_only = !reference_ids.is_empty();
+        if template.eq_ignore_ascii_case(agent_template) {
             return Ok(None);
         }
-        let Some(chain) =
-            dependent_evidence(reader, dependent, binding, &agent_owner, reference_only).await?
+        let Some(chain) = dependent_evidence(
+            reader,
+            dependent,
+            binding,
+            &agent_owner,
+            reference_only,
+            previous.and_then(|evidence| evidence.masters.get(index)),
+        )
+        .await?
         else {
             return Ok(None);
         };
-        evidence.extend(chain);
+        evidence.extend(chain.rows);
+        masters.push(chain.master);
     }
-    Ok(commitment(&evidence))
+    Ok(commitment(&evidence).map(|details| Evidence { details, masters }))
 }
 
 async fn dependent_evidence(
@@ -113,7 +149,8 @@ async fn dependent_evidence(
     dependent_binding: &FixedGlobalViewItem,
     agent_owner: &str,
     reference_only: bool,
-) -> crate::Result<Option<[Value; 5]>> {
+    previous: Option<&MasterIdentity>,
+) -> crate::Result<Option<DependentProof>> {
     let Some((dependent, dependent_parent, dependent_owner)) =
         read_inherited(reader, dependent, dependent_binding, reference_only).await?
     else {
@@ -133,17 +170,25 @@ async fn dependent_evidence(
     let Some(parent_root_id) = positive_id(&dependent_parent["master_itemid"]) else {
         return Ok(None);
     };
+    if previous.is_some_and(|master| {
+        master.item["itemid"] != root_id || master.template["itemid"] != parent_root_id
+    }) {
+        return Ok(None);
+    }
+    let Some(item) = read_master_identity(reader, root_id).await? else {
+        return Ok(None);
+    };
+    let Some(template) = read_master_identity(reader, parent_root_id).await? else {
+        return Ok(None);
+    };
+    let master = MasterIdentity { item, template };
+    if !valid_master_identity(&master.item, &master.template, &dependent, &dependent_owner)
+        || previous.is_some_and(|before| *before != master)
+    {
+        return Ok(None);
+    }
     let (root, parent_root) = if reference_only {
-        let Some(root) = read_master_identity(reader, root_id).await? else {
-            return Ok(None);
-        };
-        let Some(parent) = read_master_identity(reader, parent_root_id).await? else {
-            return Ok(None);
-        };
-        if !valid_master_identity(&root, &parent, &dependent, &dependent_owner) {
-            return Ok(None);
-        }
-        (root, parent)
+        (master.item.clone(), master.template.clone())
     } else {
         let Some(root) = read_item(reader, root_id, true).await? else {
             return Ok(None);
@@ -151,18 +196,24 @@ async fn dependent_evidence(
         let Some(parent) = read_item(reader, parent_root_id, true).await? else {
             return Ok(None);
         };
-        if !valid_http_master(&root, &parent, &dependent, &dependent_owner) {
+        if !same_fields(&master.item, &root)
+            || !same_fields(&master.template, &parent)
+            || !valid_http_master(&root, &parent, &dependent, &dependent_owner)
+        {
             return Ok(None);
         }
         (root, parent)
     };
-    Ok(Some([
-        dependent,
-        dependent_parent,
-        dependent_host,
-        root,
-        parent_root,
-    ]))
+    Ok(Some(DependentProof {
+        rows: [
+            dependent,
+            dependent_parent,
+            dependent_host,
+            root,
+            parent_root,
+        ],
+        master,
+    }))
 }
 
 async fn read_inherited(
@@ -181,7 +232,7 @@ async fn read_inherited(
         return Ok(None);
     };
     let (item, parent) = if reference_only {
-        let mut fields = REFERENCE_ITEM_FIELDS.to_vec();
+        let mut fields = DIRECT_ITEM_FIELDS.to_vec();
         fields.extend(["uuid", "master_itemid"]);
         let Some(item) = read_identity_row(reader, id, &fields).await? else {
             return Ok(None);
@@ -200,7 +251,7 @@ async fn read_inherited(
         let Some(parent) = read_item(reader, parent_id, false).await? else {
             return Ok(None);
         };
-        if !same_item_summary(summary, &item)
+        if !same_fields(summary, &item)
             || !matches!(number(&item["value_type"]), Some(0 | 3))
             || !inherited_pair(&item, &parent)
         {
@@ -292,9 +343,7 @@ pub(super) async fn read_identity_row(
 }
 
 fn valid_reference_pair(summary: &Value, item: &Value, parent: &Value) -> bool {
-    REFERENCE_ITEM_FIELDS
-        .iter()
-        .all(|field| summary[*field] == item[*field])
+    same_fields(summary, item)
         && item["itemid"] != parent["itemid"]
         && item["hostid"] != parent["hostid"]
         && item["templateid"] == parent["itemid"]
@@ -420,20 +469,12 @@ fn has_uuid(value: &Value) -> bool {
     value.as_str().is_some_and(|id| uuid_matches(value, id))
 }
 
-fn same_item_summary(summary: &Value, item: &Value) -> bool {
-    ITEM_FIELDS
-        .iter()
-        .all(|field| summary[*field] == item[*field])
-        && summary["preprocessing"]
-            .as_array()
-            .zip(item["preprocessing"].as_array())
-            .is_some_and(|(summary, detail)| {
-                summary.len() == detail.len()
-                    && summary
-                        .iter()
-                        .zip(detail)
-                        .all(|(summary, detail)| summary["type"] == detail["type"])
-            })
+fn same_fields(summary: &Value, item: &Value) -> bool {
+    summary.as_object().is_some_and(|fields| {
+        fields
+            .iter()
+            .all(|(field, expected)| item.get(field) == Some(expected))
+    })
 }
 
 fn inherited_pair(item: &Value, parent: &Value) -> bool {
@@ -581,14 +622,14 @@ fn static_http_url(value: &str) -> bool {
         })
 }
 
-fn commitment(rows: &[Value]) -> Option<Evidence> {
+fn commitment(rows: &[Value]) -> Option<[u8; 32]> {
     static KEY: OnceLock<Option<hmac::Key>> = OnceLock::new();
     let key = KEY
         .get_or_init(|| hmac::Key::generate(hmac::HMAC_SHA256, &SystemRandom::new()).ok())
         .as_ref()?;
     let encoded = serde_json::to_vec(rows).ok()?;
     let fingerprint = hmac::sign(key, &encoded);
-    Some(Evidence(fingerprint.as_ref().try_into().ok()?))
+    fingerprint.as_ref().try_into().ok()
 }
 
 #[cfg(test)]

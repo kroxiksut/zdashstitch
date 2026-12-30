@@ -163,6 +163,8 @@ const ERRORS = {
   portable_lld_binding_missing: 'publication.portable.binding_missing',
   portable_lld_review_changed: 'publication.portable.binding_changed',
   portable_lld_review_invalid: 'publication.portable.binding_check_failed',
+  portable_lld_review_ambiguous: 'publication.portable.binding_ambiguous',
+  portable_lld_review_incompatible: 'publication.portable.binding_incompatible',
   portable_lld_identity_unavailable: 'publication.portable.binding_identity_unavailable',
   portable_lld_inventory_truncated: 'publication.portable.binding_inventory_truncated',
   portable_materialization_unsupported: 'publication.portable.materialization_unsupported',
@@ -189,6 +191,8 @@ export function publicationRecovery({ code, params }: Pick<PublicationFailure, '
     case 'portable_lld_binding_missing':
     case 'portable_lld_review_changed':
     case 'portable_lld_review_invalid':
+    case 'portable_lld_review_ambiguous':
+    case 'portable_lld_review_incompatible':
     case 'portable_lld_identity_unavailable':
     case 'portable_lld_inventory_truncated':
     case 'portable_diff_item_not_visible':
@@ -223,6 +227,9 @@ export function publicationCodeText(i18n: I18n, failure: Pick<PublicationFailure
     return { id: 'reusable.unverified_blueprint_publish' };
   }
   if (params.step === 'blueprint_binding_or_permission') return { id: 'reusable.copy_blueprint_publish' };
+  if (code === 'portable_lld_review_incompatible' && params.reason === 'units') {
+    return { id: 'publication.portable.binding_incompatible_units' };
+  }
   if (code === 'portable_lld_binding_missing') {
     const page = Number(params.page_number);
     const widget = Number(params.widget_number);

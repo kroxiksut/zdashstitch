@@ -528,7 +528,7 @@ fn multihost_inventory() -> Vec<Value> {
         json!({
             "itemid":(201 + index).to_string(),"hostid":host_id,"key_":format!("zds.{key}"),
             "name":name,"value_type":"3","units":units,"templateid":"0",
-            "status":"0","flags":"0","discoveryData":[],
+            "status":"0","state":"0","flags":"0","discoveryData":[],
             "hosts":[{"hostid":host_id,"name":format!("Synthetic {host}")}]
         })
     })
@@ -652,7 +652,7 @@ async fn exercise_flow(lab: Option<Lab>, shape: Shape) {
             let host = (101 + i % 5).to_string();
             json!({"itemid":(201 + i).to_string(),"hostid":host,"key_":format!("synthetic.metric{i}"),
                 "name":format!("Synthetic metric {i}"),"value_type":"3","units":"","templateid":"0",
-                "status":"0","flags":"0","discoveryData":[],"hosts":[{"hostid":host,"name":format!("Synthetic {host}")}]})
+                "status":"0","state":"0","flags":"0","discoveryData":[],"hosts":[{"hostid":host,"name":format!("Synthetic {host}")}]})
         }).collect()
     }, |lab| lab.items[..item_count].to_vec());
     if multiple_hosts {
@@ -1385,7 +1385,10 @@ async fn update_rebind(
     )
     .await;
     *wire.missing_item.lock().expect("missing item") = None;
-    assert_eq!(blocked["code"], "portable_lld_review_invalid", "{blocked}");
+    assert_eq!(
+        blocked["code"], "portable_lld_inventory_truncated",
+        "{blocked}"
+    );
     assert_eq!(wire.updates.load(SeqCst), 0);
     if let Some(item) = &wire.previous_only_item {
         let plan = post_api(app, &plan_path, update_input.clone(), StatusCode::OK).await;

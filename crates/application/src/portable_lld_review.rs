@@ -28,7 +28,7 @@ use zdashstitch_core::formats::{
 };
 use zdashstitch_zabbix::{
     ConfirmedGraphLldRow, HostDetails, ItemFlags, ReadOnlyGateway, WidgetCapabilityRegistry,
-    WidgetFieldType,
+    WidgetFieldType, ZabbixError,
 };
 
 use self::sources::{LldSource, widget_sources};
@@ -816,7 +816,15 @@ impl WorkcopyService {
                         )
                         .await
                         .map_err(|error| {
-                            if error.code() == "portable_lld_binding_missing" {
+                            if matches!(
+                                error.code(),
+                                "portable_lld_binding_missing"
+                                    | "portable_lld_review_ambiguous"
+                                    | "portable_lld_review_incompatible"
+                                    | "portable_lld_inventory_truncated"
+                                    | "portable_lld_identity_unavailable"
+                                    | "portable_lld_review_changed"
+                            ) {
                                 error
                                     .with("page_number", (page_index + 1).to_string())
                                     .with("widget_number", (widget_index + 1).to_string())
@@ -1013,7 +1021,8 @@ impl WorkcopyService {
                     hostid: saved.hostid.clone(),
                 },
             )
-            .await?;
+            .await
+            .map_err(changed_source_after_review)?;
         if find()? != saved
             || saved.revision > request.revision
             || !review.accepts(saved.itemid.as_deref())
@@ -1142,6 +1151,17 @@ impl WorkcopyService {
             })
             .ok_or_else(invalid)?;
         let is_lld = metric.origin == MetricOrigin::LldPrototype;
+        if strict
+            && !is_lld
+            && (matches!(widget, Widget::Graph { .. })
+                || matches!(widget, Widget::Zabbix { widget_type, .. } if widget_type == "svggraph"))
+            && !matches!(
+                metric.value_type,
+                ValueType::NumericFloat | ValueType::NumericUnsigned
+            )
+        {
+            return Err(WorkcopyError::new("portable_lld_review_incompatible"));
+        }
         let prototype_key = match &metric.selector {
             MetricSelector::Key(key) => key.as_str(),
             MetricSelector::Alias(_) if !is_lld && (strict || source.typed) => "",
@@ -1154,13 +1174,40 @@ impl WorkcopyService {
         {
             return Err(WorkcopyError::new("portable_lld_identity_unavailable"));
         }
-        let items = reader
-            .portable_host_items(&request.hostid)
-            .await
-            .map_err(|_| invalid())?;
-        if items.truncated {
-            return Err(WorkcopyError::new("portable_lld_inventory_truncated"));
-        }
+        let incomplete = || WorkcopyError::new("portable_lld_inventory_truncated");
+        let incompatible = || WorkcopyError::new("portable_lld_review_incompatible");
+        let exact = strict && !is_lld;
+        let items = if exact {
+            let list = reader
+                .portable_direct_items(&request.hostid, &metric.selector)
+                .await
+                .map_err(|error| match error {
+                    ZabbixError::SnapshotShape(_) | ZabbixError::ResponseTooLarge { .. } => {
+                        incomplete()
+                    }
+                    _ => invalid(),
+                })?;
+            if list.truncated || list.objects.len() > 1 {
+                return Err(WorkcopyError::new("portable_lld_review_ambiguous"));
+            }
+            if list
+                .objects
+                .iter()
+                .any(|row| !row.supported || row.item.enabled != Some(true))
+            {
+                return Err(incompatible());
+            }
+            list.objects.into_iter().map(|row| row.item).collect()
+        } else {
+            let list = reader
+                .portable_host_items(&request.hostid)
+                .await
+                .map_err(|_| invalid())?;
+            if list.truncated {
+                return Err(incomplete());
+            }
+            list.objects
+        };
         let expected_type = match metric.value_type {
             ValueType::NumericFloat => 0,
             ValueType::Character => 1,
@@ -1176,7 +1223,7 @@ impl WorkcopyService {
         let mut provenance = BTreeMap::new();
         let mut checked_prototypes = BTreeMap::<String, bool>::new();
         let unverified = || WorkcopyError::new("portable_lld_identity_unavailable");
-        for item in items.objects {
+        for item in items {
             if strict && (!seen.insert(item.itemid.clone()) || item.hostid != request.hostid) {
                 return Err(invalid());
             }
@@ -1202,10 +1249,12 @@ impl WorkcopyService {
                     && origin_matches
                 {
                     if metric.origin == MetricOrigin::TemplateItem {
-                        let identity = reader
-                            .portable_item_identity(&item.itemid)
-                            .await
-                            .map_err(|_| invalid())?;
+                        let identity = if exact {
+                            reader.portable_item_identity_for(&item).await
+                        } else {
+                            reader.portable_item_identity(&item.itemid).await
+                        }
+                        .map_err(|_| if exact { unverified() } else { invalid() })?;
                         if check_complete && identity.is_none() {
                             return Err(unverified());
                         }
@@ -1215,6 +1264,9 @@ impl WorkcopyService {
                                 && metric_uuid
                                     .is_some_and(|expected| item.eq_ignore_ascii_case(expected))
                         }) {
+                            if exact {
+                                return Err(incompatible());
+                            }
                             continue;
                         }
                     }
@@ -1226,6 +1278,11 @@ impl WorkcopyService {
                         name: item.name,
                         key: item.key,
                     });
+                } else if exact {
+                    if item.value_type == expected_type && item.units != metric.units {
+                        return Err(incompatible().with("reason", "units"));
+                    }
+                    return Err(incompatible());
                 }
                 continue;
             }
@@ -1355,7 +1412,8 @@ impl WorkcopyService {
     ) -> Result<PortableLldReview, WorkcopyError> {
         let review = self
             .review_portable_lld(reader, local_id, &request.review)
-            .await?;
+            .await
+            .map_err(changed_source_after_review)?;
         if request.fingerprint != review.fingerprint || !review.accepts(request.itemid.as_deref()) {
             return Err(WorkcopyError::new("portable_lld_review_changed"));
         }
@@ -1379,6 +1437,16 @@ impl WorkcopyService {
         )?;
         Ok(review)
     }
+}
+
+fn changed_source_after_review(error: WorkcopyError) -> WorkcopyError {
+    if error.code() != "portable_lld_review_incompatible" {
+        return error;
+    }
+    error.params().iter().fold(
+        WorkcopyError::new("portable_lld_review_changed"),
+        |changed, param| changed.with(param.name, param.value.clone()),
+    )
 }
 
 fn portable_pages(bundle: &TypedPortableBundle) -> &[Page] {

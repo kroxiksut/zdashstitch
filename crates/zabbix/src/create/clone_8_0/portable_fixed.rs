@@ -18,6 +18,8 @@ use crate::{
 };
 
 mod template_metrics;
+#[cfg(test)]
+mod universal_graph_audit_tests;
 
 const TRAPPER_CONTRACT: &str = "create_portable_fixed_global_view_8_0_0";
 const ACTIVE_AGENT_CONTRACT: &str = "create_portable_fixed_global_view_active_agent_8_0_0";
@@ -162,7 +164,9 @@ impl ClickHouseUpdate {
     }
 }
 
-pub(in crate::create) fn is_clickhouse_reference(binding: &FixedGlobalViewItem) -> bool {
+/// The existing reference-only write contract has a named key scope.
+/// Live metadata determines the source class independently of this gate.
+pub(in crate::create) fn in_clickhouse_write_scope(binding: &FixedGlobalViewItem) -> bool {
     binding.template_identity.is_some() && binding.key.starts_with("clickhouse.")
 }
 
@@ -188,7 +192,7 @@ const ITEM_FIELDS: &[&str] = &[
     "valuemapid",
     "interfaceid",
 ];
-const REFERENCE_ITEM_FIELDS: &[&str] = &[
+const DIRECT_ITEM_FIELDS: &[&str] = &[
     "itemid",
     "hostid",
     "key_",
@@ -258,12 +262,23 @@ fn matches_binding(item: &Value, id: &str, binding: &FixedGlobalViewItem) -> boo
         )
 }
 
+fn complete_direct_item(item: &Value) -> bool {
+    item.as_object().is_some_and(|row| {
+        row.len() == DIRECT_ITEM_FIELDS.len()
+            && DIRECT_ITEM_FIELDS
+                .iter()
+                .all(|field| row.contains_key(*field))
+    }) && ["status", "state", "flags"]
+        .iter()
+        .all(|field| number(&item[*field]) == Some(0))
+}
+
 pub(in crate::create) async fn historical_clickhouse_binding(
     reader: &ReadOnlyGateway,
     id: &str,
     next: &FixedGlobalViewItem,
 ) -> crate::Result<Option<FixedGlobalViewItem>> {
-    let Some(row) = template_metrics::read_identity_row(reader, id, REFERENCE_ITEM_FIELDS).await?
+    let Some(row) = template_metrics::read_identity_row(reader, id, DIRECT_ITEM_FIELDS).await?
     else {
         return Ok(None);
     };
@@ -272,7 +287,11 @@ pub(in crate::create) async fn historical_clickhouse_binding(
     };
     let mut previous = next.clone();
     previous.hostid = hostid.to_owned();
-    Ok(matches_binding(&row, id, &previous).then_some(previous))
+    Ok((matches_binding(&row, id, &previous)
+        && complete_direct_item(&row)
+        && number(&row["type"]) == Some(18)
+        && positive_id(&row["templateid"]).is_some())
+    .then_some(previous))
 }
 
 async fn read_evidence(
@@ -282,6 +301,7 @@ async fn read_evidence(
     top_host: &str,
     top_names: &[String],
     clickhouse_items: &[String],
+    previous: Option<&Evidence>,
 ) -> crate::Result<Option<Evidence>> {
     if !graph_8_0::exact_version(&reader.capabilities().version)
         || !reader.matches_live_version().await?
@@ -291,62 +311,59 @@ async fn read_evidence(
     let Some(role) = reader.eight_zero_sharing_role().await? else {
         return Ok(None);
     };
-    if role.super_admin {
+    if role.super_admin || previous.is_some_and(|evidence| evidence.role != role) {
         return Ok(None);
     }
-    let standard_ids = bindings
-        .keys()
-        .filter(|id| !clickhouse_items.contains(id))
-        .collect::<Vec<_>>();
-    let mut items = reader
-        .bounded_inventory_rows(
-            ReadMethod::ItemGet,
-            json!({
-                "itemids": standard_ids,
-                "webitems": true,
-                "output": ITEM_FIELDS,
-                "selectPreprocessing": ["type"],
-            }),
-            standard_ids.len(),
-            true,
-        )
-        .await?;
-    for id in clickhouse_items {
-        let Some(row) =
-            template_metrics::read_identity_row(reader, id, REFERENCE_ITEM_FIELDS).await?
-        else {
-            return Ok(None);
-        };
-        items.push(row);
+    let inherited = bindings
+        .values()
+        .any(|binding| binding.template_identity.is_some());
+    let itemids = bindings.keys().collect::<Vec<_>>();
+    let mut query = json!({"itemids": itemids, "webitems": true, "output": DIRECT_ITEM_FIELDS});
+    if !inherited {
+        query["output"] = json!(ITEM_FIELDS);
+        query["selectPreprocessing"] = json!(["type"]);
     }
+    let mut items = reader
+        .bounded_inventory_rows(ReadMethod::ItemGet, query, itemids.len(), true)
+        .await?;
     items.sort_by(|left, right| left["itemid"].as_str().cmp(&right["itemid"].as_str()));
     if items.len() != bindings.len()
-        || items
-            .iter()
-            .zip(bindings)
-            .any(|(item, (id, binding))| !matches_binding(item, id, binding))
+        || items.iter().zip(bindings).any(|(item, (id, binding))| {
+            !matches_binding(item, id, binding) || (inherited && !complete_direct_item(item))
+        })
     {
         return Ok(None);
     }
-    let Some(card_item) = items.iter().find(|item| item["itemid"] == card) else {
-        return Ok(None);
-    };
-    let Some(item_kind) = plain_item_kind(card_item) else {
-        return Ok(None);
-    };
-    let profile = if bindings
-        .values()
-        .all(|binding| binding.template_identity.is_none())
+    if inherited
+        && previous.is_some_and(|previous| {
+            items.iter().zip(&previous.items).any(|(item, before)| {
+                DIRECT_ITEM_FIELDS
+                    .iter()
+                    .any(|field| item[*field] != before[*field])
+            })
+        })
     {
+        return Ok(None);
+    }
+    let Some(card_index) = items.iter().position(|item| item["itemid"] == card) else {
+        return Ok(None);
+    };
+    let (profile, item_kind) = if !inherited {
+        let Some(item_kind) = plain_item_kind(&items[card_index]) else {
+            return Ok(None);
+        };
         if items
             .iter()
             .any(|item| plain_item_kind(item) != Some(item_kind))
         {
             return Ok(None);
         }
-        Profile::Plain(item_kind)
+        (Profile::Plain(item_kind), item_kind)
     } else {
-        if item_kind != ItemKind::Trapper || bindings[card].template_identity.is_some() {
+        if number(&items[card_index]["type"]) != Some(2)
+            || items[card_index]["templateid"] != "0"
+            || bindings[card].template_identity.is_some()
+        {
             return Ok(None);
         }
         let Some(proof) = template_metrics::verify(
@@ -356,16 +373,43 @@ async fn read_evidence(
                 .zip(bindings.values())
                 .filter(|(item, _)| item["itemid"] != card),
             clickhouse_items,
+            previous.and_then(|e| match &e.profile {
+                Profile::InheritedMetrics(proof) | Profile::ClickHouseReference(proof) => {
+                    Some(proof)
+                }
+                Profile::Plain(_) => None,
+            }),
         )
         .await?
         else {
             return Ok(None);
         };
-        if !clickhouse_items.is_empty() {
+        let profile = if !clickhouse_items.is_empty() {
             Profile::ClickHouseReference(proof)
         } else {
             Profile::InheritedMetrics(proof)
+        };
+        let mut details = reader
+            .bounded_inventory_rows(
+                ReadMethod::ItemGet,
+                json!({"itemids": [card], "webitems": true, "output": ITEM_FIELDS,
+                "selectPreprocessing": ["type"], "limit": 2}),
+                1,
+                true,
+            )
+            .await?;
+        let [detail] = details.as_mut_slice() else {
+            return Ok(None);
+        };
+        if plain_item_kind(detail) != Some(ItemKind::Trapper)
+            || !DIRECT_ITEM_FIELDS
+                .iter()
+                .all(|field| detail[*field] == items[card_index][*field])
+        {
+            return Ok(None);
         }
+        items[card_index] = std::mem::take(detail);
+        (profile, ItemKind::Trapper)
     };
     let hostids = items
         .iter()
@@ -477,7 +521,7 @@ impl ScopedCreate {
 
     pub(in crate::create) async fn recheck(&self, reader: &ReadOnlyGateway) -> bool {
         matches!(
-            read_evidence(reader, &self.bindings, &self.card, &self.top_host, &self.top_names, &self.clickhouse_items).await,
+            read_evidence(reader, &self.bindings, &self.card, &self.top_host, &self.top_names, &self.clickhouse_items, Some(&self.evidence)).await,
             Ok(Some(current)) if current == self.evidence
         )
     }
@@ -527,7 +571,7 @@ impl ReadWriteGateway {
         };
         let clickhouse_items = bindings
             .iter()
-            .filter(|(_, binding)| is_clickhouse_reference(binding))
+            .filter(|(_, binding)| in_clickhouse_write_scope(binding))
             .map(|(id, _)| id.clone())
             .collect::<Vec<_>>();
         let contract = if !clickhouse_items.is_empty() {
@@ -599,6 +643,7 @@ impl ReadWriteGateway {
             &top_host,
             &top_names,
             &clickhouse_items,
+            None,
         )
         .await
         .map_err(|_| unverified())?

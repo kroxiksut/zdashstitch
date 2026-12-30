@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use zdashstitch_core::formats::MetricSelector;
 
 use crate::dashboards::is_zabbix_id;
 use crate::gateway::ReadMethod;
@@ -144,6 +145,13 @@ pub struct ItemDetails {
     pub discovery: Option<ItemDiscoveryLink>,
     /// Visible name of the owner (host or template), when the read asked for it.
     pub owner_name: Option<String>,
+}
+
+/// Exact, account-visible ordinary item evidence for a portable source.
+#[derive(Debug, Eq, PartialEq)]
+pub struct PortableDirectItem {
+    pub item: ItemDetails,
+    pub supported: bool,
 }
 
 /// Account-visible results of a per-host list read. `truncated` means more
@@ -682,6 +690,69 @@ impl ReadOnlyGateway {
     pub async fn portable_host_items(&self, hostid: &str) -> Result<HostObjects<ItemDetails>> {
         self.host_items_with_count(hostid, self.adapter_profile()? == AdapterProfile::V8_0)
             .await
+    }
+
+    /// Only read exact matches on the selected host. Include disabled and
+    /// incompatible rows so they cannot conceal an ambiguous selector.
+    pub async fn portable_direct_items(
+        &self,
+        hostid: &str,
+        selector: &MetricSelector,
+    ) -> Result<HostObjects<PortableDirectItem>> {
+        if self.adapter_profile()? != AdapterProfile::V8_0 {
+            return Err(ZabbixError::UnsupportedVersion(
+                self.capabilities().version.to_string(),
+            ));
+        }
+        check_ids(&[hostid.to_owned()], "hostid")?;
+        let (field, expected) = match selector {
+            MetricSelector::Key(key) => ("key_", key),
+            MetricSelector::Alias(name) => ("name", name),
+        };
+        let rows = self
+            .bounded_inventory_rows(
+                ReadMethod::ItemGet,
+                json!({
+                    "hostids": [hostid],
+                    "webitems": true,
+                    "filter": {(field): expected},
+                    "output": item_output(AdapterProfile::V8_0)
+                        .into_iter().chain(["state"]).collect::<Vec<_>>(),
+                    "limit": 3,
+                }),
+                2,
+                true,
+            )
+            .await?;
+        let incomplete = || ZabbixError::SnapshotShape("Incomplete direct item inventory".into());
+        if rows.len() > 3 {
+            return Err(incomplete());
+        }
+        let mut ids = HashSet::new();
+        let mut objects = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let item = parse_item(row, AdapterProfile::V8_0)?;
+            let state = number(row.get("state"))
+                .filter(|&state| state <= 1)
+                .ok_or_else(incomplete)?;
+            if item.hostid != hostid
+                || !ids.insert(item.itemid.clone())
+                || row[field] != expected.as_str()
+                || !row["units"].is_string()
+                || !row["templateid"].is_string()
+                || item.enabled.is_none()
+            {
+                return Err(incomplete());
+            }
+            objects.push(PortableDirectItem {
+                item,
+                supported: state == 0,
+            });
+        }
+        Ok(HostObjects {
+            objects,
+            truncated: rows.len() > 2,
+        })
     }
 
     async fn host_items_with_count(

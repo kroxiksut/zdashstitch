@@ -25,6 +25,8 @@ const LLD_FAILURES: Readonly<Record<string, MessageId>> = {
   portable_lld_binding_missing: 'publication.portable.binding_missing',
   portable_lld_review_changed: 'publication.portable.binding_changed',
   portable_lld_review_invalid: 'publication.portable.binding_check_failed',
+  portable_lld_review_ambiguous: 'publication.portable.binding_ambiguous',
+  portable_lld_review_incompatible: 'publication.portable.binding_incompatible',
   portable_lld_identity_unavailable: 'publication.portable.binding_identity_unavailable',
   portable_lld_inventory_truncated: 'publication.portable.binding_inventory_truncated'
 };
@@ -36,7 +38,11 @@ const PATTERN_FAILURES: Readonly<Record<string, MessageId>> = {
 
 /** Only explicitly mapped codes are displayed; unknown response data stays private. */
 export function lldReviewFailure(error: unknown): LocalizedText {
-  const code = error instanceof ApiFailure ? error.response?.code : undefined;
+  const response = error instanceof ApiFailure ? error.response : undefined;
+  const code = response?.code;
+  if (code === 'portable_lld_review_incompatible' && response?.params?.reason === 'units') {
+    return { id: 'publication.portable.binding_incompatible_units' };
+  }
   return { id: code && Object.hasOwn(LLD_FAILURES, code) ? LLD_FAILURES[code] : 'portable_lld.failed' } as LocalizedText;
 }
 

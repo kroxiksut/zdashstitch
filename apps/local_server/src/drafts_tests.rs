@@ -121,6 +121,9 @@ async fn rpc(
         {
             fixed_graph::inventory(&script.list, &method, &body["params"])
         }
+        "host.get" | "item.get" | "template.get" if script.list["universal_graph_update"] == true => {
+            lab_z80_e2e::universal_graph_update::inventory(&method, &body["params"], &script.list)
+        }
         "host.get" if script.list["memory_fixture"] == true => {
             let requested = body["params"]["hostids"].as_array().cloned().unwrap_or_default();
             json!(requested.into_iter().filter_map(|host| {
@@ -129,6 +132,9 @@ async fn rpc(
                 if script.list["memory_hidden_host"] == host { return None; }
                 Some(json!({"hostid":hostid,"host":format!("test-{hostid}"),"name":format!("Test {hostid}"),"status":"0"}))
             }).collect::<Vec<_>>())
+        }
+        "item.get" | "template.get" if script.list["universal_memory"] == true => {
+            lab_z80_e2e::universal_memory::inventory(&method, &body["params"], &script.list)
         }
         "item.get" if script.list["memory_fixture"] == true && body["params"].get("hostids").is_some() => {
             let host = body["params"]["hostids"][0].as_str().unwrap_or_default();
@@ -146,6 +152,18 @@ async fn rpc(
                         "value_type":if script.list["memory_changed_type"] == cpu {"3"} else {"0"},"units":if script.list["memory_changed_units"] == cpu {"B"} else {"%"},
                         "status":if script.list["memory_unknown_status"] == cpu {Value::Null} else if script.list["memory_disabled_item"] == cpu {json!("1")} else {json!("0")},
                         "flags":"0","templateid":"31100","itemDiscovery":[],"hosts":[{"hostid":host,"name":"Test host"}]}));
+                }
+            }
+            if let Some(filter) = body["params"]["filter"].as_object() {
+                for field in ["key_", "name"] {
+                    if let Some(value) = filter.get(field).filter(|v| v.is_string()) {
+                        rows.retain(|row| row[field] == *value);
+                    }
+                }
+            }
+            if body["params"]["output"].as_array().is_some_and(|fields| fields.iter().any(|field| field == "state")) {
+                for row in &mut rows {
+                    row["state"] = json!("0");
                 }
             }
             if body["params"]["countOutput"] == true { json!(rows.len().to_string()) } else { json!(rows) }
@@ -195,12 +213,17 @@ async fn rpc(
         }
         "item.get" if script.list["memory_fixture"] == true && body["params"].get("itemids").is_some() => {
             let item = body["params"]["itemids"][0].as_str().unwrap_or_default();
+            let host = match item {
+                "30002" | "30012" | "30102" => "40002",
+                "30003" | "30013" | "30103" => "40003",
+                _ => "40001",
+            };
             match item {
-                "30001" | "30002" | "30003" => json!([{"itemid":item,"hostid":"40001","templateid":"31000","uuid":""}]),
-                "30011" | "30012" | "30013" => json!([{"itemid":item,"hostid":"40001","templateid":"31001","uuid":""}]),
+                "30001" | "30002" | "30003" => json!([{"itemid":item,"hostid":host,"templateid":"31000","uuid":""}]),
+                "30011" | "30012" | "30013" => json!([{"itemid":item,"hostid":host,"templateid":"31001","uuid":""}]),
                 "31000" => json!([{"itemid":"31000","hostid":"60001","templateid":"0","uuid":"2fc5c02cd2d64ee4bee52cabb3f0dd75"}]),
                 "31001" => json!([{"itemid":"31001","hostid":"60001","templateid":"0","uuid":"8fae893574e04888aa7b0910c6a73869"}]),
-                "30101" | "30102" | "30103" if script.list["memory_two_catalogs"] == true || script.list["copied_graph_cpu"] == true => json!([{"itemid":item,"hostid":"40001","templateid":"31100","uuid":""}]),
+                "30101" | "30102" | "30103" if script.list["memory_two_catalogs"] == true || script.list["copied_graph_cpu"] == true => json!([{"itemid":item,"hostid":host,"templateid":"31100","uuid":""}]),
                 "31100" if script.list["copied_graph_cpu"] == true => json!([{"itemid":"31100","hostid":"60001","templateid":"0","uuid":"0d7929bdec5b4b198fe24320e4600cab"}]),
                 "31100" if script.list["memory_two_catalogs"] == true => json!([{"itemid":"31100","hostid":"60002","templateid":"0","uuid":if script.list["memory_changed_uuid"] == true {"ad7929bdec5b4b198fe24320e4600cab"} else {"0d7929bdec5b4b198fe24320e4600cab"}}]),
                 _ => json!([]),
@@ -294,6 +317,9 @@ async fn rpc(
         }
         "host.get" | "item.get" | "itemprototype.get" if script.list["clone_8_0"] == true => {
             clone_8_0::lookup(&script.list, &method, &body["params"])
+        }
+        "dashboard.update" if script.list["universal_graph_update"] == true => {
+            lab_z80_e2e::universal_graph_update::apply_update(&mut script.list["created"], &body["params"])
         }
         "dashboard.update" if script.list["copied_clocks_linked_update"] == true => {
             let params = &body["params"];

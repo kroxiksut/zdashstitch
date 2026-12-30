@@ -6,7 +6,10 @@ use zdashstitch_core::formats::{
     Cardinality, HostSelection, ItemExpansion, Role, Selection, Widget, ZabbixWidgetFieldValue,
 };
 
-use crate::workcopy::WorkcopyError;
+use crate::{
+    direct_graph_rows::{declared_slot, typed_rows},
+    workcopy::WorkcopyError,
+};
 
 #[derive(Clone, Copy)]
 pub(super) struct MetricSource<'a> {
@@ -46,13 +49,7 @@ fn selected_slots<'a>(
 ) -> Result<Vec<Option<&'a str>>, WorkcopyError> {
     let role = roles.get(role).ok_or_else(invalid)?;
     match selection {
-        Selection::Slot
-            if role.slots.as_ref().is_some_and(|slots| {
-                slot.is_some_and(|id| slots.iter().any(|slot| slot == id))
-            }) =>
-        {
-            Ok(vec![slot])
-        }
+        Selection::Slot => Ok(vec![Some(declared_slot(role, slot).ok_or_else(invalid)?)]),
         Selection::One | Selection::All if role.cardinality == Cardinality::One => Ok(vec![
             role.slots
                 .as_ref()
@@ -111,14 +108,8 @@ pub(super) fn widget_sources<'a>(
     };
     match widget {
         Widget::Graph { series, .. } => {
-            for series in series {
-                add_typed(
-                    &series.metric.catalog,
-                    &series.metric.metric,
-                    &series.hosts,
-                    true,
-                    series.color.as_deref(),
-                )?;
+            for row in typed_rows(series) {
+                add_typed(row.catalog, row.metric, row.hosts, true, row.color)?;
             }
         }
         Widget::ItemValue {

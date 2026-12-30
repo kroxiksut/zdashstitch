@@ -36,6 +36,11 @@ describe('portable source review errors', () => {
     expect(lldReviewFailure(new ApiFailure(409, { code: 'portable_lld_identity_unavailable', params: {} })).id).toBe('publication.portable.binding_identity_unavailable');
     expect(lldReviewFailure(new ApiFailure(409, { code: 'portable_lld_inventory_truncated', params: {} })).id).toBe('publication.portable.binding_inventory_truncated');
   });
+  it('distinguishes ambiguous matches from incompatible items and different units', () => {
+    expect(lldReviewFailure(new ApiFailure(409, { code: 'portable_lld_review_ambiguous', params: {} })).id).toBe('publication.portable.binding_ambiguous');
+    expect(lldReviewFailure(new ApiFailure(409, { code: 'portable_lld_review_incompatible', params: {} })).id).toBe('publication.portable.binding_incompatible');
+    expect(lldReviewFailure(new ApiFailure(409, { code: 'portable_lld_review_incompatible', params: { reason: 'units' } })).id).toBe('publication.portable.binding_incompatible_units');
+  });
   it('does not expose unrecognized server data or network exceptions', () => {
     expect(lldReviewFailure(new ApiFailure(500, { code: 'untrusted-value', params: { detail: 'private' } }))).toEqual({ id: 'portable_lld.failed' });
     expect(lldReviewFailure(new ApiFailure(500, { code: 'toString', params: {} }))).toEqual({ id: 'portable_lld.failed' });

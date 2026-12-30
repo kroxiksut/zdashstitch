@@ -125,8 +125,8 @@ fn clickhouse_metric_relation(
     old: &FixedGlobalViewItem,
     new: &FixedGlobalViewItem,
 ) -> Option<bool> {
-    if !portable_fixed::is_clickhouse_reference(old)
-        || !portable_fixed::is_clickhouse_reference(new)
+    if !portable_fixed::in_clickhouse_write_scope(old)
+        || !portable_fixed::in_clickhouse_write_scope(new)
     {
         return None;
     }
@@ -154,7 +154,7 @@ fn clickhouse_growth_bindings(
     let [first, second] = rows;
     let mut retained = [desired.get(&first.0)?, desired.get(&second.0)?]
         .into_iter()
-        .filter(|binding| portable_fixed::is_clickhouse_reference(binding));
+        .filter(|binding| portable_fixed::in_clickhouse_write_scope(binding));
     let old = retained.next()?;
     if retained.next().is_some() {
         return None;
@@ -514,7 +514,7 @@ impl ReadWriteGateway {
         let mut previous = desired.clone();
         let (old_id, new_id) = mutation.rows.iter().find(|(old, new)| old != new)?;
         let new = previous.remove(new_id)?;
-        if !portable_fixed::is_clickhouse_reference(&new) {
+        if !portable_fixed::in_clickhouse_write_scope(&new) {
             return None;
         }
         let old = portable_fixed::historical_clickhouse_binding(self.reader(), old_id, &new)

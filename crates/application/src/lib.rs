@@ -17,6 +17,7 @@ pub mod connections;
 mod copied_graph_rows;
 mod create_dashboard;
 pub mod dashboard_files;
+mod direct_graph_rows;
 mod generated_message_ids;
 pub mod library_index;
 pub mod offline_dashboards;
@@ -27,6 +28,8 @@ pub mod page_library;
 mod portable_bindings;
 mod portable_deployment;
 mod portable_update;
+#[cfg(test)]
+mod universal_graph_audit_tests;
 pub use portable_update::{
     PortableUpdateConfirmation, PortableUpdateIntent, PortableUpdateRequest,
     VerifiedPortableUpdatePlan, plan_portable_update,

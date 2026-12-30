@@ -120,7 +120,13 @@ async fn rpc(State(state): State<Arc<Mutex<Rpc>>>, Json(body): Json<Value>) -> J
                 .items
                 .iter()
                 .filter(|item| {
-                    includes("itemids", &item["itemid"]) && includes("hostids", &item["hostid"])
+                    includes("itemids", &item["itemid"])
+                        && includes("hostids", &item["hostid"])
+                        && ["key_", "name"].iter().all(|field| {
+                            params["filter"]
+                                .get(field)
+                                .is_none_or(|value| item[field] == *value)
+                        })
                 })
                 .collect();
             if params["countOutput"] == true {
@@ -299,7 +305,7 @@ async fn ordinary_graph_update(multi: bool, mixed: bool, lab: Option<Lab>) {
     let items: Vec<_> = (0..10).map(|index| json!({
         "itemid":(201 + index).to_string(),"hostid":(101 + if mixed && index < 7 {index % 2} else {index % 5}).to_string(),
         "key_":format!("synthetic.metric{index}"),"name":format!("Synthetic metric {index}"),
-            "value_type":"3","units":"","templateid":"0","status":"0","flags":"0","discoveryData":[],
+            "value_type":"3","units":"","templateid":"0","status":"0","state":"0","flags":"0","discoveryData":[],
             "hosts":[{"hostid":(101 + if mixed && index < 7 {index % 2} else {index % 5}).to_string(),"name":format!("Synthetic {}", 101 + if mixed && index < 7 {index % 2} else {index % 5})}]
     })).collect();
     let items = lab.as_ref().map_or(items, |lab| lab.items.clone());

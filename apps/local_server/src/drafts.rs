@@ -250,6 +250,8 @@ fn workcopy_status(code: &str) -> StatusCode {
         | "portable_pattern_review_changed"
         | "portable_lld_review_invalid"
         | "portable_lld_review_changed"
+        | "portable_lld_review_ambiguous"
+        | "portable_lld_review_incompatible"
         | "portable_lld_binding_missing"
         | "portable_lld_bindings_corrupt"
         | "portable_lld_identity_unavailable"

@@ -8,6 +8,10 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 
 #[path = "role_growth.rs"]
 mod role_growth;
+#[path = "universal_graph_update.rs"]
+pub(super) mod universal_graph_update;
+#[path = "universal_memory.rs"]
+pub(super) mod universal_memory;
 
 const MEMORY_METRIC: &str = "Test memory used";
 const MEMORY_KEY: &str = "zdashstitch.gui.memory.used";
@@ -267,13 +271,7 @@ async fn connect(app: &App, connection: &str) {
     assert_eq!(connected["profile"]["mode"], "read_only");
 }
 
-async fn local_draft(
-    app: &App,
-    templates: &[(&str, &str)],
-    metric_name: &str,
-    graph_title: &str,
-    memory: bool,
-) -> Value {
+async fn import_catalogs(app: &App, templates: &[(&str, &str)]) -> Vec<Value> {
     let set = request(
         app,
         "POST",
@@ -320,10 +318,22 @@ async fn local_draft(
     let library = request(app, "GET", "/api/library/index", None, StatusCode::OK).await;
     let catalogs = library["catalogs"]
         .as_array()
+        .cloned()
         .unwrap_or_else(|| panic!("catalogs"));
     assert_eq!(catalogs.len(), templates.len());
+    catalogs
+}
+
+async fn local_draft(
+    app: &App,
+    templates: &[(&str, &str)],
+    metric_name: &str,
+    graph_title: &str,
+    memory: bool,
+) -> Value {
+    let catalogs = import_catalogs(app, templates).await;
     let mut selected = None;
-    for summary in catalogs {
+    for summary in &catalogs {
         let catalog = &summary["catalog_id"];
         let version = &summary["version"];
         let details = request(
@@ -1509,10 +1519,18 @@ zabbix_export:
                     Some(review.clone()),
                 )
                 .await;
-            assert_eq!(status, StatusCode::OK, "{field} review {index}: {disabled}");
             assert_eq!(
-                disabled["candidates"].as_array().map(Vec::len),
-                Some(0),
+                status,
+                StatusCode::CONFLICT,
+                "{field} review {index}: {disabled}"
+            );
+            assert_eq!(
+                disabled["code"],
+                if field == "memory_disabled_item" {
+                    "portable_lld_review_incompatible"
+                } else {
+                    "portable_lld_inventory_truncated"
+                },
                 "{field} item must not be offered"
             );
             app.script

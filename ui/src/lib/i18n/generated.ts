@@ -1966,9 +1966,12 @@ export const catalogs = {
     "publication.portable.append_page": "Append the page to the dashboard",
     "publication.portable.append_selected": "Add selected widgets",
     "publication.portable.append_widget": "Add the graph to the page",
+    "publication.portable.binding_ambiguous": "Multiple items on this host match the selected key or name. Choose a metric with a unique selector.",
     "publication.portable.binding_changed": "Source bindings have changed or no longer agree. Check the hosts and items again in Source bindings.",
     "publication.portable.binding_check_failed": "The source could not be checked. Check the connection, host selection and access, then try again.",
     "publication.portable.binding_identity_unavailable": "The item's template origin could not be verified. Check access to the template and the selected metric.",
+    "publication.portable.binding_incompatible": "The matching item differs in type, units, origin or status. Check the item and the metric selected for this row.",
+    "publication.portable.binding_incompatible_units": "The matching item uses different units from the selected metric.",
     "publication.portable.binding_inventory_truncated": "The item or prototype inventory is incomplete. This source cannot be fully checked or published yet.",
     "publication.portable.binding_missing": "In Source bindings, choose a host and confirm an item for every source before publishing.",
     "publication.portable.binding_missing_at": "A binding is missing at page {page}, widget {widget}, field {field}. Open Source bindings and confirm this source.",
@@ -4600,9 +4603,12 @@ export const catalogs = {
     "publication.portable.append_page": "Добавить страницу в панель",
     "publication.portable.append_selected": "Добавить выбранные виджеты",
     "publication.portable.append_widget": "Добавить график на страницу",
+    "publication.portable.binding_ambiguous": "На выбранном узле одному ключу или имени соответствуют несколько элементов данных. Выберите метрику с однозначным ключом или именем.",
     "publication.portable.binding_changed": "Привязки источников изменились или не согласованы. Ещё раз проверьте узлы и элементы данных в разделе «Привязки источников».",
     "publication.portable.binding_check_failed": "Не удалось проверить источник. Проверьте подключение, выбранный узел и права доступа, затем повторите проверку.",
     "publication.portable.binding_identity_unavailable": "Не удалось подтвердить происхождение элемента данных из шаблона. Проверьте доступ к шаблону и выбранную метрику.",
+    "publication.portable.binding_incompatible": "Тип, единицы измерения, происхождение или состояние найденного элемента данных не совпадают с требованиями ряда. Проверьте элемент данных и выбранную метрику.",
+    "publication.portable.binding_incompatible_units": "Единицы измерения найденного элемента данных отличаются от единиц выбранной метрики.",
     "publication.portable.binding_inventory_truncated": "Список элементов данных или прототипов неполный. Полная проверка и публикация этого источника пока недоступны.",
     "publication.portable.binding_missing": "В разделе «Привязки источников» выберите узел сети и подтвердите элемент данных для каждого источника перед публикацией.",
     "publication.portable.binding_missing_at": "Нужна привязка. Страница {page}, виджет {widget}, поле {field}. Откройте «Привязки источников» и подтвердите этот источник.",
@@ -8042,9 +8048,12 @@ export const placeholderTypes = {
   "publication.portable.append_page": {},
   "publication.portable.append_selected": {},
   "publication.portable.append_widget": {},
+  "publication.portable.binding_ambiguous": {},
   "publication.portable.binding_changed": {},
   "publication.portable.binding_check_failed": {},
   "publication.portable.binding_identity_unavailable": {},
+  "publication.portable.binding_incompatible": {},
+  "publication.portable.binding_incompatible_units": {},
   "publication.portable.binding_inventory_truncated": {},
   "publication.portable.binding_missing": {},
   "publication.portable.binding_missing_at": {
@@ -15036,6 +15045,9 @@ export interface MessageParamsById {
   "publication.portable.append_widget": {
 
   };
+  "publication.portable.binding_ambiguous": {
+
+  };
   "publication.portable.binding_changed": {
 
   };
@@ -15043,6 +15055,12 @@ export interface MessageParamsById {
 
   };
   "publication.portable.binding_identity_unavailable": {
+
+  };
+  "publication.portable.binding_incompatible": {
+
+  };
+  "publication.portable.binding_incompatible_units": {
 
   };
   "publication.portable.binding_inventory_truncated": {

@@ -435,7 +435,7 @@ async fn exercise(large: bool, lab: Option<Lab>, corrupt_readback: bool, rebind:
             let host = (101 + i % 5).to_string();
             json!({"itemid":(201 + i).to_string(),"hostid":host,"key_":format!("synthetic.metric{i}"),
                 "name":format!("Synthetic metric {i}"),"value_type":"3","units":"","templateid":"0",
-                "status":"0","flags":"0","discoveryData":[],"hosts":[{"hostid":host,"name":format!("Synthetic {host}")}]})
+                "status":"0","state":"0","flags":"0","discoveryData":[],"hosts":[{"hostid":host,"name":format!("Synthetic {host}")}]})
         }).collect()
     }, |lab| lab.items.clone());
     let fixture = Arc::new(Mutex::new(TestState {

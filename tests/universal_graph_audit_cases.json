@@ -1,0 +1,17 @@
+[
+  {"id":"two","datasets":[2],"uiRows":2,"uiCreate":"private","uiUpdate":false,"uiAppendWidgets":false,"applicationFixed":true,"local":"editable","createShape":true,"appendClockShape":true,"updateShape":true},
+  {"id":"one","datasets":[1],"uiRows":null,"uiCreate":"generic","uiUpdate":true,"uiAppendWidgets":true,"applicationFixed":true,"local":"editable","createShape":false,"appendClockShape":false,"updateShape":false},
+  {"id":"three","datasets":[3],"uiRows":3,"uiCreate":"blocked","uiUpdate":true,"uiAppendWidgets":false,"applicationFixed":true,"local":"editable","createShape":false,"appendClockShape":false,"updateShape":true},
+  {"id":"four","datasets":[4],"uiRows":null,"uiCreate":"generic","uiUpdate":true,"uiAppendWidgets":true,"applicationFixed":true,"local":"editable","createShape":false,"appendClockShape":false,"updateShape":false},
+  {"id":"seven","datasets":[7],"uiRows":null,"uiCreate":"generic","uiUpdate":true,"uiAppendWidgets":true,"applicationFixed":true,"local":"editable","createShape":false,"appendClockShape":false,"updateShape":false},
+  {"id":"uneven-datasets","datasets":[2,1],"uiRows":null,"uiCreate":"generic","uiUpdate":true,"uiAppendWidgets":true,"applicationFixed":true,"local":"unknown","createShape":false,"appendClockShape":false,"updateShape":false},
+  {"id":"ordinary-uneven-datasets","datasets":[2,1],"uiRows":null,"uiCreate":"generic","uiUpdate":true,"uiAppendWidgets":true,"applicationFixed":true,"local":"editable","basicPublishShape":true,"createShape":false,"appendClockShape":false,"updateShape":false},
+  {"id":"same-host","datasets":[2],"uiRows":2,"uiCreate":"private","uiUpdate":false,"uiAppendWidgets":false,"applicationFixed":true,"local":"editable","createShape":true,"appendClockShape":true,"updateShape":true},
+  {"id":"graph-title","datasets":[2],"uiRows":2,"uiCreate":"private","uiUpdate":false,"uiAppendWidgets":false,"applicationFixed":true,"local":"editable","createShape":true,"appendClockShape":true,"updateShape":false},
+  {"id":"show-header","datasets":[2],"uiRows":null,"uiCreate":"generic","uiUpdate":true,"uiAppendWidgets":true,"applicationFixed":false,"local":"unknown","createShape":false,"appendClockShape":false,"updateShape":false},
+  {"id":"array-order","datasets":[2],"uiRows":2,"uiCreate":"private","uiUpdate":false,"uiAppendWidgets":false,"applicationFixed":true,"local":"editable","createShape":true,"appendClockShape":true,"updateShape":true},
+  {"id":"grid-order","datasets":[2],"uiRows":null,"uiCreate":"generic","uiUpdate":true,"uiAppendWidgets":true,"applicationFixed":true,"local":"editable","createShape":false,"appendClockShape":false,"updateShape":false},
+  {"id":"extra-clock","datasets":[2],"uiRows":null,"uiCreate":"generic","uiUpdate":true,"uiAppendWidgets":true,"applicationFixed":false,"local":"editable","createShape":false,"appendClockShape":false,"updateShape":false},
+  {"id":"clock-page","datasets":[2],"uiRows":null,"uiCreate":"generic","uiUpdate":true,"uiAppendWidgets":true,"applicationFixed":false,"local":"editable","createShape":false,"appendClockShape":false,"updateShape":false},
+  {"id":"unknown-widget","datasets":[2],"uiRows":null,"uiCreate":"generic","uiUpdate":true,"uiAppendWidgets":true,"applicationFixed":false,"local":"editable","createShape":false,"appendClockShape":false,"updateShape":false}
+]

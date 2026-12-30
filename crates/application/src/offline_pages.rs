@@ -2189,6 +2189,263 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::unwrap_used)]
+    fn universal_graph_rows_survive_edit_reopen_and_v5_transfer() {
+        use crate::direct_graph_rows::typed_rows;
+        use crate::offline_preview::{ConvertedDraft, ObservedVersion, PreviewEvidence};
+        use serde_json::json;
+
+        let (root, mut request) = fixture();
+        with_many(&mut request);
+        request
+            .roles
+            .get_mut("workers")
+            .unwrap()
+            .slots
+            .as_mut()
+            .unwrap()
+            .push("worker-c".into());
+        request.evaluation_profile = Some(AdapterProfile::V8_0);
+        let WidgetChoice::Graph { metrics, .. } = &mut request.widgets[0] else {
+            panic!("expected ordinary Graph");
+        };
+        let metric = metrics[0].clone();
+        *metrics = ["worker-a", "worker-b", "worker-c"]
+            .into_iter()
+            .zip([None, Some("#aabbcc"), Some("#112233")])
+            .map(|(slot, color)| SeriesChoice {
+                hosts: many_source(Selection::Slot, Some(slot)),
+                color: color.map(str::to_owned),
+                ..metric.clone()
+            })
+            .collect();
+        metrics.push(SeriesChoice {
+            hosts: many_source(Selection::All, None),
+            ..metric.clone()
+        });
+        metrics.push(metric);
+
+        let store = OfflinePageStore::new(root.path().to_owned());
+        let mut bundle = store.create(request).unwrap().bundle;
+        bundle.project.provenance = ProjectProvenance::ServerSnapshot;
+        let ProjectRoot::Page(page) = &mut bundle.project.root else {
+            panic!("expected page");
+        };
+        let Widget::Graph { series, .. } = &page.widgets[0] else {
+            panic!("expected ordinary Graph");
+        };
+        let field = |name, field_type, value| json!({"name":name, "field_type":field_type, "registry_state":"known", "value":value});
+        let text = |name, value| field(name, 1, json!({"kind":"string","value":value}));
+        let integer = |name, value| field(name, 0, json!({"kind":"integer","value":value}));
+        let item = |name, index: usize| {
+            field(
+                name,
+                4,
+                json!({
+                    "kind":"metric", "catalog":series[index].metric.catalog,
+                    "metric":series[index].metric.metric, "hosts":series[index].hosts,
+                }),
+            )
+        };
+        let graph = |id, x, fields: Vec<_>| {
+            serde_json::from_value::<Widget>(json!({
+                "type":"zabbix","widget_type":"svggraph","registry_state":"known",
+                "id":id,"name":id,"header":"hidden",
+                "layout":{"mode":"fixed","x":x,"y":6,"w":10,"h":4},"fields":fields
+            }))
+            .unwrap()
+        };
+        let copied = graph(
+            "copied",
+            0,
+            vec![
+                integer("ds.0.dataset_type", 0),
+                text("ds.0.color.1", "aabbcc"),
+                text("time_period._reference", "OTHER._timeperiod"),
+                item("ds.0.itemids.0", 0),
+                integer("ds.1.dataset_type", 0),
+                integer("ds.0.invert_values", 1),
+                item("ds.1.itemids.0", 2),
+                text("ds.0.color.0", "DEFA01"),
+                integer("legend", 0),
+                item("ds.0.itemids.1", 1),
+                text("ds.1.color.0", "112233"),
+                text("reference", "FIRST"),
+            ],
+        );
+        let period_source = graph(
+            "period",
+            10,
+            vec![
+                integer("ds.0.dataset_type", 0),
+                item("ds.0.itemids.0", 0),
+                text("ds.0.color.0", "DEFA01"),
+                text("reference", "OTHER"),
+            ],
+        );
+        page.widgets.extend([copied, period_source]);
+        let mut preview = PreviewEvidence::default();
+        for widget in &page.widgets[1..] {
+            preview.insert_observed(
+                &bundle.project.project_id,
+                &page.id,
+                widget,
+                &json!({"type":"svggraph"}),
+                ObservedVersion::V8_0_0,
+            );
+        }
+        let original = store
+            .save_converted(ConvertedDraft { bundle, preview })
+            .unwrap();
+        let opened = store.open(&original.local_id).unwrap().unwrap();
+        let CopiedGraphRows::Editable { datasets, .. } = &opened.copied_graph_rows["copied"] else {
+            panic!("expected editable copied Graph");
+        };
+        assert_eq!(
+            datasets
+                .iter()
+                .map(|dataset| (dataset.dataset, dataset.rows.len()))
+                .collect::<Vec<_>>(),
+            [(0, 2), (1, 1)]
+        );
+        let ProjectRoot::Page(page) = &opened.page.bundle.project.root else {
+            panic!("expected reopened page");
+        };
+        let Widget::Graph { series, .. } = &page.widgets[0] else {
+            panic!("expected reopened ordinary Graph");
+        };
+        let mut typed = typed_rows(series);
+        for (index, copied) in datasets
+            .iter()
+            .flat_map(|dataset| &dataset.rows)
+            .enumerate()
+        {
+            let typed = typed.next().unwrap();
+            assert_eq!(typed.order, index);
+            assert_eq!(
+                (typed.catalog, typed.metric, typed.hosts),
+                (
+                    copied.catalog_id.as_str(),
+                    copied.metric_id.as_str(),
+                    &copied.hosts
+                )
+            );
+            assert!(typed.copied.is_none());
+            if index == 0 {
+                assert_eq!(typed.color, None);
+                assert_eq!(copied.color, "DEFA01");
+            } else {
+                assert_eq!(
+                    typed.color.and_then(|color| color.strip_prefix('#')),
+                    Some(copied.color.as_str())
+                );
+            }
+        }
+        assert_eq!(typed.next().unwrap().hosts.selection, Selection::All);
+        assert_eq!(typed.next().unwrap().hosts.selection, Selection::One);
+
+        let mut copied = page.widgets[1].clone();
+        let mut stale = datasets.clone();
+        stale[0].rows[0].color = "332211".to_owned();
+        let error = copied_graph_rows::apply(
+            &mut copied,
+            &stale,
+            stale.clone(),
+            &opened.page.bundle.project.roles,
+            &opened.page.bundle.catalogs,
+        )
+        .unwrap_err();
+        assert_eq!(error.param("reason"), Some("ambiguous"));
+        assert_eq!(copied, page.widgets[1]);
+
+        let edit = |page: &OfflinePage, datasets| {
+            let mut request = request_for(page);
+            let WidgetChoice::Preserved { graph_rows, .. } = &mut request.widgets[1] else {
+                panic!("expected preserved Graph");
+            };
+            *graph_rows = Some(datasets);
+            store.update(
+                &page.local_id,
+                UpdatePage {
+                    expected_revision: page.revision,
+                    page: request,
+                    confirmed_widget_removals: vec![],
+                },
+            )
+        };
+        let unchanged = edit(&original, datasets.clone()).unwrap();
+        assert_eq!(unchanged.bundle, original.bundle);
+
+        let mut ambiguous = datasets.clone();
+        ambiguous[0].rows[1] = ambiguous[0].rows[0].clone();
+        let error = edit(&unchanged, ambiguous).err().unwrap();
+        assert_eq!(error.code(), "offline_copied_graph_rows_blocked");
+        assert_eq!(error.param("reason"), Some("ambiguous"));
+        assert_eq!(
+            store.get(&original.local_id).unwrap(),
+            Some(unchanged.clone())
+        );
+
+        let mut reordered = datasets.clone();
+        reordered[0].rows.swap(0, 1);
+        let updated = edit(&unchanged, reordered.clone()).unwrap();
+        let reopened = OfflinePageStore::new(root.path().to_owned())
+            .open(&updated.local_id)
+            .unwrap()
+            .unwrap();
+        let CopiedGraphRows::Editable { datasets, .. } = &reopened.copied_graph_rows["copied"]
+        else {
+            panic!("expected editable Graph after reorder");
+        };
+        assert_eq!(datasets, &reordered);
+        let mut expected = unchanged.bundle.clone();
+        let ProjectRoot::Page(expected_page) = &mut expected.project.root else {
+            panic!("expected page");
+        };
+        let Widget::Zabbix { fields, .. } = &mut expected_page.widgets[1] else {
+            panic!("expected copied Graph");
+        };
+        for (first, other) in [(1, 7), (3, 9)] {
+            let value = fields[first].value.clone();
+            fields[first].value = std::mem::replace(&mut fields[other].value, value);
+        }
+        assert_eq!(reopened.page.bundle, expected);
+
+        let zip = store.export_package(&updated.local_id).unwrap().unwrap();
+        let imported = crate::portable_import::inspect_package(&zip).unwrap();
+        assert_eq!(imported, expected);
+        let yaml = zdashstitch_core::formats::to_yaml_string(&imported.project).unwrap();
+        assert!(yaml.contains("zdashstitch.project/v5"));
+        for local_field in [
+            "hostid:",
+            "itemid:",
+            "dashboardid:",
+            "dashboard_pageid:",
+            "widgetid:",
+            "connection_id:",
+            "preview:",
+        ] {
+            assert!(!yaml.contains(local_field), "{local_field}");
+        }
+        let destination = tempfile::tempdir().unwrap();
+        let destination_store = OfflinePageStore::new(destination.path().to_owned());
+        let imported = destination_store.save_imported(imported).unwrap();
+        let reopened_import = destination_store.open(&imported.local_id).unwrap().unwrap();
+        let ProjectRoot::Page(imported_page) = &reopened_import.page.bundle.project.root else {
+            panic!("expected imported page");
+        };
+        let ProjectRoot::Page(expected_page) = &expected.project.root else {
+            panic!("expected original page");
+        };
+        assert_eq!(imported_page.widgets, expected_page.widgets);
+        assert!(reopened_import.page.preview.is_empty());
+        assert!(matches!(
+            reopened_import.copied_graph_rows["copied"],
+            CopiedGraphRows::Blocked { reason: "version" }
+        ));
+    }
+
+    #[test]
     fn linked_sources_are_scoped_to_retained_graphs_and_reopen_independently() {
         use crate::offline_preview::{ConvertedDraft, ObservedVersion, PreviewEvidence};
         use serde_json::json;

@@ -68,7 +68,8 @@ pub use lookups::{
     ExactHostTag, GraphDetails, GraphPrototypeDetails, HostDetails, HostGroupListing, HostListing,
     HostObjects, HostSearchFilter, ItemDetails, ItemDiscoveryLink, ItemFlags, ItemPrototypeDetails,
     LOOKUP_BATCH, MAX_FILTER_CHARS, MAX_HOST_GROUP_SEARCH, MAX_HOST_OBJECTS, MAX_HOST_SEARCH,
-    MAX_HOST_SEARCH_CHARS, SvgGraphItemMatch, SvgGraphItemTagFilter, TemplateRef,
+    MAX_HOST_SEARCH_CHARS, PortableDirectItem, SvgGraphItemMatch, SvgGraphItemTagFilter,
+    TemplateRef,
 };
 pub use snapshot::{
     ADAPTER_ID_7_4, DashboardSnapshotAnalysis, DependencyKind, DependencyState, SnapshotDependency,

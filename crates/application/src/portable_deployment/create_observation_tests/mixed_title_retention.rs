@@ -64,12 +64,14 @@ async fn rpc(State(mock): State<Arc<Mock>>, Json(body): Json<Value>) -> Json<Val
             let rows: Vec<_> = [("200", "20"), ("201", "21")]
                 .into_iter()
                 .filter(|(item, host)| {
-                    params["itemids"].as_array().is_some_and(|ids| ids.contains(&json!(item)))
-                        || params["hostids"].as_array().is_some_and(|ids| ids.contains(&json!(host)))
+                    (params["itemids"].as_array().is_some_and(|ids| ids.contains(&json!(item)))
+                        || params["hostids"].as_array().is_some_and(|ids| ids.contains(&json!(host))))
+                        && params["filter"].get("key_").is_none_or(|key| key == "demo.memory")
+                        && params["filter"].get("name").is_none_or(|name| name == "Memory")
                 })
                 .map(|(item, host)| json!({
                     "itemid":item,"hostid":host,"key_":"demo.memory","name":"Memory",
-                    "value_type":"3","units":"B","status":"0","flags":"0","templateid":"0",
+                    "value_type":"3","units":"B","status":"0","state":"0","flags":"0","templateid":"0",
                 }))
                 .collect();
             if params["countOutput"] == true {

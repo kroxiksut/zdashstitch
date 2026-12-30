@@ -180,7 +180,22 @@ async fn proxy(
                     "flags",
                     "templateid",
                     "status",
+                    "state",
                 ];
+                let exact = params.get("filter").is_some();
+                if exact {
+                    assert_eq!(params["hostids"].as_array().map(Vec::len), Some(1));
+                    assert_eq!(params["webitems"], true);
+                    assert!(params["filter"].as_object().is_some_and(|filter| {
+                        filter.len() == 1
+                            && filter.iter().all(|(field, value)| {
+                                matches!(field.as_str(), "key_" | "name")
+                                    && value.as_str().is_some_and(|value| !value.is_empty())
+                            })
+                    }));
+                    assert!(params["countOutput"] == true || params["limit"] == 3);
+                    assert!(params.get("selectDiscoveryData").is_none());
+                }
                 assert!(
                     params["countOutput"] == true
                         || fields.is_some_and(|fields| {
@@ -196,7 +211,8 @@ async fn proxy(
                             match key.as_str() {
                                 "hostids" | "output" | "webitems" | "sortfield" | "limit"
                                 | "countOutput" => true,
-                                "selectDiscoveryData" => {
+                                "filter" => exact,
+                                "selectDiscoveryData" if !exact => {
                                     value == &json!(["parent_itemid", "key_", "status"])
                                 }
                                 _ => false,
