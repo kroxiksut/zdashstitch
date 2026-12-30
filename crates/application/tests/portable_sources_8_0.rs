@@ -217,14 +217,14 @@ async fn rpc(State(fault): State<Arc<AtomicU8>>, Json(body): Json<Value>) -> Jso
         "item.get" => {
             let ordinary = |id: &str| {
                 json!({"hostid":host,"itemid":id,"name":if fault == 3 { "Probe renamed" } else { "Probe" },
-                "key_":"probe","units":"","value_type":"3","status":"0","flags":"0","templateid":"0"})
+                "key_":"probe","units":"","value_type":"3","status":"0","state":"0","flags":"0","templateid":"0"})
             };
             let discovered = |id: &str, key: &str| {
                 json!({"hostid":host,"itemid":id,"name":"Probe",
                 "key_":key,"units":"","value_type":"3","status":"0","flags":"4","templateid":"0",
                 "discoveryData":{"parent_itemid":"30","key_":"probe[{#ID}]","status":if fault == 13 { "1" } else { "0" }}})
             };
-            let rows = if host == "10" && fault == 4 {
+            let mut rows = if host == "10" && fault == 4 {
                 vec![ordinary("20"), ordinary("23")]
             } else if host == "10" {
                 vec![ordinary("20")]
@@ -237,6 +237,11 @@ async fn rpc(State(fault): State<Arc<AtomicU8>>, Json(body): Json<Value>) -> Jso
             } else {
                 vec![ordinary("25"), discovered("21", "probe[db]")]
             };
+            for field in ["key_", "name"] {
+                if let Some(expected) = params["filter"].get(field) {
+                    rows.retain(|row| row[field] == *expected);
+                }
+            }
             if count {
                 json!(rows.len())
             } else {
@@ -339,7 +344,7 @@ async fn portable_sources_8_0_recheck_all_confirmed_sources_before_plan() {
         (1, "clone_pattern_target_not_visible"),
         (2, "clone_pattern_preview_read_failed"),
         (3, "portable_lld_review_changed"),
-        (4, "portable_lld_review_invalid"),
+        (4, "portable_lld_review_ambiguous"),
         (5, "portable_lld_identity_unavailable"),
         (6, "portable_lld_review_changed"),
         (7, "portable_pattern_review_changed"),

@@ -7,7 +7,7 @@ describe('build information (P2-00F)', () => {
     const commit = 'a'.repeat(40);
     const fetcher = vi.fn(
       async () =>
-        new Response(JSON.stringify({ version: '0.0.0', build_commit: commit }), {
+        new Response(JSON.stringify({ version: '0.1.0-dev-301226-1', build_commit: commit }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' }
         })
@@ -20,7 +20,7 @@ describe('build information (P2-00F)', () => {
       headers: { Accept: 'application/json' },
       method: 'GET'
     });
-    expect(info.version).toBe('0.0.0');
+    expect(info.version).toBe('0.1.0-dev-301226-1');
     expect(shortBuildCommit(info)).toBe('a'.repeat(12));
   });
 

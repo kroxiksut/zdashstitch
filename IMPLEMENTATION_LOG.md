@@ -2929,3 +2929,13 @@ XERJ `status`, `start`, `map`, `plan_portable_dashboard_with_gateway`, `ordinary
 **Проверки.** `cargo test --locked --offline --workspace --lib --quiet --no-fail-fast` — 853 прошли, 128 пропущены. `cargo clippy --locked --offline --workspace --all-targets -- -D warnings`, `cargo fmt --all -- --check` и `git diff --check` прошли. Проверки `check_architecture_boundaries.py` и `check_ui_contracts.py` прошли. В `.venv` эталонный набор `python -m pytest -q -p no:cacheprovider` с отдельным `--basetemp` — 257 прошло. Временный каталог Python удалён, сборка использовала штатный target на T:. Свободное место на C: до и после прогонов превышало 340 ГиБ.
 
 XERJ `status`, `start`, `map`, `verify_eight_zero_ordinary_linked_graph_update`, `ordinary linked graph update rows` и `preview_changes` по `zdash-all`. Первый запуск был ограничен правами к локальному журналу. Штатный запуск с повышением удался. Индекс сообщал об отставании, найденные определения сверены с рабочими файлами. Для проверки прежних доказательств использованы déjà vu recall и blame. Аудит и локальный план обновлены, отметки приёмки сохранены. Следующая незаблокированная задача — U-06.
+
+## 30.12.2026 — устранение сбоя проверки зависимостей CI
+
+В Cargo.lock обновлены zbus и zbus_macros до 5.19.2, zvariant до 5.15.2 и zvariant_utils до 4.2.1. Каталог лицензий пересобран и проверен. В интеграционных тестах portable_sources_8_0 и lab_portable_graph_create_8_0 имитаторы возвращают состояние прямого элемента. Первый также учитывает фильтр до подсчёта и проверяет отдельную диагностику неоднозначности. Рабочие проверки не менялись.
+
+На Windows и Ubuntu cargo deny check advisories licenses прошёл без новых исключений. Итоговый cargo nextest run --locked --workspace прошёл на Windows (1017 успешно) и Linux (1016 успешно), по 173 пропущено. На обеих платформах cargo test --locked --workspace --doc прошёл (по 29). Windows Clippy с -D warnings и cargo fmt прошли. На Ubuntu GTK и WebKitGTK использовались из отдельного временного каталога без установки в систему. GUI и живая лаборатория не запускались.
+
+## 30.12.2026 — версии сборок разработки
+
+Перед подготовкой сообщения коммита tools/prepare_dev_version.py вычисляет DDMMYY-N по местной дате и версии в HEAD. Версия 0.1.0-dev-301226-1 установлена в Cargo.toml и синхронизирована с семью пакетами Cargo.lock. Повторный запуск оставил хеши файлов без изменений. Проверены --check, cargo metadata --locked --offline, 8 тестов Python и 2 теста Vitest для «О программе». Сборки и CI не расходуют номера.

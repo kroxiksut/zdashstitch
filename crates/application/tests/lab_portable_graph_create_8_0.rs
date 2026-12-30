@@ -382,7 +382,7 @@ async fn synthetic_rpc(
             let items: Vec<_> = [("201","101","one","3"),("202","102","two","0"),("203","103","three","3")]
                 .into_iter().filter(|(id, host, _, _)| includes("itemids", id) && includes("hostids", host))
                 .map(|(id, host, key, value_type)| json!({"itemid":id,"hostid":host,"key_":key,"name":format!("Item {key}"),
-                    "value_type":value_type,"units":"","templateid":"0","status":"0","flags":"0","discoveryData":[]})).collect();
+                    "value_type":value_type,"units":"","templateid":"0","status":"0","state":"0","flags":"0","discoveryData":[]})).collect();
             if params["countOutput"] == true { json!(items.len().to_string()) } else { json!(items) }
         }
         "dashboard.get" => {
