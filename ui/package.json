@@ -1,7 +1,7 @@
 {
   "name": "zdashstitch-ui",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0-dev-301226-2",
   "type": "module",
   "scripts": {
     "build": "vite build && node scripts/check-dist.mjs normal dist",

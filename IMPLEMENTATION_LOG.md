@@ -2939,3 +2939,7 @@ XERJ `status`, `start`, `map`, `verify_eight_zero_ordinary_linked_graph_update`,
 ## 30.12.2026 — версии сборок разработки
 
 Перед подготовкой сообщения коммита tools/prepare_dev_version.py вычисляет DDMMYY-N по местной дате и версии в HEAD. Версия 0.1.0-dev-301226-1 установлена в Cargo.toml и синхронизирована с семью пакетами Cargo.lock. Повторный запуск оставил хеши файлов без изменений. Проверены --check, cargo metadata --locked --offline, 8 тестов Python и 2 теста Vitest для «О программе». Сборки и CI не расходуют номера.
+
+### Исправление синхронизации версии после CI 52684537306
+
+На Windows и Ubuntu в коммите 0b198b6 упал ui_package_version_follows_the_workspace_version. Подготовка версии теперь обновляет и проверяет также ui/package.json и обе корневые записи ui/package-lock.json. Подготовлена 0.1.0-dev-301226-2. Повторный запуск сохранил хеши всех четырёх файлов. Проверены 268 Python-тестов, build_licenses.py --check и оба about::tests на Windows. Полный CI после правки не запускался.

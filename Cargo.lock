@@ -4785,7 +4785,7 @@ dependencies = [
 
 [[package]]
 name = "zdashstitch-application"
-version = "0.1.0-dev-301226-1"
+version = "0.1.0-dev-301226-2"
 dependencies = [
  "axum",
  "cap-fs-ext",
@@ -4808,7 +4808,7 @@ dependencies = [
 
 [[package]]
 name = "zdashstitch-core"
-version = "0.1.0-dev-301226-1"
+version = "0.1.0-dev-301226-2"
 dependencies = [
  "cap-fs-ext",
  "cap-std",
@@ -4824,7 +4824,7 @@ dependencies = [
 
 [[package]]
 name = "zdashstitch-desktop"
-version = "0.1.0-dev-301226-1"
+version = "0.1.0-dev-301226-2"
 dependencies = [
  "rfd",
  "serde",
@@ -4837,7 +4837,7 @@ dependencies = [
 
 [[package]]
 name = "zdashstitch-local-server"
-version = "0.1.0-dev-301226-1"
+version = "0.1.0-dev-301226-2"
 dependencies = [
  "axum",
  "cap-fs-ext",
@@ -4863,7 +4863,7 @@ dependencies = [
 
 [[package]]
 name = "zdashstitch-template-import"
-version = "0.1.0-dev-301226-1"
+version = "0.1.0-dev-301226-2"
 dependencies = [
  "proptest",
  "roxmltree",
@@ -4876,7 +4876,7 @@ dependencies = [
 
 [[package]]
 name = "zdashstitch-window"
-version = "0.1.0-dev-301226-1"
+version = "0.1.0-dev-301226-2"
 dependencies = [
  "tao",
  "url",
@@ -4886,7 +4886,7 @@ dependencies = [
 
 [[package]]
 name = "zdashstitch-zabbix"
-version = "0.1.0-dev-301226-1"
+version = "0.1.0-dev-301226-2"
 dependencies = [
  "axum",
  "futures-util",

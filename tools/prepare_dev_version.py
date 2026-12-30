@@ -3,6 +3,7 @@
 
 import argparse
 from datetime import date
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -27,6 +28,23 @@ def next_version(head: str, current: str, today: date) -> str:
     return f"{base}-dev-{stamp}-{number}"
 
 
+def sync_ui(ui: Path, version: str, *, check: bool) -> None:
+    for name in ("package.json", "package-lock.json"):
+        path = ui / name
+        data = json.loads(path.read_bytes())
+        roots = [data]
+        if name == "package-lock.json":
+            roots.append(data["packages"][""])
+        if all(root.get("version") == version for root in roots):
+            continue
+        if check:
+            raise SystemExit(f"ui/{name}: expected root version {version}")
+        for root in roots:
+            root["version"] = version
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+                        encoding="utf-8", newline="\n")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="verify without modifying files")
@@ -49,6 +67,7 @@ def main() -> None:
                        cwd=ROOT, stdout=subprocess.DEVNULL, check=True)
     subprocess.run(["cargo", "metadata", "--offline", "--locked", "--format-version", "1"],
                    cwd=ROOT, stdout=subprocess.DEVNULL, check=True)
+    sync_ui(ROOT / "ui", version, check=args.check)
     print(version)
 
 
